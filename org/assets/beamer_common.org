@@ -8,7 +8,7 @@
 #+latex_header: \newunicodechar{​}{\ignorespaces} % 忽略零宽空格
 #+latex_header: \hypersetup{bookmarksdepth = 3}
 #+latex_compiler: xelatex
-#+BEAMER_THEME: Hannover
+#+BEAMER_THEME: metropolis
 #+BEAMER_COLOR_THEME: seahorse
 # #+latex_header: \usefonttheme{serif}
 #+COLUMNS: %40ITEM %10BEAMER_env(Env) %9BEAMER_envargs(Env Args) %4BEAMER_col(Col) %10BEAMER_extra(Extra)
