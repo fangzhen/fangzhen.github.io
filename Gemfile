@@ -26,3 +26,6 @@ gem "webrick", "~> 1.7"
 
 # ""json"" is required, but not specified in Gemfile of jekyll
 gem "json"
+
+# We need this with new ruby (3.4.7)
+gem 'erb'
