@@ -1,0 +1,22 @@
+#+TITLE:Org Mode Resume
+Use the Org mode template files to generate resume in Chinese and English, based on [[https://github.com/punchagan/resume/tree/org-mode-resume][punchagan/resume]].
+
+[[file:/resume.png]]
+
+* Requirements
+macOS
+#+begin_src sh
+brew install mactex-no-gui
+#+end_src
+
+For Chinese([[./简历.org][简历.org]]), you may need to add the code below to your Emacs config.
+#+begin_src emacs-lisp
+(org-latex-pdf-process '("xelatex -interaction nonstopmode %f" "xelatex -interaction nonstopmode %f"))
+#+end_src
+
+
+* Usage
+Change the template file to your personal infomation, then call the function below in Emacs.
+#+begin_src emacs-lisp
+M-x org-latex-export-to-pdf
+#+end_src
