@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc 3.10.2" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>-</title>
+  <style>
+    /* Default styles provided by pandoc.
+    ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+    */
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: 1.5em;}
+    div.column{flex: auto;}
+    @media screen {
+    div.columns{gap: min(4vw, 1.5em);}
+    div.column{overflow-x: auto;}
+    }
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="/home/fangzhen/.emacs.d/lisp/resources/style.css" />
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+    mermaid.initialize({
+      startOnLoad: false
+    });
+
+    document.querySelectorAll('pre.mermaid').forEach(el => {
+      const code = el.querySelector(':scope > code');
+
+      if (code) {
+        el.textContent = code.textContent;
+      }
+    });
+
+    await mermaid.run({
+      querySelector: 'pre.mermaid'
+    });
+  </script>
+  <script defer=""
+  src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-chtml.js"
+  type="text/javascript"></script>
+</head>
+<body>
+<p>下面把 <strong>S型神经元、代价函数、梯度下降算法</strong>
+这三个核心概念展开说明，并给出相关公式。内容主要来自你上传的《神经网络与深度学习》第1章，同时结合第3章的部分改进。</p>
+<hr />
+<h2 id="一s型神经元">一、S型神经元</h2>
+<h3 id="s型函数的定义">2. S型函数的定义</h3>
+<p>S型神经元使用 <strong>S型函数（sigmoid function）</strong>：</p>
+<p><span class="math display">\[
+\sigma(z) \equiv \frac{1}{1+e^{-z}}
+\]</span></p>
+<p>它的图像是一条平滑的“S”形曲线：</p>
+<ul>
+<li>当 <span class="math inline">\(z \to +\infty\)</span> 时，<span
+class="math inline">\(\sigma(z) \to 1\)</span></li>
+<li>当 <span class="math inline">\(z \to -\infty\)</span> 时，<span
+class="math inline">\(\sigma(z) \to 0\)</span></li>
+<li>当 <span class="math inline">\(z=0\)</span> 时，<span
+class="math inline">\(\sigma(0)=0.5\)</span></li>
+</ul>
+<p>S型函数的导数有一个非常优美的性质：</p>
+<p><span class="math display">\[
+\sigma&#39;(z) = \sigma(z)(1-\sigma(z))
+\]</span></p>
+<p>这个性质在反向传播和交叉熵代价函数的推导中非常关键。</p>
+<h3 id="s型神经元的输出">3. S型神经元的输出</h3>
+<p>一个具有输入 <span
+class="math inline">\(x_1,x_2,\ldots\)</span>、权重 <span
+class="math inline">\(w_1,w_2,\ldots\)</span>、偏置 <span
+class="math inline">\(b\)</span> 的S型神经元，其输出为：</p>
+<p><span class="math display">\[
+a = \sigma\left(\sum_j w_j x_j + b\right)
+\]</span></p>
+<p>更简洁地，令：</p>
+<p><span class="math display">\[
+z = w \cdot x + b = \sum_j w_j x_j + b
+\]</span></p>
+<p>则：</p>
+<p><span class="math display">\[
+a = \sigma(z) = \frac{1}{1+e^{-z}}
+\]</span></p>
+<p>其中：</p>
+<ul>
+<li><span class="math inline">\(z\)</span>
+称为<strong>带权输入</strong></li>
+<li><span class="math inline">\(a\)</span>
+称为<strong>激活值</strong></li>
+</ul>
+<hr />
+<h3 id="为什么s型神经元能学习">4. 为什么S型神经元能学习</h3>
+<p>关键性质是：权重和偏置的微小变化 <span class="math inline">\(\Delta
+w_j\)</span>、<span class="math inline">\(\Delta
+b\)</span>，只会引起输出的微小变化 <span class="math inline">\(\Delta
+\text{output}\)</span>。</p>
+<p>由微积分可得：</p>
+<p><span class="math display">\[
+\Delta \mathrm{output} \approx \sum_j \frac{\partial
+\mathrm{output}}{\partial w_j}\Delta w_j
++ \frac{\partial \mathrm{output}}{\partial b}\Delta b
+\]</span></p>
+<p>这意味着输出是权重和偏置变化的<strong>线性近似</strong>。因此，我们可以通过逐步调整权重和偏置，让网络输出朝着期望方向缓慢变化，从而实现学习。</p>
+<h2 id="二代价函数">二、代价函数</h2>
+<h3 id="二次代价函数">1. 二次代价函数</h3>
+<p>为了衡量网络输出与期望输出的差距，定义<strong>二次代价函数</strong>（也叫均方误差）：</p>
+<p><span class="math display">\[
+C(w,b) \equiv \frac{1}{2n}\sum_x \|y(x)-a\|^2
+\]</span></p>
+<p>其中：</p>
+<ul>
+<li><span class="math inline">\(n\)</span>：训练样本总数</li>
+<li><span class="math inline">\(x\)</span>：一个训练输入</li>
+<li><span class="math inline">\(y(x)\)</span>：对应 <span
+class="math inline">\(x\)</span> 的期望输出</li>
+<li><span class="math inline">\(a\)</span>：网络实际输出</li>
+<li><span class="math inline">\(\|v\|\)</span>：向量 <span
+class="math inline">\(v\)</span> 的模</li>
+</ul>
+<p>代价函数 <span class="math inline">\(C\)</span> 是非负的：</p>
+<ul>
+<li>当所有训练样本都满足 <span class="math inline">\(y(x) \approx
+a\)</span> 时，<span class="math inline">\(C \approx 0\)</span></li>
+<li>当输出与期望差距很大时，<span class="math inline">\(C\)</span>
+很大</li>
+</ul>
+<p><strong>因此，训练神经网络的目标就是</strong></p>
+<p><span class="math display">\[
+\text{找到一组 } w,b \text{，使得 } C(w,b) \text{ 尽可能小}
+\]</span></p>
+<h3 id="单个训练样本的二次代价">2. 单个训练样本的二次代价</h3>
+<p>对单个训练样本 <span class="math inline">\(x\)</span>：</p>
+<p><span class="math display">\[
+C_x = \frac{1}{2}\|y-a^L\|^2
+\]</span></p>
+<p>整个代价函数是它们的平均：</p>
+<p><span class="math display">\[
+C = \frac{1}{n}\sum_x C_x
+\]</span></p>
+<h2 id="一为什么需要反向传播">一、为什么需要反向传播</h2>
+<p>在第1章中，神经网络通过梯度下降学习：</p>
+<p><span class="math display">\[
+w_k \to w_k&#39; = w_k - \eta \frac{\partial C}{\partial w_k}
+\]</span></p>
+<p><span class="math display">\[
+b_l \to b_l&#39; = b_l - \eta \frac{\partial C}{\partial b_l}
+\]</span></p>
+<p>但当时留下了一个关键问题：</p>
+<blockquote>
+<p>如何计算代价函数 <span class="math inline">\(C\)</span>
+关于每个权重和偏置的偏导数？</p>
+</blockquote>
+<p>如果直接用数值微分：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w_j} \approx \frac{C(w+\epsilon
+e_j)-C(w)}{\epsilon}
+\]</span></p>
+<p>那么对于有 <span class="math inline">\(10^6\)</span>
+个权重的网络，每计算一个偏导数就要做一次前向传播，总共需要 <span
+class="math inline">\(10^6+1\)</span> 次前向传播，代价极大。</p>
+<p>反向传播的价值在于：</p>
+<blockquote>
+<p>它可以用一次前向传播 +
+一次反向传播，同时计算出所有偏导数，总计算量大约只是前向传播的两倍。</p>
+</blockquote>
+<p>这就是反向传播成为神经网络学习核心算法的原因。</p>
+<hr />
+<h2 id="二矩阵形式的前向传播">二、矩阵形式的前向传播</h2>
+<p>为了理解反向传播，先要熟悉用矩阵表示网络。</p>
+<h3 id="权重偏置激活值的记号">1. 权重、偏置、激活值的记号</h3>
+<ul>
+<li><span class="math inline">\(w_{jk}^l\)</span>：从第 <span
+class="math inline">\(l-1\)</span> 层第 <span
+class="math inline">\(k\)</span> 个神经元，到第 <span
+class="math inline">\(l\)</span> 层第 <span
+class="math inline">\(j\)</span> 个神经元的权重。</li>
+<li><span class="math inline">\(b_j^l\)</span>：第 <span
+class="math inline">\(l\)</span> 层第 <span
+class="math inline">\(j\)</span> 个神经元的偏置。</li>
+<li><span class="math inline">\(a_j^l\)</span>：第 <span
+class="math inline">\(l\)</span> 层第 <span
+class="math inline">\(j\)</span> 个神经元的激活值。</li>
+</ul>
+<p>第 <span class="math inline">\(l\)</span> 层第 <span
+class="math inline">\(j\)</span> 个神经元的激活值：</p>
+<p><span class="math display">\[
+a_j^l = \sigma\left(\sum_k w_{jk}^l a_k^{l-1} + b_j^l\right)
+\]</span></p>
+<p>其中 <span class="math inline">\(\sigma\)</span> 是S型函数。</p>
+<h3 id="矩阵形式">2. 矩阵形式</h3>
+<p>定义：</p>
+<ul>
+<li>权重矩阵 <span class="math inline">\(w^l\)</span>：第 <span
+class="math inline">\(j\)</span> 行第 <span
+class="math inline">\(k\)</span> 列元素是 <span
+class="math inline">\(w_{jk}^l\)</span></li>
+<li>偏置向量 <span class="math inline">\(b^l\)</span>：第 <span
+class="math inline">\(j\)</span> 个元素是 <span
+class="math inline">\(b_j^l\)</span></li>
+<li>激活向量 <span class="math inline">\(a^l\)</span>：第 <span
+class="math inline">\(j\)</span> 个元素是 <span
+class="math inline">\(a_j^l\)</span></li>
+</ul>
+<p>则：</p>
+<p><span class="math display">\[
+a^l = \sigma(w^l a^{l-1} + b^l)
+\]</span></p>
+<p>定义<strong>带权输入</strong>：</p>
+<p><span class="math display">\[
+z^l = w^l a^{l-1} + b^l
+\]</span></p>
+<p>于是：</p>
+<p><span class="math display">\[
+a^l = \sigma(z^l)
+\]</span></p>
+<p>这就是前向传播的矩阵形式。</p>
+<hr />
+<h2 id="三关于代价函数的两个假设">三、关于代价函数的两个假设</h2>
+<p>反向传播要求代价函数满足两个假设。</p>
+<h3
+id="假设1代价函数可以写成每个训练样本代价的平均">假设1：代价函数可以写成每个训练样本代价的平均</h3>
+<p><span class="math display">\[
+C = \frac{1}{n}\sum_x C_x
+\]</span></p>
+<p>其中 <span class="math inline">\(C_x\)</span> 是单个训练样本 <span
+class="math inline">\(x\)</span> 的代价。</p>
+<p>二次代价函数满足：</p>
+<p><span class="math display">\[
+C = \frac{1}{2n}\sum_x \|y(x)-a^L(x)\|^2
+\]</span></p>
+<p>交叉熵代价函数也满足。</p>
+<p>这个假设的意义是：反向传播可以先对单个训练样本计算 <span
+class="math inline">\(\partial C_x/\partial w\)</span> 和 <span
+class="math inline">\(\partial C_x/\partial
+b\)</span>，然后对所有样本求平均。</p>
+<h3
+id="假设2代价可以写成网络输出的函数">假设2：代价可以写成网络输出的函数</h3>
+<p><span class="math display">\[
+C = C(a^L)
+\]</span></p>
+<p>例如二次代价：</p>
+<p><span class="math display">\[
+C = \frac{1}{2}\|y-a^L\|^2
+= \frac{1}{2}\sum_j (y_j-a_j^L)^2
+\]</span></p>
+<p>它是输出激活值 <span class="math inline">\(a^L\)</span> 的函数。</p>
+<hr />
+<h2 id="四hadamard-乘积">四、Hadamard 乘积</h2>
+<p>反向传播中常用一种按元素乘积的运算，称为 <strong>Hadamard
+乘积</strong>：</p>
+<p><span class="math display">\[
+(s \odot t)_j = s_j t_j
+\]</span></p>
+<p>例如：</p>
+<p><span class="math display">\[
+\begin{bmatrix}1\\2\end{bmatrix}
+\odot
+\begin{bmatrix}3\\4\end{bmatrix}
+=
+\begin{bmatrix}3\\8\end{bmatrix}
+\]</span></p>
+<p>它和普通矩阵乘法不同，是逐元素相乘。</p>
+<hr />
+<h2 id="五误差的定义">五、误差的定义</h2>
+<p>定义第 <span class="math inline">\(l\)</span> 层第 <span
+class="math inline">\(j\)</span> 个神经元的误差：</p>
+<p><span class="math display">\[
+\delta_j^l \equiv \frac{\partial C}{\partial z_j^l}
+\]</span></p>
+<p>用向量表示：</p>
+<p><span class="math display">\[
+\delta^l = \nabla_{z^l} C
+\]</span></p>
+<p>直观理解：</p>
+<ul>
+<li><span class="math inline">\(\delta_j^l\)</span> 衡量第 <span
+class="math inline">\(l\)</span> 层第 <span
+class="math inline">\(j\)</span> 个神经元的带权输入 <span
+class="math inline">\(z_j^l\)</span>
+发生微小变化时，代价函数变化多快。</li>
+<li>如果 <span class="math inline">\(\delta_j^l\)</span>
+很大，说明这个神经元对代价影响很大，需要大幅调整。</li>
+<li>如果 <span class="math inline">\(\delta_j^l\)</span>
+接近0，说明这个神经元已经接近最优。</li>
+</ul>
+<p>反向传播的目标就是：</p>
+<ol type="1">
+<li>计算每一层的误差 <span class="math inline">\(\delta^l\)</span></li>
+<li>用 <span class="math inline">\(\delta^l\)</span> 计算 <span
+class="math inline">\(\partial C/\partial w_{jk}^l\)</span> 和 <span
+class="math inline">\(\partial C/\partial b_j^l\)</span></li>
+</ol>
+<hr />
+<h2 id="六反向传播的四个基本方程">六、反向传播的四个基本方程</h2>
+<p>这是第2章最核心的内容。</p>
+<h3 id="bp1输出层误差方程">BP1：输出层误差方程</h3>
+<p><span class="math display">\[
+\delta_j^L = \frac{\partial C}{\partial a_j^L}\sigma&#39;(z_j^L)
+\]</span></p>
+<p>矩阵形式：</p>
+<p><span class="math display">\[
+\delta^L = \nabla_a C \odot \sigma&#39;(z^L)
+\]</span></p>
+<p>其中：</p>
+<ul>
+<li><span class="math inline">\(\nabla_a
+C\)</span>：代价函数关于输出激活值的梯度</li>
+<li><span
+class="math inline">\(\sigma&#39;(z^L)\)</span>：输出层激活函数的导数</li>
+</ul>
+<p>对于二次代价函数：</p>
+<p><span class="math display">\[
+\nabla_a C = (a^L - y)
+\]</span></p>
+<p>所以：</p>
+<p><span class="math display">\[
+\delta^L = (a^L - y)\odot \sigma&#39;(z^L)
+\]</span></p>
+<p>对于交叉熵代价函数：</p>
+<p><span class="math display">\[
+\delta^L = a^L - y
+\]</span></p>
+<hr />
+<h3 id="bp2误差反向传播方程">BP2：误差反向传播方程</h3>
+<p><span class="math display">\[
+\delta^l = ((w^{l+1})^T \delta^{l+1}) \odot \sigma&#39;(z^l)
+\]</span></p>
+<p>矩阵形式：</p>
+<p><span class="math display">\[
+\delta^l = ((w^{l+1})^T \delta^{l+1}) \odot \sigma&#39;(z^l)
+\]</span></p>
+<p>含义：</p>
+<ul>
+<li>先用下一层的误差 <span
+class="math inline">\(\delta^{l+1}\)</span></li>
+<li>乘以转置权重矩阵 <span
+class="math inline">\((w^{l+1})^T\)</span></li>
+<li>再逐元素乘以当前层激活函数导数 <span
+class="math inline">\(\sigma&#39;(z^l)\)</span></li>
+</ul>
+<p>这样就把误差从输出层逐层反向传播到前面的层。</p>
+<hr />
+<h3 id="bp3偏置梯度方程">BP3：偏置梯度方程</h3>
+<p><span class="math display">\[
+\frac{\partial C}{\partial b_j^l} = \delta_j^l
+\]</span></p>
+<p>向量形式：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial b^l} = \delta^l
+\]</span></p>
+<p>含义：</p>
+<blockquote>
+<p>代价函数关于某个偏置的偏导数，正好等于该神经元的误差。</p>
+</blockquote>
+<hr />
+<h3 id="bp4权重梯度方程">BP4：权重梯度方程</h3>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w_{jk}^l} = a_k^{l-1}\delta_j^l
+\]</span></p>
+<p>更简洁地：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w} = a_{\text{in}}\delta_{\text{out}}
+\]</span></p>
+<p>其中：</p>
+<ul>
+<li><span
+class="math inline">\(a_{\text{in}}\)</span>：输入到该权重的神经元的激活值</li>
+<li><span
+class="math inline">\(\delta_{\text{out}}\)</span>：输出自该权重的神经元的误差</li>
+</ul>
+<p>含义：</p>
+<ul>
+<li>如果输入激活值 <span class="math inline">\(a_{\text{in}}\)</span>
+很小，权重学习会很慢。</li>
+<li>如果输出神经元误差 <span
+class="math inline">\(\delta_{\text{out}}\)</span>
+很小，权重学习也会很慢。</li>
+</ul>
+<hr />
+<h2 id="七四个方程的证明思路">七、四个方程的证明思路</h2>
+<h3 id="bp1-的证明">1. BP1 的证明</h3>
+<p>由定义：</p>
+<p><span class="math display">\[
+\delta_j^L = \frac{\partial C}{\partial z_j^L}
+\]</span></p>
+<p>链式法则：</p>
+<p><span class="math display">\[
+\delta_j^L = \sum_k \frac{\partial C}{\partial a_k^L}
+\frac{\partial a_k^L}{\partial z_j^L}
+\]</span></p>
+<p>因为 <span class="math inline">\(a_k^L\)</span> 只依赖于 <span
+class="math inline">\(z_k^L\)</span>，当 <span
+class="math inline">\(k\neq j\)</span> 时偏导为0，所以：</p>
+<p><span class="math display">\[
+\delta_j^L = \frac{\partial C}{\partial a_j^L}
+\frac{\partial a_j^L}{\partial z_j^L}
+= \frac{\partial C}{\partial a_j^L}\sigma&#39;(z_j^L)
+\]</span></p>
+<p>这就是 BP1。</p>
+<h3 id="bp2-的证明">2. BP2 的证明</h3>
+<p>由定义：</p>
+<p><span class="math display">\[
+\delta_j^l = \frac{\partial C}{\partial z_j^l}
+\]</span></p>
+<p>链式法则：</p>
+<p><span class="math display">\[
+\delta_j^l = \sum_k \frac{\partial C}{\partial z_k^{l+1}}
+\frac{\partial z_k^{l+1}}{\partial z_j^l}
+= \sum_k \delta_k^{l+1}
+\frac{\partial z_k^{l+1}}{\partial z_j^l}
+\]</span></p>
+<p>而：</p>
+<p><span class="math display">\[
+z_k^{l+1} = \sum_j w_{kj}^{l+1}a_j^l + b_k^{l+1}
+= \sum_j w_{kj}^{l+1}\sigma(z_j^l) + b_k^{l+1}
+\]</span></p>
+<p>所以：</p>
+<p><span class="math display">\[
+\frac{\partial z_k^{l+1}}{\partial z_j^l}
+= w_{kj}^{l+1}\sigma&#39;(z_j^l)
+\]</span></p>
+<p>代入：</p>
+<p><span class="math display">\[
+\delta_j^l = \sum_k w_{kj}^{l+1}\delta_k^{l+1}\sigma&#39;(z_j^l)
+\]</span></p>
+<p>写成矩阵形式就是 BP2。</p>
+<h3 id="bp3-和-bp4-的证明">3. BP3 和 BP4 的证明</h3>
+<p>由定义：</p>
+<p><span class="math display">\[
+z_j^l = \sum_k w_{jk}^l a_k^{l-1} + b_j^l
+\]</span></p>
+<p>所以：</p>
+<p><span class="math display">\[
+\frac{\partial z_j^l}{\partial b_j^l} = 1
+\]</span></p>
+<p>因此：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial b_j^l}
+= \frac{\partial C}{\partial z_j^l}
+\frac{\partial z_j^l}{\partial b_j^l}
+= \delta_j^l
+\]</span></p>
+<p>这就是 BP3。</p>
+<p>又因为：</p>
+<p><span class="math display">\[
+\frac{\partial z_j^l}{\partial w_{jk}^l} = a_k^{l-1}
+\]</span></p>
+<p>所以：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w_{jk}^l}
+= \frac{\partial C}{\partial z_j^l}
+\frac{\partial z_j^l}{\partial w_{jk}^l}
+= \delta_j^l a_k^{l-1}
+\]</span></p>
+<p>这就是 BP4。</p>
+<hr />
+<h2 id="八反向传播算法流程">八、反向传播算法流程</h2>
+<h3 id="单个训练样本">单个训练样本</h3>
+<ol type="1">
+<li><strong>输入</strong> <span
+class="math inline">\(x\)</span>：设置输入层激活值 <span
+class="math inline">\(a^1\)</span></li>
+<li><strong>前向传播</strong>：对 <span
+class="math inline">\(l=2,3,\ldots,L\)</span>，计算 <span
+class="math display">\[
+z^l = w^l a^{l-1}+b^l
+\]</span> <span class="math display">\[
+a^l = \sigma(z^l)
+\]</span></li>
+<li><strong>输出层误差</strong>： <span class="math display">\[
+\delta^L = \nabla_a C \odot \sigma&#39;(z^L)
+\]</span></li>
+<li><strong>反向传播误差</strong>：对 <span
+class="math inline">\(l=L-1,L-2,\ldots,2\)</span>，计算 <span
+class="math display">\[
+\delta^l = ((w^{l+1})^T\delta^{l+1})\odot \sigma&#39;(z^l)
+\]</span></li>
+<li><strong>输出梯度</strong>： <span class="math display">\[
+\frac{\partial C}{\partial w_{jk}^l} = a_k^{l-1}\delta_j^l
+\]</span> <span class="math display">\[
+\frac{\partial C}{\partial b_j^l} = \delta_j^l
+\]</span></li>
+</ol>
+<h3 id="小批量随机梯度下降">小批量随机梯度下降</h3>
+<p>对一个小批量数据：</p>
+<ol type="1">
+<li>对每个训练样本 <span
+class="math inline">\(x\)</span>，执行上面的反向传播，得到 <span
+class="math inline">\(\delta^{x,l}\)</span></li>
+<li>更新权重和偏置： <span class="math display">\[
+w^l \to w^l - \frac{\eta}{m}\sum_x \delta^{x,l}(a^{x,l-1})^T
+\]</span> <span class="math display">\[
+b^l \to b^l - \frac{\eta}{m}\sum_x \delta^{x,l}
+\]</span></li>
+</ol>
+<hr />
+<h2 id="九为什么反向传播是快速的">九、为什么反向传播是快速的</h2>
+<p>反向传播的快速性体现在：</p>
+<ul>
+<li>直接数值微分：每个权重都需要一次前向传播，共 <span
+class="math inline">\(O(n)\)</span> 次前向传播</li>
+<li>反向传播：一次前向传播 + 一次反向传播，共 <span
+class="math inline">\(O(1)\)</span> 次前向传播量级</li>
+</ul>
+<p>因此，反向传播比数值微分快 <span class="math inline">\(n\)</span>
+倍，其中 <span class="math inline">\(n\)</span> 是权重数量。</p>
+<p>1986年，Rumelhart、Hinton 和 Williams
+的论文让反向传播被广泛认识，直接推动了神经网络研究的复兴。</p>
+<hr />
+<h2 id="十反向传播的全局视角">十、反向传播的全局视角</h2>
+<p>反向传播可以理解为：</p>
+<blockquote>
+<p>代价函数关于某个权重的变化率，等于从该权重到输出层的所有路径上局部变化率因子的乘积之和。</p>
+</blockquote>
+<p>对于一条路径 <span class="math inline">\(a_j^l, a_q^{l+1}, \ldots,
+a_m^L\)</span>：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w_{jk}^l}
+=
+\sum_{\text{所有路径}}
+\frac{\partial C}{\partial a_m^L}
+\frac{\partial a_m^L}{\partial a_n^{L-1}}
+\cdots
+\frac{\partial a_q^{l+1}}{\partial a_j^l}
+\frac{\partial a_j^l}{\partial w_{jk}^l}
+\]</span></p>
+<p>这个公式看起来复杂，但它说明：</p>
+<ul>
+<li>每个连接都有一个局部变化率因子</li>
+<li>整条路径的变化率是这些因子的乘积</li>
+<li>总的梯度是所有路径贡献之和</li>
+</ul>
+<p>反向传播就是一种巧妙地计算所有这些路径贡献之和的方法。</p>
+<hr />
+<h2 id="十一第2章的核心公式总结">十一、第2章的核心公式总结</h2>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>名称</th>
+<th>公式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前向传播</td>
+<td><span class="math inline">\(a^l=\sigma(w^l
+a^{l-1}+b^l)\)</span></td>
+</tr>
+<tr>
+<td>带权输入</td>
+<td><span class="math inline">\(z^l=w^l a^{l-1}+b^l\)</span></td>
+</tr>
+<tr>
+<td>误差定义</td>
+<td><span class="math inline">\(\delta_j^l=\frac{\partial C}{\partial
+z_j^l}\)</span></td>
+</tr>
+<tr>
+<td>BP1：输出层误差</td>
+<td><span class="math inline">\(\delta^L=\nabla_a
+C\odot\sigma&#39;(z^L)\)</span></td>
+</tr>
+<tr>
+<td>BP2：误差反向传播</td>
+<td><span
+class="math inline">\(\delta^l=((w^{l+1})^T\delta^{l+1})\odot\sigma&#39;(z^l)\)</span></td>
+</tr>
+<tr>
+<td>BP3：偏置梯度</td>
+<td><span class="math inline">\(\frac{\partial C}{\partial
+b_j^l}=\delta_j^l\)</span></td>
+</tr>
+<tr>
+<td>BP4：权重梯度</td>
+<td><span class="math inline">\(\frac{\partial C}{\partial
+w_{jk}^l}=a_k^{l-1}\delta_j^l\)</span></td>
+</tr>
+<tr>
+<td>二次代价输出误差</td>
+<td><span
+class="math inline">\(\delta^L=(a^L-y)\odot\sigma&#39;(z^L)\)</span></td>
+</tr>
+<tr>
+<td>交叉熵输出误差</td>
+<td><span class="math inline">\(\delta^L=a^L-y\)</span></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="十二总结">十二、总结</h2>
+<p>第2章的核心逻辑链是：</p>
+<ol type="1">
+<li><strong>问题</strong>：梯度下降需要计算 <span
+class="math inline">\(\partial C/\partial w\)</span> 和 <span
+class="math inline">\(\partial C/\partial
+b\)</span>，但直接计算太慢。</li>
+<li><strong>工具</strong>：定义误差 <span
+class="math inline">\(\delta_j^l=\partial C/\partial
+z_j^l\)</span>。</li>
+<li><strong>四个方程</strong>：
+<ul>
+<li>BP1 计算输出层误差</li>
+<li>BP2 把误差反向传播到前面层</li>
+<li>BP3 用误差表示偏置梯度</li>
+<li>BP4 用误差和激活值表示权重梯度</li>
+</ul></li>
+<li><strong>算法</strong>：一次前向传播 +
+一次反向传播，即可计算所有梯度。</li>
+<li><strong>意义</strong>：反向传播是神经网络能够高效学习的核心算法，也是深度学习的基础。</li>
+</ol>
+<h3 id="二次代价函数的梯度">3. 二次代价函数的梯度</h3>
+<p>对于输出层神经元 <span class="math inline">\(j\)</span>：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial a_j^L} = a_j^L - y_j
+\]</span></p>
+<p>结合S型函数的导数：</p>
+<p><span class="math display">\[
+\sigma&#39;(z_j^L) = \sigma(z_j^L)(1-\sigma(z_j^L))
+\]</span></p>
+<p>输出层误差为：</p>
+<p><span class="math display">\[
+\delta_j^L = \frac{\partial C}{\partial a_j^L}\sigma&#39;(z_j^L)
+= (a_j^L - y_j)\sigma&#39;(z_j^L)
+\]</span></p>
+<p>这就是反向传播的四个基本方程之一。</p>
+<hr />
+<h3 id="二次代价函数的问题学习缓慢">4. 二次代价函数的问题：学习缓慢</h3>
+<p>考虑一个只有一个输入的神经元，目标输出 <span
+class="math inline">\(y=0\)</span>，实际输出 <span
+class="math inline">\(a=\sigma(z)\)</span>。</p>
+<p>二次代价函数为：</p>
+<p><span class="math display">\[
+C = \frac{(y-a)^2}{2}
+\]</span></p>
+<p>对权重和偏置的偏导数为：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w} = (a-y)\sigma&#39;(z)x = a\sigma&#39;(z)
+\]</span></p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial b} = (a-y)\sigma&#39;(z) = a\sigma&#39;(z)
+\]</span></p>
+<p>当神经元输出接近1时，<span
+class="math inline">\(\sigma&#39;(z)\)</span>
+非常小，导致梯度很小，学习速度极慢。</p>
+<p>这就是<strong>学习缓慢问题</strong>：神经元在明显错误时，反而学得很慢。</p>
+<hr />
+<h3 id="交叉熵代价函数">5. 交叉熵代价函数</h3>
+<p>为了解决二次代价函数的学习缓慢问题，引入<strong>交叉熵代价函数</strong>：</p>
+<p><span class="math display">\[
+C = -\frac{1}{n}\sum_x \left[ y\ln a + (1-y)\ln(1-a) \right]
+\]</span></p>
+<p>其中：</p>
+<ul>
+<li><span class="math inline">\(a\)</span> 是神经元输出</li>
+<li><span class="math inline">\(y\)</span> 是期望输出</li>
+</ul>
+<p>交叉熵的性质：</p>
+<ul>
+<li>非负：<span class="math inline">\(C &gt; 0\)</span></li>
+<li>当 <span class="math inline">\(a \approx y\)</span> 时，<span
+class="math inline">\(C \approx 0\)</span></li>
+</ul>
+<p>对权重求偏导：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w_j}
+= \frac{1}{n}\sum_x x_j(\sigma(z)-y)
+\]</span></p>
+<p>对偏置求偏导：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial b}
+= \frac{1}{n}\sum_x (\sigma(z)-y)
+\]</span></p>
+<p>可以看到，<span class="math inline">\(\sigma&#39;(z)\)</span>
+被约掉了。因此：</p>
+<ul>
+<li>误差越大，梯度越大</li>
+<li>学习速度越快</li>
+<li>避免了二次代价函数中因 <span
+class="math inline">\(\sigma&#39;(z)\)</span> 过小导致的学习缓慢</li>
+</ul>
+<hr />
+<h3 id="多神经元交叉熵">6. 多神经元交叉熵</h3>
+<p>对于多输出神经元网络：</p>
+<p><span class="math display">\[
+C = -\frac{1}{n}\sum_x \sum_j
+\left[
+y_j\ln a_j^L + (1-y_j)\ln(1-a_j^L)
+\right]
+\]</span></p>
+<p>其中 <span class="math inline">\(a_j^L\)</span> 是输出层第 <span
+class="math inline">\(j\)</span> 个神经元的激活值。</p>
+<hr />
+<h3 id="柔性最大值softmax与对数似然代价">7.
+柔性最大值（Softmax）与对数似然代价</h3>
+<p>另一种输出层设计是 <strong>Softmax 层</strong>：</p>
+<p><span class="math display">\[
+a_j^L = \frac{e^{z_j^L}}{\sum_k e^{z_k^L}}
+\]</span></p>
+<p>它满足：</p>
+<p><span class="math display">\[
+\sum_j a_j^L = 1,\quad a_j^L &gt; 0
+\]</span></p>
+<p>因此输出可以解释为概率分布。</p>
+<p>配合<strong>对数似然代价函数</strong>：</p>
+<p><span class="math display">\[
+C = -\ln a_j^L
+\]</span></p>
+<p>其中 <span class="math inline">\(j\)</span>
+是正确分类对应的输出神经元。</p>
+<p>其梯度为：</p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial b_j^L} = a_j^L - y_j
+\]</span></p>
+<p><span class="math display">\[
+\frac{\partial C}{\partial w_{jk}^L} = a_k^{L-1}(a_j^L - y_j)
+\]</span></p>
+<p>同样避免了学习缓慢问题。</p>
+<hr />
+<h2 id="三梯度下降算法">三、梯度下降算法</h2>
+<h3 id="基本思想">1. 基本思想</h3>
+<p>梯度下降是一种最小化函数的迭代算法。</p>
+<p>假设要最小化函数 <span class="math inline">\(C(v)\)</span>，其中
+<span class="math inline">\(v = (v_1,v_2,\ldots)\)</span>
+是参数向量。</p>
+<p>把 <span class="math inline">\(C\)</span>
+想象成一个山谷，梯度下降就像让一个小球沿着最陡的下坡方向滚到谷底。</p>
+<hr />
+<h3 id="梯度的定义">2. 梯度的定义</h3>
+<p>对于多元函数 <span
+class="math inline">\(C(v_1,v_2,\ldots,v_m)\)</span>，梯度定义为偏导数向量：</p>
+<p><span class="math display">\[
+\nabla C \equiv
+\left(
+\frac{\partial C}{\partial v_1},
+\frac{\partial C}{\partial v_2},
+\ldots,
+\frac{\partial C}{\partial v_m}
+\right)^T
+\]</span></p>
+<hr />
+<h3 id="参数变化与代价变化的关系">3. 参数变化与代价变化的关系</h3>
+<p>当参数发生微小变化 <span class="math inline">\(\Delta v = (\Delta
+v_1,\ldots,\Delta v_m)^T\)</span> 时：</p>
+<p><span class="math display">\[
+\Delta C \approx \nabla C \cdot \Delta v
+\]</span></p>
+<p>为了让 <span class="math inline">\(C\)</span> 减小，需要让 <span
+class="math inline">\(\Delta C &lt; 0\)</span>。</p>
+<p>选择：</p>
+<p><span class="math display">\[
+\Delta v = -\eta \nabla C
+\]</span></p>
+<p>其中 <span class="math inline">\(\eta &gt; 0\)</span>
+是<strong>学习速率</strong>。</p>
+<p>则：</p>
+<p><span class="math display">\[
+\Delta C \approx -\eta \nabla C \cdot \nabla C
+= -\eta \|\nabla C\|^2 \le 0
+\]</span></p>
+<p>因此 <span class="math inline">\(C\)</span> 会持续下降。</p>
+<hr />
+<h3 id="梯度下降更新规则">4. 梯度下降更新规则</h3>
+<p><span class="math display">\[
+v \to v&#39; = v - \eta \nabla C
+\]</span></p>
+<p>对于神经网络中的权重和偏置：</p>
+<p><span class="math display">\[
+w_k \to w_k&#39; = w_k - \eta \frac{\partial C}{\partial w_k}
+\]</span></p>
+<p><span class="math display">\[
+b_l \to b_l&#39; = b_l - \eta \frac{\partial C}{\partial b_l}
+\]</span></p>
+<p>重复应用这些更新规则，就可以逐步找到使代价函数最小的权重和偏置。</p>
+<hr />
+<h3 id="学习速率-eta-的选择">5. 学习速率 <span
+class="math inline">\(\eta\)</span> 的选择</h3>
+<ul>
+<li><span class="math inline">\(\eta\)</span>
+太小：每次更新步长太小，学习非常缓慢</li>
+<li><span class="math inline">\(\eta\)</span>
+太大：可能越过最小值，导致代价函数震荡甚至发散</li>
+<li>实践中，<span class="math inline">\(\eta\)</span>
+通常需要根据具体问题调整</li>
+</ul>
+<hr />
+<h3 id="随机梯度下降sgd">6. 随机梯度下降（SGD）</h3>
+<p>直接使用全部训练样本计算梯度：</p>
+<p><span class="math display">\[
+\nabla C = \frac{1}{n}\sum_x \nabla C_x
+\]</span></p>
+<p>当 <span class="math inline">\(n\)</span>
+很大时，计算代价非常高。</p>
+<p><strong>随机梯度下降</strong>的做法是：</p>
+<ul>
+<li>随机选取一个小批量数据 <span
+class="math inline">\(X_1,X_2,\ldots,X_m\)</span></li>
+<li>用这个小批量估计整体梯度：</li>
+</ul>
+<p><span class="math display">\[
+\nabla C \approx \frac{1}{m}\sum_{j=1}^m \nabla C_{X_j}
+\]</span></p>
+<p>然后更新权重和偏置：</p>
+<p><span class="math display">\[
+w_k \to w_k&#39; = w_k - \frac{\eta}{m}\sum_j \frac{\partial
+C_{X_j}}{\partial w_k}
+\]</span></p>
+<p><span class="math display">\[
+b_l \to b_l&#39; = b_l - \frac{\eta}{m}\sum_j \frac{\partial
+C_{X_j}}{\partial b_l}
+\]</span></p>
+<p>这样每次更新只需要计算一小部分样本，大大加速学习。</p>
+<hr />
+<h3 id="迭代期epoch">7. 迭代期（Epoch）</h3>
+<ul>
+<li>把所有训练样本都用完一次，称为一个<strong>迭代期</strong></li>
+<li>然后重新打乱数据，开始下一个迭代期</li>
+<li>重复多个迭代期，直到代价函数收敛或验证集性能不再提升</li>
+</ul>
+<hr />
+<h3 id="梯度下降的直观理解">8. 梯度下降的直观理解</h3>
+<p>梯度下降可以看作：</p>
+<ol type="1">
+<li>计算当前点的梯度 <span class="math inline">\(\nabla C\)</span></li>
+<li>沿着梯度的反方向移动一小步</li>
+<li>重复直到到达谷底</li>
+</ol>
+<p>公式：</p>
+<p><span class="math display">\[
+v \to v&#39; = v - \eta \nabla C
+\]</span></p>
+<p>对于神经网络：</p>
+<p><span class="math display">\[
+w \to w&#39; = w - \eta \frac{\partial C}{\partial w}
+\]</span></p>
+<p><span class="math display">\[
+b \to b&#39; = b - \eta \frac{\partial C}{\partial b}
+\]</span></p>
+<hr />
+<h2 id="四三者之间的关系">四、三者之间的关系</h2>
+<ol type="1">
+<li><strong>S型神经元</strong>提供平滑、可微的输出，使得权重和偏置的微小变化只引起输出的微小变化。</li>
+<li><strong>代价函数</strong>衡量网络输出与期望输出的差距，是学习的“目标函数”。</li>
+<li><strong>梯度下降算法</strong>利用代价函数的梯度，逐步调整权重和偏置，使代价函数最小化。</li>
+<li><strong>反向传播算法</strong>则提供了一种高效计算梯度的方法，使得梯度下降在多层网络中可行。</li>
+</ol>
+<hr />
+<h2 id="五核心公式汇总">五、核心公式汇总</h2>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>概念</th>
+<th>公式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S型函数</td>
+<td><span
+class="math inline">\(\sigma(z)=\frac{1}{1+e^{-z}}\)</span></td>
+</tr>
+<tr>
+<td>S型函数导数</td>
+<td><span
+class="math inline">\(\sigma&#39;(z)=\sigma(z)(1-\sigma(z))\)</span></td>
+</tr>
+<tr>
+<td>S型神经元输出</td>
+<td><span class="math inline">\(a=\sigma(w\cdot x+b)\)</span></td>
+</tr>
+<tr>
+<td>二次代价函数</td>
+<td><span
+class="math inline">\(C=\frac{1}{2n}\sum_x\|y-a\|^2\)</span></td>
+</tr>
+<tr>
+<td>交叉熵代价函数</td>
+<td><span class="math inline">\(C=-\frac{1}{n}\sum_x[y\ln
+a+(1-y)\ln(1-a)]\)</span></td>
+</tr>
+<tr>
+<td>梯度</td>
+<td><span class="math inline">\(\nabla C=\left(\frac{\partial
+C}{\partial v_1},\ldots,\frac{\partial C}{\partial
+v_m}\right)^T\)</span></td>
+</tr>
+<tr>
+<td>梯度下降更新</td>
+<td><span class="math inline">\(v\to v&#39;=v-\eta\nabla C\)</span></td>
+</tr>
+<tr>
+<td>权重更新</td>
+<td><span class="math inline">\(w_k\to w_k&#39;=w_k-\eta\frac{\partial
+C}{\partial w_k}\)</span></td>
+</tr>
+<tr>
+<td>偏置更新</td>
+<td><span class="math inline">\(b_l\to b_l&#39;=b_l-\eta\frac{\partial
+C}{\partial b_l}\)</span></td>
+</tr>
+<tr>
+<td>随机梯度下降</td>
+<td><span class="math inline">\(w_k\to
+w_k&#39;=w_k-\frac{\eta}{m}\sum_j\frac{\partial C_{X_j}}{\partial
+w_k}\)</span></td>
+</tr>
+<tr>
+<td>输出层误差（二次代价）</td>
+<td><span
+class="math inline">\(\delta_j^L=(a_j^L-y_j)\sigma&#39;(z_j^L)\)</span></td>
+</tr>
+<tr>
+<td>输出层误差（交叉熵）</td>
+<td><span class="math inline">\(\delta_j^L=a_j^L-y_j\)</span></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<p>总结：S型神经元让网络可微、可学习；代价函数定义学习目标；梯度下降提供优化方法；反向传播则高效计算梯度。四者共同构成了神经网络学习的基础。</p>
+</body>
+</html>
