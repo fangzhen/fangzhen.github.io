@@ -1,7 +1,4 @@
-#+INCLUDE: settings.org
-
-#+LATEX_HEADER: \usepackage{xeCJK}
-#+LATEX_HEADER: \setCJKmainfont{PingFang SC}
+#+INCLUDE: settings_zh.org
 
 #+TITLE:个人简历
 

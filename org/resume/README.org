@@ -11,7 +11,8 @@ brew install mactex-no-gui
 
 For Chinese([[./简历.org][简历.org]]), you may need to add the code below to your Emacs config.
 #+begin_src emacs-lisp
-(org-latex-pdf-process '("xelatex -interaction nonstopmode %f" "xelatex -interaction nonstopmode %f"))
+(require 'ox-latex)
+(setq org-latex-compiler "xelatex")
 #+end_src
 
 
