@@ -1,256 +1,333 @@
 ---
 layout: post
-title: IO monad 如何封装函数副作用
+title: 纯函数式语言如何处理副作用
 tags: haskell side-effect functional-programming
 featured: true
 date: 2023-03-13
-update: 2023-03-13
+update: 2026-10-13
 ---
 
 ## 引言
-本文对纯函数式语言中如何用Monad封装函数副作用进行介绍和分析。
 
-本文需要对[编程范式](https://en.wikipedia.org/wiki/Programming_paradigm)和函数式编程有基本的了解。
-最好对函数式编程中的[factor, applicative, moand概念](https://www.adit.io/posts/2013-04-17-functors,_applicatives,_and_monads_in_pictures.html)有所了解。
+纯函数式编程要求表达式具有**引用透明性**：可以用等价的值替换表达式，而不改变程序的含义。对纯函数来说，结果只取决于显式输入，不会在求值时顺便改变外部环境。
+但程序需要读取输入、写入文件、访问网络、获取系统时间。这些操作要么改变外部状态，要么依赖未显式传入的环境信息。如果把它们当作普通纯表达式，重复求值、共享结果或省略求值都可能改变程序行为。
 
 文中示例代码主要使用haskell，需要对haskell有一定的了解。
+Haskell 使用 IO 将这些操作纳入纯函数式程序。本文分三个层次解释它：
 
-## 函数副作用
+1. **概念模型**：用 World-Passing（世界传递）将外部交互描述为纯状态转换，并说明为什么不能照字面实现。
+2. **语言层面**：用 IO 动作和 `bind` 保留模型中的组合与顺序关系，而不要求应用代码处理真实世界的状态表示。
+3. **编译器层面**：以 GHC 为例，说明如何用状态令牌、求值结构和原语效应属性实现这些语义，而不是计算世界快照。
 
-对于纯函数，同样的输入总会产生同样的输出，但是像很多IO功能，如`print`， `getchar`，它们的执行要在console上进行输出或者读取用户输入，但是并不体现在返回值上，也就是所谓的副作用。
+这里需要区分 Haskell 的语言语义与 GHC 的实现细节。前者规定程序应当如何表现，后者说明一种实现如何保留这些语义。第三章的源码以 GHC 9.12.2 为准，并不要求读者在使用 IO 时了解这些内部结构。
 
-对于副作用，主要解决两个问题：
-1. 调用顺序。lazy evaluation带来的结果是编译器只计算为了得到最终结果必要的值，而计算过程可能打乱顺序。
-2. 纯函数可以做Memoization优化。但是副作用在函数每次调用都需要实际被执行。
+## 1. 副作用与 World-Passing
 
-> 这里副作用跟有时候会讲到的变量可变性没有关系。有副作用的函数中，变量/参数仍然是immutable的。
+### 副作用与环境依赖
 
-**副作用本质上是因为函数执行是跟程序外部的真实世界相关联的，只不过在函数参数和返回上没有体现出来。**
+修改全局变量、更新可变内存、写文件、发送网络请求，都会改变程序可观察的状态，通常称为副作用。读取文件、获取系统时间虽然不一定改变环境，却会依赖外部状态，同样不能直接当作只由显式参数决定的纯计算。
 
-因此为了把有副作用的函数改写为纯函数，我们可以给函数加个*超能力*，让函数把真实世界作为参数和返回值。
-我们给任何有副作用的函数添加`RealWorld`参数和返回值（没有副作用的函数添加只会带来性能损失/复杂性提高，并不会带来正确性上的差别）。例如
-```
-getchar :: RealWorld -> (Char, RealWorld)
-getchar r = magicGetcharAndChangeWorld(r)
-```
-理想状态下，`getchar`（或任何其他函数）可以类似改写，改写后就变成了纯函数。例如可以定义`get2chars`为
-```
-get2chars :: realWorld -> ([Char], RealWorld)
-get2chars r1 = let c1, r2 = getchar(r1)
-                   c2, r3 = getchar(r2) in
-                   ([c1, c2], r3)
-```
+本文将这两类操作一起讨论。它们共同的问题是：如果环境依赖没有被表达出来，相同的函数参数就不足以确定计算结果和行为。
 
-这个方案带来两个新问题：
-1. 所有副作用函数都要加RealWorld 参数和返回值，侵入性强，而且难以维护；
-   下文我们提到副作用函数，指的就是加了RealWorld参数和返回值的函数，技术上，它其实是纯函数。
-   类型为`RealWorld -> (a, RealWorld)`。
-2. `RealWorld`无法在程序内部具体表示和修改，因为按照定义，它的范畴是比程序更广的。所以最终需要`MagicGetcharsAndChangeWorld`从`realWorld`获取字符并返回`new realWorld`。它是最终连接程序内部世界与realworld的桥梁。
+不过，操作名称本身不能决定是否纯。例如，使用显式种子、返回新种子的伪随机数生成可以写成纯函数；从系统获取随机数据则涉及环境交互。
 
-我们接下来考虑如何解决这两个新问题。
+> 我认为副作用并没有通用的严格定义，但是具体到某个语言，尤其是函数式编程语言，它是有事实上的定义的，是由编译器或语言标准规定的行为隐含的。
+> 例如任何操作都会对外部世界产生影响，比如至少要花时间。假如我作为一个蹩脚的程序员，想通过循环一定次数来计时，这时候如果编译器认为循环没有做事情而优化掉，就会不符合我的预期。作为一般程序员，我应该了解编译器的这类优化，并采用更好的方案。
 
-## IO monad
+### 与纯函数求值的冲突
 
-monad 用来解决第一个问题。下面代码是个示例：基本思路是使用 `MyIO` monad 把`RealWorld`相关的代码封装起来，使得业务代码不需要考虑`RealWorld`相关的逻辑，但是最终能达到顺序调用的目的。
+在通常的命令式代码中，语句顺序用来指定操作顺序。纯表达式则没有同样的要求：只要不改变程序含义，实现可以共享重复计算的结果，也可以省略不需要的计算。
 
-```
-type RealWorld = Int
-realWorld = 1
-count=40000000
+Haskell 还是一门非严格语言。普通表达式的值只有在需要时才会被求值，因此源码中写在前面的表达式，不一定先被求值；一个没有被使用的表达式，可能始终不被求值。
 
-countdown :: Int -> RealWorld -> ((), RealWorld )
-countdown 1 r = ((), r)
-countdown x r = countdown (x-1) r
+假如打印文字只是一个普通表达式，就会出现问题：
 
-data MyIO a = Act (RealWorld -> (a, RealWorld))
-class MyMonad m where
-    mreturn :: a -> m a                  -- "unit"
-    (>->=)  :: m a -> (a -> m b) -> m b  -- "bind"
-    (>->)  :: m a -> m b -> m b
+- 结果没有被使用时，是否还要打印？
+- 两个相同的表达式被共享后，是打印一次还是两次？
+- 调整求值顺序后，输出顺序是否也会改变？
 
-instance MyMonad MyIO where
-    m >->= k = Act $ \r1 -> let Act s1 = m
-                                (x, r2) = s1 r1
-                                Act s2 = k x
-                                (y, r3) = s2 r2 in
-                              (y, r3)
-    m >-> k = Act $ \r1 -> let Act s1 = m
-                               (_, r2) = s1 r1
-                               Act s2 = k
-                               (y, r3) = s2 r2 in
-                             (y, r3)
-    mreturn x = Act $ \r -> (x, r)
+这不是说纯函数式语言无法表达顺序，而是说：**不能把有外部影响的操作，直接交给普通纯表达式的求值规则处理。** 非严格求值让这个问题更明显，但问题并不只存在于非严格语言中。
 
-msleep :: MyIO ()
-msleep = Act $ countdown count
+### World-Passing 概念模型
 
-mymain = msleep
---mymain = msleep >->= \x -> msleep
---mymain = msleep >-> msleep
-main = let Act s = mymain
-           (res, r) = s realWorld in
-  print r
+一种解释方法是将外部状态显式加入输入和输出。这个概念模型假设：外部世界的状态可以作为一个数学上的值 `World`，参与纯函数的状态转换。于是可以写出这样的签名：
+
+```haskell
+getCharW :: World -> (Char, World)
+putCharW :: Char -> World -> ((), World)
 ```
 
-这个示例是对haskell中`IO`的简化实现，并演示以`mymain`作为程序入口，以`MyIO`封装函数副作用的使用。下面表格说明了示例中的实现与haskell中实现/概念的对应关系。
+这里使用 `World`，是为了与 GHC 内部的 `RealWorld` 类型区分。这些签名是概念示意，不是 Haskell 标准库函数的实际类型。
 
-| 示例中的实现 | haskell 对应 | 说明                                                                                       |
-| `MyMonad`    | `Monad`      | monad type class定义                                                                       |
-| `MyIO`       | `IO`         | 封装 `RealWorld`的使用                                                                     |
-| `msleep`     | `getchar`等  | 任意返回`MyIO`类型的函数                                                                   |
-| `mymain`     | `main`       | 使用`MyIO`的程序入口                                                                       |
-| `countdown`  | 无           | 模拟有副作用的函数（此处为时间消耗），没有haskell的实现对应。                              |
-| `main`       | 无           | 模拟编译器对main的执行，没有haskell的实现对应。 可以理解为编译器编译时调用`main`的处理逻辑 |
+如果模型中的输入状态包含决定操作结果所需的信息，就可以把操作描述为状态转换：输入一个世界状态，输出结果和后继状态。这是建模假设，并不是说现实交互天然具有可预测性，也不是说程序可以提前计算用户未来会输入什么。
 
-> Note: `countdown`和`main`在本示例中用来模拟haskell语言之外的行为。
+两个动作之间的顺序，可以通过传递状态来表达：
 
-下面我们说明`MyIO`如何封装了副作用以及副作用是如何被执行的：
-1. 总体来说，`main`把封装在`mymain`中的副作用解封出来并执行。
-
-   `main`中，为了计算出`(res, r)`的值，我们看到以下依赖：`(res, r) -> s -> mymain`。`let`部分实际做的事情就是把封装在`MyIO`中的`s`拿出来，并以`realWorld`作为参数调用。`s`的类型是`RealWorld -> (a, RealWorld)`，是被封装有副作用的过程。
-
-   在`countdown`有副作用的情况下，`msleep`本身还是pure的。`msleep`执行并不会实际执行`countdown`，而只是封装了它。在`mymain=msleep`时，`main`中被解封出来的s就是`countdown 40000000`，也就是在main中执行到`s realWorld`时才实际执行了`countdown`。
-
-2. 再来看`>->=`的实现，看看`m >->= k`做了什么：
-
-   总体来说，`m >->= k`把封装在`m`和`k x`中的副作用`s1`和`s2`合并为`s3`并封装。
-
-   具体来说，它封装了另一个函数`s3`，该函数被调用时，`let`部分很明确的显示了整个执行步骤，可以看到变量有依赖，这决定了执行的顺序。例如在`s3`被调用时，有副作用的`s1`会在`s2`之前执行。而`m>->=k`本身还是pure的，它只是封装了s3。
-
-
-我们可以注意到，返回`MyIO`的函数**本身还是纯函数，但是把副作用函数封装在了MyIO中**。通过解封装MyIO并执行里面的副作用函数，达到了顺序执行有副作用函数的效果。
-
-`>->` 跟`>->=`类似，当我们需要顺序执行，但是后面的函数不依赖前面的结果时，可以简化。
-例如上面示例中 `msleep >->= \x -> msleep`和`msleep >-> msleep`可以达到同样的效果。
-
-## RealWorld 不real
-显然我们不可能把真正的`realworld`传到程序内部，我们只可能尽可能小的部分，还要能达到目标。
-
-回忆一下，我们引入RealWorld是为了解决两个问题：1. 执行顺序; 2. 避免Memoization.
-
-在Monad解决了执行顺序的问题后，我们还需要解决Memoization的问题，在函数被多次执行时，需要确实被执行（比如上面例子中消耗时间）。例如当`s1 s2`和`r1 r2`分别相同的时候，调用`s3`时，`s1 r1`和`s2 r2`也需要两次都要执行。
-
-这一点其实也已经满足。
-背后的情况是，编译器GHC并不会记忆函数结果，即使使用相同的参数多次调用，每次都会重新计算。
-我猜测GHC应该并没有对RealWorld做特殊处理,只是依赖了它不会记忆函数结果，就足够保证函数应该被执行的时候就会执行。
-
-> 这里不会记忆的是有参数的函数。对于没有参数的函数，在haskell中，其实和变量没区别。
-> 另一方面，副作用函数的类型是`RealWorld -> (a, RealWorld)`，它一定是有参数的。
-
-可以看到上面的示例中，在`msleep >-> msleep`的情况下，`s1 r1`和`s2 r2`都是`(countdown 40000000) realWorld`，通过执行时间我们可以推测执行了两遍。
-
-### 编译执行，记录一下执行时间
-```
-$ ghc -dynamic test2.hs  && time ./test2
-```
-mymain 在执行一次`msleep`和两次`msleep`的情况下，可以看到运行时间差不多翻倍。
-```
-# mymain = msleep
-real    0m0.409s
-
-# mymain = msleep >->= \x -> msleep
-real    0m0.763s
-
-# mymain = msleep >->= msleep
-real    0m0.763s
+```haskell
+getTwoCharsW :: World -> ([Char], World)
+getTwoCharsW w0 =
+    case getCharW w0 of
+        (c1, w1) -> case getCharW w1 of
+            (c2, w2) -> ([c1, c2], w2)
 ```
 
-作为对比
+第二次读取使用第一次返回的 `w1`。在这个模型中，后一步处理的是前一步之后的世界，而不是原来的 `w0`。
+
+这说明了顺序状态传递的含义。不过，普通 Haskell 元组可以包含尚未求值的字段；上面的概念代码不能单凭类型签名就证明真实 I/O 的执行顺序。实际实现还需要相应的求值结构和底层操作语义，第三章会继续讨论。
+
+### 为什么概念模型不能照字面实现？
+
+模型假设世界状态可以作为数学上的值参与计算，但这不等于程序能够将它表示为普通数据。如果照字面把上述函数实现成纯状态转换，就需要表示决定交互结果的外部状态，并从旧状态计算出新状态。对于真实交互，这不是一个可直接实现的方案。
+
+问题不仅在于世界状态难以完整表示，还在于：**计算世界的表示，不等于操作真实世界。** 计算一个文件系统状态的副本，并不等于向磁盘写入文件；计算一个终端状态的副本，也不等于真正读取用户输入。实际交互仍然需要操作系统和硬件参与，不能由对世界快照的纯计算代替。
+
+即使暂时接受这个理想化假设，直接向应用代码暴露状态传递也有两个问题。
+
+首先，程序员需要在所有相关函数中手动传递 `w0`、`w1`、`w2`，即使业务逻辑只关心读取到的字符。状态传递会占据大量样板代码。
+
+其次，普通函数类型没有限制旧状态的复用：
+
+```haskell
+let (c1, w1) = getCharW w0
+    (c2, w2) = getCharW w0
+in ...
 ```
-countdown 1 = ()
-countdown x = countdown (x-1)
 
-msleep = countdown 40000000
+两次读取都使用 `w0`，没有表达“先读一次，再从后继状态读第二次”。对于可持久化的数据结构，保留并复用旧状态完全合理；但外部 I/O 不能因此回到之前的终端输入或撤销已经发送的消息。
 
+因此，World-Passing 可以解释状态依赖，却不能照字面成为真实 I/O 的实现。可实现的方案需要保留它表达的组合与顺序关系，同时由底层操作完成外部交互，而不是要求程序存储和计算真实世界的快照。下面两章分别介绍 IO 在语言层面的抽象，以及 GHC 在编译器层面的实现。
+
+## 2. IO Monad 在语言层面保证执行顺序
+
+### IO a 是动作，不是动作的结果
+
+IO 保留了概念模型中“组合动作并指定顺序”的思路，但不要求先把真实世界表示为普通数据。程序员构造和组合的是动作值，实际交互由执行环境中的底层操作完成。
+
+`IO a` 表示一个执行后可能产生 `a` 的动作。它不是已经得到的 `a`，也不是装着外部世界快照的容器。
+
+```haskell
+sayHello :: IO ()
+sayHello = putStrLn "hello"
+```
+
+定义或引用 `sayHello` 本身不会打印文字。正常的 Haskell 程序通过入口 `main` 组合并执行 IO 动作；交互环境也可以执行动作。“动作描述”是一个有用的理解方式，但不意味着 GHC 一定会为它构造一棵可供检查的指令树。
+
+动作值可以共享，执行次数却由使用方式决定：
+
+```haskell
+main :: IO ()
 main = do
-    print msleep
-    print msleep  -- 执行print msleep 一次或多次并不会造成运行时间有显著差别
+    let act = putStrLn "hello"
+    act
+    act
 ```
 
-## 其他
+这里共享了同一个 `act`，但正常执行会打印两次。共享的是动作值，不是一次执行的结果。
 
-### 怎么理解副作用
-一方面，haskell作为纯函数语言，无法直接定义有副作用的函数；另一方面，我们把haskell函数`countdown`的执行时间作为函数副作用，并基于此演示了如何使用MyIO Monad 来封装副作用。
+### bind 如何组合动作
 
-那么到底怎么来定义副作用呢？对程序之外的真实世界有影响？这太笼统了。比如函数执行都需要时间的，一般我们不把时间作为副作用，但是我们上面示例的countdown，就是把消耗时间当成了副作用。
+Monad 提供组合计算的接口，其中 `bind` 的类型是：
 
-反过来，我们可以这么定义有副作用的函数，如果我们希望对这个函数的调用：
-1. 需要有确定的执行顺序
-2. 多次调用的情况下，需要每次调用都实际执行
-那么就认为这个函数有副作用。
-
-在上面`MyIO`封装函数副作用的实现下，我们就需要把副作用函数的参数和返回值加上`RealWorld`类型，对`countdown`来说，就`从countdown :: Int -> ()`变成了 `countdown :: Int -> RealWorld -> ((), RealWorld )`，即变成了没有副作用的纯函数。然后再通过`MyIO`把`RealWorld`封装起来，让基于`countown`的函数无需处理`RealWorld`逻辑。
-
-当然如果不用上面定义的`MyIO`，而用系统的`IO` Monad来实现我们把时间消耗作为副作用的`countdown`也可以，如下：
-```
-{-# LANGUAGE MagicHash #-}
-{-# LANGUAGE UnboxedTuples #-}
-import GHC.Prim
-import GHC.Base
-
-count=40000000
-
-countdown :: Int -> State# RealWorld -> (# State# RealWorld, () #)
-countdown 1 r = (# r, () #)
-countdown x r = countdown (x-1) r
-
-msleep :: IO ()
-msleep = IO $ countdown count
-
---main = msleep -- use 0.368s
-main = msleep >>= \x ->  msleep -- use 0.734s
+```haskell
+(>>=) :: Monad m => m a -> (a -> m b) -> m b
 ```
 
-副作用与Monad没有必然联系，只是类似`IO`Monad的实现把两者结合起来。
+对 IO 而言，它的语义是：先执行第一个动作，再将其结果传给后续函数，继续执行该函数产生的动作。
 
-### Lazy Evaluation
-```
-countdown :: Int -> Int -> ((), Int )
-countdown 1 r = ((), r)
-countdown x r = countdown (x-1) r
-
-count = 40000000
-
-main = let (_, r1) = countdown count 1
-           (res, r2) = countdown count r1
-  in do
-    print res
---    print r2
+```haskell
+getTwoChars :: IO [Char]
+getTwoChars =
+    getChar >>= \c1 ->
+    getChar >>= \c2 ->
+    pure [c1, c2]
 ```
 
-这段代码，在`print r2`这行是否被注释掉的不同情况下，执行时间分别为0.39s和0.78s。差不多是一半的时间。原因是没有`print r2`是就不需要计算r2的值，进而不需要计算r1的值，从而第一个`countdown`不用执行。
+也可以用 `do` 写成：
 
-上面`MyIO` monad示例中，最后main函数如果`print r`改为`print res`，也会因为lazy eval而只会执行一次`countdown count`。
+```haskell
+getTwoChars :: IO [Char]
+getTwoChars = do
+    c1 <- getChar
+    c2 <- getChar
+    pure [c1, c2]
+```
 
-## references
-* [GHC的IO实现](https://hackage.haskell.org/package/base-4.18.0.0/docs/src/GHC.Base.html#returnIO)
-* [haskell wiki IO inside](https://wiki.haskell.org/IO_inside):
-我参考这个文档比较多，但是最终思路不太一样。本文大概只涉及了这个文档关于IO Monad实现部分的内容（1,2,3）。
+`pure` 在这里构造一个返回列表的动作，不增加外部交互。传统示例也常使用 `return`；它不是命令式语言中“提前退出函数”的语句。
 
-   文中给出的实现有个typo。`runIO m s` 应为`runIO m t1`
-   ```
-   instance Monad IO where
-       m >>= k  = let runIO (Act m) = m in
-                  Act $ \t1 -> case runIO m s of (x, t2) -> runIO (k x) t2
-       return x = Act $ \t1 -> (x, t1)
-   ```
+Haskell 语言报告要求实现保留 IO 组合所指定的动作顺序。这里的保证来自 **IO 的具体语义**，不是说所有 Monad 都代表外部 I/O，或都具有相同的执行行为。
 
-* fuctors, applicatives, monads 介绍。
-   <https://www.adit.io/posts/2013-04-17-functors,_applicatives,_and_monads_in_pictures.html>
-* 范畴论是haskell中有些feature的数学基础。
-  - <https://bartoszmilewski.com/2014/10/28/category-theory-for-programmers-the-preface/>
-  - [segmentfault上对前两部分的翻译](https://segmentfault.com/t/%E8%8C%83%E7%95%B4%E8%AE%BA)
-* haskell 基础
-  - <http://learnyouahaskell.com/chapters>
-  - <https://downloads.haskell.org/ghc/latest/docs/users_guide/exts/primitives.html>
-* memoization:
-  - <https://wiki.haskell.org/Memoization>
-  - <http://conal.net/blog/posts/elegant-memoization-with-functional-memo-tries>
-* 关于haskell里side effect跟monad相关的一些讨论
-  - <https://stackoverflow.com/questions/2488646/why-are-side-effects-modeled-as-monads-in-haskell>
-  - <https://news.ycombinator.com/item?id=16419877>
-  - <https://stackoverflow.com/questions/4063778/in-what-sense-is-the-io-monad-pure>
-  - <https://stackoverflow.com/questions/41829618/functional-programming-where-does-the-side-effect-actually-happen>
-* 其他Moand
-  - <https://wiki.haskell.org/All_About_Monads>
-  - [详解函数式编程之Monad](https://netcan.github.io/2020/09/30/%E8%AF%A6%E8%A7%A3%E5%87%BD%E6%95%B0%E5%BC%8F%E7%BC%96%E7%A8%8B%E4%B9%8BMonad/)
+### 用状态传递理解 bind
+
+沿用第一章的模型，可以用以下定义示意动作组合。`Action` 的构造器假定只供实现内部使用：
+
+```haskell
+newtype Action a = Action (World -> (a, World))
+
+bindAction :: Action a -> (a -> Action b) -> Action b
+bindAction (Action first) k = Action $ \w0 ->
+    case first w0 of
+        (x, w1) ->
+            case k x of
+                Action next -> next w1
+```
+
+`bindAction` 把前一个动作返回的状态交给后一个动作。应用代码只需要处理结果 `x` 和后续动作，不必命名或传递 `w1`。
+
+这仍是状态传递的示意，不是 GHC 的 IO 实现。仅仅用 `Action` 封装函数，并不能让假想的世界状态变得可表示，也不能把纯状态计算变成真实交互。实际 IO 保留这种组合结构，但使用状态令牌表达依赖，并由底层操作执行交互；常规接口不向应用代码暴露可取出、复制和回退的世界快照。
+
+这种封装不等于线性类型检查。GHC 底层定义使用的是普通函数箭头，内部模块也提供构造器和不安全接口。更准确的说法是：**常规 IO 接口隐藏状态传递，IO 的组合语义指定顺序，编译器和运行时负责保留它。**
+
+### 动作顺序与求值顺序的边界
+
+执行一个 IO 动作，不意味着把它返回的纯值求值到底。例如：
+
+```haskell
+main :: IO ()
+main = do
+    _x <- pure (error "not evaluated" :: Int)
+    putStrLn "still running"
+```
+
+这个程序会打印文字，因为后续没有使用 `_x`。`<-` 接收动作的结果，并不自动对该结果进行深度求值。
+
+还有三个边界需要记住：
+
+- **异常**：动作可能抛出异常或不终止，不一定返回结果；前面的状态转换模型省略了这些情况。
+- **并发**：`forkIO` 等操作可以创建线程。一个线程中的动作组合，不会自动规定不同线程之间所有副作用的先后关系；跨线程顺序需要同步。
+- **惰性 I/O**：`readFile`、`getContents` 等操作可以按需读取内容。取得一个 `IO String` 的结果，不意味着所有读取都已经完成。
+
+这些边界不会取消 IO 的顺序语义，但会影响“一个动作执行完毕”具体意味着什么。
+
+## 3. 编译器如何避免破坏副作用的优化
+
+语言层面的 IO 接口并没有解决“如何表示整个世界”的问题，而是让程序无需这样的表示也能组合真实交互。GHC 在实现中使用状态令牌表达依赖，并通过底层操作执行交互；编译器还需要在优化和生成代码时保留指定的行为。问题不是禁止优化 IO 程序，而是区分：哪些变换只改变实现方式，哪些变换会改变可观察的行为。
+
+### GHC 的状态令牌与求值结构
+
+GHC 9.12.2 在 `GHC.Types` 中定义 IO：
+
+```haskell
+newtype IO a = IO (State# RealWorld -> (# State# RealWorld, a #))
+```
+
+这里的 `State# RealWorld` 是状态令牌，不是现实世界的内存副本。它没有运行时数据表示，不需要为令牌本身分配寄存器或内存；在中间表示中，它用于表达操作之间的状态依赖。
+
+令牌也不是不断生成的唯一编号，不能用来解释哈希缓存为什么“不命中”。例如，GHC 中不产生外部交互的 `returnIO` 会原样返回输入令牌：
+
+```haskell
+returnIO x = IO (\s -> (# s, x #))
+```
+
+`GHC.Internal.Base` 中的 `bindIO` 实现为：
+
+```haskell
+bindIO (IO m) k = IO (\s ->
+    case m s of
+        (# new_s, a #) -> unIO (k a) new_s)
+```
+
+`case` 要先将 `m s` 求值到返回非装箱元组，才能进入后续分支；下一步再使用返回的 `new_s`。这为动作组合提供了求值边界和状态依赖。
+
+注意，非装箱元组本身没有普通元组的装箱，但其中的 `a` 仍可以是惰性值。这里要求前一个动作产生结果，不要求把结果 `a` 完全求值。
+
+### 原语效应属性：状态依赖之外的约束
+
+仅靠状态令牌的函数类型，并不足以说明所有优化都安全。优化器还需要知道：一个底层操作是否读写状态、是否可能抛出异常，以及是否可以被丢弃、复制或提前执行。
+
+GHC 9.12.2 的 `GHC.Builtin.PrimOps` 使用 `PrimOpEffect` 分类，并在 `Transformations affected by primop effects` 注释中列出相应规则。其中，对标记为 `ReadWriteEffect` 的原语，不能直接丢弃、复制或进行投机性的外提。
+
+这些规则不是一道禁止所有代码移动的通用“优化屏障”，也不等同于硬件内存屏障。它们针对具体变换判断合法性，并与状态依赖、控制流及其他分析共同工作。外部调用也有相应的编译处理，不能把所有实际 I/O 都等同于某一个 PrimOp。
+
+下面用三个优化例子说明这两类约束如何配合。
+
+### 公共子表达式消除：不能把两次执行合并为一次
+
+公共子表达式消除（CSE）会复用等价纯表达式的结果。但连续读取两个字符，不能变成读取一次并使用两次结果。
+
+状态依赖可以示意为：
+
+```text
+(s1, c1) = readChar s0
+(s2, c2) = readChar s1
+```
+
+这里的 `readChar` 是示意操作，不是名为 `getChar#` 的实际 GHC 原语。两次读取位于不同的状态依赖位置，不能当作同一状态下的普通纯计算共享结果。
+
+不过，“参数变量名不同”不是完整的正确性证明。还需要结合操作的效应属性和优化器规则；状态令牌并不会单独阻止任意错误的重写。
+
+另一方面，共享 `getChar` 这个动作值是允许的。第二章中共享 `act` 的例子同理：动作的构造可以共享，顺序组合中的两次执行不能因此变成一次。
+
+### 死代码消除：结果未使用不代表动作无用
+
+死代码消除（DCE）可以删除未使用的纯计算，但下面的打印不能因为返回值 `()` 没被使用就被删除：
+
+```haskell
+main :: IO ()
+main = do
+    putStrLn "log"
+    putStrLn "done"
+```
+
+状态传递和 `case` 结构表达了前后动作的依赖。不过，不能进一步推断“只有最终令牌被程序退出消费，整条链才会保留”。
+
+GHC 的原语效应规则明确讨论了返回状态令牌未使用的情况：即使如此，也不能直接丢弃一个 `ReadWriteEffect` 原语。因此，是否能够删除操作，不能只看它的数据结果或状态令牌有没有后续引用，还要看该操作的效应。
+
+### 代码外提：区分动作构造与动作执行
+
+Full Laziness 等优化可以将不依赖局部变量的表达式移到外层，从而共享计算。如果把循环中实际发送心跳的操作移到循环外，多次发送就可能变成一次，程序行为也随之改变。
+
+正常 IO 实现中的底层操作依赖当前执行位置的状态令牌，这会约束它的移动范围。效应规则还会禁止不合法的投机执行，例如把条件分支中的写操作提前到分支判断之前。
+
+但如果外提的只是 `sendHeartbeat :: IO ()` 这个动作值的构造，而循环仍然在每次迭代中执行它，就不必改变发送次数。
+
+因此，判断代码外提是否安全，要看移动的是动作值的构造，还是已经执行外部操作的计算，不能笼统地说“IO 动作不能被外提”。
+
+### unsafePerformIO 为什么危险？
+
+`unsafePerformIO` 提供了一个不安全接口：
+
+```haskell
+unsafePerformIO :: IO a -> a
+```
+
+它把 IO 计算的结果暴露为普通纯值，使该计算不再通过调用者的常规 IO 组合来指定执行位置。于是，求值需求、共享和优化都可能影响动作的执行时机或次数。
+
+GHC 9.12.2 的真实实现涉及 `noDuplicate`、`runRW#` 和 `lazy`，不能简单概括为“伪造初始令牌”。更重要的是其使用后果：
+
+- 结果未被需要时，动作可能根本不执行。
+- CSE 或代码外提可能让原本期待独立执行的计算被共享。
+- 内联等变换可能导致动作执行次数增加。
+- 副作用相对于主 IO 程序或其他不安全计算的顺序，没有常规 IO 组合提供的保证。
+
+这些情况是否发生，取决于代码结构和编译选项。官方文档列出的 `NOINLINE`、`-fno-cse`、`-fno-full-laziness` 等注意事项，也不是让任意副作用变得安全的通用办法。
+
+不能因此理解为“底层原语的效应属性全部失效”：它们仍在约束局部变换。但外层表达式已经以纯值的形式参与求值和共享，保留局部效应并不能恢复调用者期待的执行时机和次数。
+
+如果需要读取用户输入或修改外部状态，应把结果留在 IO 中，通过 `bind` 或 `do` 继续计算，而不是用 `unsafePerformIO` 从 `IO a` 中强行取出 `a`。
+
+## 4. 总结
+
+这三个层次从理想化的概念模型，逐步落到可执行的方案：
+
+- **World-Passing** 假设世界状态可以作为数学上的值参与纯状态转换，用来解释顺序依赖；若照字面要求程序表示并计算真实世界状态，就不能直接实现真实交互。
+- **IO Monad** 保留动作组合与顺序关系，让程序员操作动作值，而不是世界快照；这不是一般性的线性类型保证。
+- **GHC 实现** 以状态令牌表达依赖，由底层操作完成交互，并用 `case` 求值结构和原语效应属性限制会改变可观察行为的优化。
+
+IO 不是让现实世界的操作变成没有副作用的计算，而是让构造和组合动作仍遵循纯函数语义，同时明确区分动作值与动作的执行。
+
+## 参考文献
+
+### 语言语义与概念模型
+
+* [Peyton Jones 与 Wadler：Imperative functional programming（POPL 1993）](https://www.microsoft.com/en-us/research/publication/imperative-functional-programming/)：IO 与世界传递模型的经典论文。
+* [Haskell 2010 语言报告：Basic Input/Output](https://www.haskell.org/onlinereport/haskell2010/haskellch7.html)：动作组合与顺序、惰性 I/O、I/O 异常。
+
+### GHC 9.12.2 实现
+
+* [GHC.Types](https://github.com/ghc/ghc/blob/ghc-9.12.2-release/libraries/ghc-prim/GHC/Types.hs)：IO 的底层类型定义。
+* [GHC.Internal.Base](https://github.com/ghc/ghc/blob/ghc-9.12.2-release/libraries/ghc-internal/src/GHC/Internal/Base.hs)：`returnIO`、`bindIO` 与 `thenIO`。
+* [GHC.Builtin.PrimOps](https://github.com/ghc/ghc/blob/ghc-9.12.2-release/compiler/GHC/Builtin/PrimOps.hs)：原语效应分类，以及 `Transformations affected by primop effects` 中的优化规则。
+* [primops.txt.pp](https://github.com/ghc/ghc/blob/ghc-9.12.2-release/compiler/GHC/Builtin/primops.txt.pp)：各原语的规格与效应属性。
+* [GHC.Internal.IO.Unsafe](https://github.com/ghc/ghc/blob/ghc-9.12.2-release/libraries/ghc-internal/src/GHC/Internal/IO/Unsafe.hs)：`unsafePerformIO` 的实现、使用限制和优化风险。
+* [GHC 用户指南：Unboxed types and primitive operations](https://downloads.haskell.org/ghc/9.12.2/docs/users_guide/exts/primitives.html)：非装箱元组的表示与求值特点。
+* [GHC 用户指南：Optimisation](https://downloads.haskell.org/ghc/9.12.2/docs/users_guide/using-optimisation.html)：CSE、Full Laziness 等优化选项。
