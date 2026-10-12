@@ -1,6 +1,7 @@
 ---
 layout: post
 title: Rust与内存安全
+featured: true
 tags: ["rust", “memory safety”]
 date: 2024-08-14
 ---

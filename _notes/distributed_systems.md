@@ -2,6 +2,7 @@
 layout: post
 title: 分布式算法概述
 tags: ["distributed systems", "distribute algorithms"]
+featured: true
 date: 2023-03-13
 update: 2023-04-07
 ---

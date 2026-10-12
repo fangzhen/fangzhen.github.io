@@ -2,6 +2,7 @@
 layout: post
 title: 《Paxos Made Simple》论文翻译和注解
 tags: paxos distributed-system
+featured: true
 date: 2022-07-13
 update: 2022-07-19
 ---

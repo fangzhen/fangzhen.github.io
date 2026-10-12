@@ -2,6 +2,7 @@
 layout: post
 title: IO monad 如何封装函数副作用
 tags: haskell side-effect functional-programming
+featured: true
 date: 2023-03-13
 update: 2023-03-13
 ---
