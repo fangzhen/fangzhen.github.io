@@ -50,10 +50,18 @@ body {
   }
 }
 
-.featured-star {
-  color: #806000;
-  font-size: 16px;
-  margin-right: 6px;
+.featured-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid $grey-color-light;
+  border-radius: 4px;
+  color: $grey-color;
+  font-size: 12px;
+  font-weight: normal;
+  line-height: 1.5;
+  vertical-align: middle;
+  white-space: nowrap;
 }
 
 .post-list .post-link {

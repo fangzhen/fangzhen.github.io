@@ -4,7 +4,7 @@
 
 ## 精选文章
 
-首页仅展示 front matter 中设置了 `featured: true` 的文章；导航中的 `All`（`/all/`）展示全部可见文章，两个列表均按文章日期倒序排列。精选文章在首页、All 和分类列表中显示星标；`invisible: true` 的文档不会出现在列表中。未设置 `featured` 的文章不会被自动精选。
+首页（导航中的 `Featured`）仅展示 front matter 中设置了 `featured: true` 的文章；导航中的 `All`（`/all/`）展示全部可见文章，两个列表均按文章日期倒序排列。精选首页不显示额外标识，All 和分类列表中的精选文章在标题后显示「精选」徽标；`invisible: true` 的文档不会出现在列表中。未设置 `featured` 的文章不会被自动精选。顶栏普通页面由 `_config.yml` 中的 `header_pages` 显式指定，仓库说明不加入导航。
 
 ## 修改约定
 

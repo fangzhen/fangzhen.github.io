@@ -25,6 +25,10 @@ plugins:
   - jekyll-feed
 
 show_excerpts: false
+header_pages:
+  - index.md
+  - all.md
+  - about.md
 google_analytics: true
 
 # Exclude from processing.

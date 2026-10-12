@@ -20,7 +20,11 @@ layout: default
   {{ content }}
 
   {% if all_posts.size > 0 %}
-    {% include post_list.html %}
+    {% if list_mode == "featured" %}
+      {% include post_list.html show_featured=false %}
+    {% else %}
+      {% include post_list.html %}
+    {% endif %}
   {% elsif list_mode == "featured" %}
     <p class="article-list-empty">精选文章还在整理中，可以先<a href="{{ '/all/' | relative_url }}">浏览全部文章</a>。</p>
   {% else %}
