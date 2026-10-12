@@ -22,3 +22,45 @@ body {
 
 // In org-mode, images are exported to HTML as a div of class figure
 .figure p {text-align: center;}
+
+.article-list-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin-bottom: 24px;
+
+  .page-heading {
+    margin-bottom: 0;
+  }
+}
+
+.article-list-nav {
+  display: flex;
+  gap: 20px;
+
+  a {
+    padding-bottom: 4px;
+  }
+
+  .is-active {
+    color: $text-color;
+    border-bottom: 2px solid currentColor;
+  }
+}
+
+.featured-star {
+  color: #806000;
+  font-size: 16px;
+  margin-right: 6px;
+}
+
+.post-list .post-link {
+  display: inline;
+}
+
+.article-list-empty {
+  color: $grey-color;
+  margin-bottom: 32px;
+}
