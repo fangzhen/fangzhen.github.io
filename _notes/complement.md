@@ -2,6 +2,7 @@
 layout: post
 title: 理解补码
 tags: complement 补码
+featured: true
 date: 2023-06-02
 update: 2023-10-26
 ---

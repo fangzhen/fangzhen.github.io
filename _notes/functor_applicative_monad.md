@@ -2,6 +2,7 @@
 layout: post
 title: 从 Functor、Applicative 到 Monad：组合带上下文的计算
 tags: haskell functional-programming functor applicative monad
+featured: true
 date: 2026-10-12
 ---
 
