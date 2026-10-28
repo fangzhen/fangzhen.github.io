@@ -72,3 +72,59 @@ body {
   color: $grey-color;
   margin-bottom: 32px;
 }
+
+// Table of Contents
+@media screen and (min-width: 1200px) {
+  #markdown-toc {
+    position: fixed;
+    top: 20px;
+    right: 32px;
+    width: 320px;
+    box-sizing: border-box;
+    max-height: calc(100vh - 30px);
+    overflow-y: auto;
+    font-size: 13px;
+    line-height: 1.6;
+    margin: 0;
+    padding-left: 24px;
+    border-left: 1px solid #ddd;
+    list-style: none;
+
+    ul {
+      list-style: none;
+      padding-left: 14px;
+      margin-top: 4px;
+      margin-bottom: 4px;
+    }
+
+    li {
+      margin-bottom: 4px;
+    }
+
+    a {
+      color: #333;
+      text-decoration: none;
+      display: inline-block;
+      transition: color 0.15s ease;
+
+      &:hover {
+        color: $brand-color;
+        text-decoration: underline;
+      }
+    }
+
+    &::-webkit-scrollbar {
+      width: 4px;
+    }
+
+    &::-webkit-scrollbar-thumb {
+      background-color: transparent;
+      border-radius: 2px;
+    }
+
+    &:hover::-webkit-scrollbar-thumb {
+      background-color: $grey-color-light;
+    }
+  }
+}
+
