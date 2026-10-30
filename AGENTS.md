@@ -81,3 +81,31 @@ print(average)
 Markdown 源文件统一使用 `$...$` 表示行内公式、`$$...$$` 表示独立公式；不要使用 `\(...\)` 或 `\[...\]`，因为 Markdown 转换会将这些分隔符的反斜杠作为转义符移除，导致 MathJax 无法识别。
 
 构建成功不代表公式和图表已正确渲染。检查生成 HTML 中的行内公式是否被插入 `<em>` 等标签（某些下标组合会触发 Markdown 强调解析）；遇到时优先调整记号或拆分段落，并验证 Mermaid 语法。
+
+## Mermaid 图表开发与校验指南
+
+站点通过 `mermaid.js` 客户端渲染 ```` ```mermaid ```` 代码块。
+
+### 语法避坑准则
+1. **带括号或特殊字符的标签必须加引号**：
+   在 `flowchart` 连线标签中，若包含括号、空格或特殊标点，必须用英文双引号包裹，例如：
+   ```mermaid
+   A -->|"RequestOutput (UTF-8 Delta)"| B
+   ```
+   未加引号的括号会被解析器识别为节点类型声明并报错 `Syntax error in text`。
+2. **布局与字体大小建议**：
+   - 正文中的 Mermaid 图表默认静态居中，小图保持自然尺寸、宽图等比缩小，长图完整展开；点击“调整图表”后原地拖拽、双击或通过按钮缩放，Ctrl/⌘ + 滚轮缩放，普通滚轮仍滚动文章。工具栏支持完整显示、原始大小与完成；完成或 Esc 停用交互但保留当前视图，再次激活继续调整，各图状态独立，页面滚动不复位（不跨刷新保存）。渲染入口在 `_includes/header.html`，查看器逻辑在 `assets/mermaid-viewer.js`，样式在 `assets/main.scss`。
+   - 编写大型时序图或流程图时，建议适当分行（`<br/>`）控制单行消息长度，配合缩放交互可获得最佳阅读体验。
+
+### 本地校验基础设施 (`tools/validate_mermaid.py`)
+编写或修改包含 Mermaid 图表的文章后，可使用项目内置校验脚本进行快速语法检查：
+
+```bash
+# 检查指定文章中的所有 mermaid 图表语法
+tools/validate_mermaid.py _drafts/vllm_v1_request_lifecycle.md
+
+# 批量扫描目录
+tools/validate_mermaid.py _notes/ _drafts/
+```
+脚本利用 `agent-browser` 唤起无头浏览器环境并调用官方 `mermaid.parse()` 进行零误差语法检查。
+

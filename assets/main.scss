@@ -128,3 +128,150 @@ body {
   }
 }
 
+// Keep previews in document flow so page scrolling never resets the diagram.
+pre:has(.language-mermaid) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 1.5em 0;
+  overflow: visible;
+  white-space: normal;
+}
+
+.language-mermaid {
+  display: block;
+  padding: 0;
+  background: transparent;
+  text-align: center;
+
+  > svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+}
+
+.mermaid-preview {
+  position: relative;
+}
+
+.mermaid-preview-open {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: zoom-in;
+
+  span {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 3px 9px;
+    border: 1px solid $grey-color-light;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.95);
+    color: $grey-color-dark;
+    font-size: 12px;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+
+  &:hover span, &:focus-visible span {
+    opacity: 1;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $brand-color;
+    outline-offset: 4px;
+  }
+}
+
+.mermaid-inline-stage {
+  position: relative;
+
+  > svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+
+  &.is-initialized {
+    overflow: hidden;
+
+    > svg {
+      width: 100% !important;
+      height: 100% !important;
+      max-width: none !important;
+    }
+  }
+}
+
+.is-active .mermaid-inline-stage {
+  cursor: grab;
+  touch-action: none;
+  outline: 1px solid $grey-color-light;
+
+  &:active {
+    cursor: grabbing;
+  }
+}
+
+.mermaid-inline-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  text-align: left;
+
+  &[hidden] {
+    display: none;
+  }
+
+  button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 6px 10px;
+    border: 1px solid $grey-color-light;
+    border-radius: 5px;
+    background: #fff;
+    color: $text-color;
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      background: #f3f5f7;
+    }
+
+    &:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $brand-color;
+      outline-offset: 2px;
+    }
+  }
+
+  span {
+    color: $grey-color;
+    font-size: 12px;
+  }
+}
+
+@media screen and (max-width: 600px) {
+  .mermaid-preview-open span {
+    opacity: 1;
+  }
+
+  .mermaid-inline-toolbar button {
+    padding: 6px 8px;
+  }
+}
