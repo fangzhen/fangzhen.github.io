@@ -2,7 +2,7 @@
 
 这是一个使用 Jekyll 构建的文档站点。`_notes`、`_readings`、`_cases`、`_scraps` 存放已发布内容，`_drafts` 存放草稿；`org` 存放orgmode源文件，不会被自动构建；`_site` 是生成目录。
 
-完成后可运行 `bundle exec jekyll build` 检查站点构建。该命令默认不包含 `_drafts`；验证草稿需额外启用 `--drafts`。目前 `_drafts` 中含有 PDF 等非文章文件，直接启用全量草稿构建会报错，可使用临时配置排除其他草稿，仅构建待检查文章，不要为验证而删除源文件。
+如需独立验证站点或文章构建（如语法/Liquid 检查），请使用临时目录作为输出目标（例如 `TMP_DEST=$(mktemp -d) && bundle exec jekyll build --drafts --destination "$TMP_DEST" && rm -rf "$TMP_DEST"`），切勿直接输出到默认的 `_site`，否则，会与`jekyll serve` 并发运行时造成竞态导致内容 404。
 
 ## 文章格式示例
 
