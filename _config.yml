@@ -51,6 +51,7 @@ exclude:
   - vendor/gems/
   - vendor/ruby/
   - org
+  - materials
 collections:
   notes:
     output: true
