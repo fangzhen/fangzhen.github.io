@@ -74,8 +74,29 @@ body {
 }
 
 // Table of Contents
+#markdown-toc {
+  ul {
+    margin-left: 20px;
+    margin-top: 4px;
+    margin-bottom: 4px;
+  }
+
+  li {
+    margin-bottom: 6px;
+  }
+
+  a {
+    line-height: 1.35;
+  }
+}
+
 @media screen and (min-width: 1200px) {
   #markdown-toc {
+    a[aria-current="location"] {
+      color: $text-color;
+      font-weight: 600;
+    }
+
     position: fixed;
     top: 20px;
     right: 32px;
@@ -84,7 +105,7 @@ body {
     max-height: calc(100vh - 30px);
     overflow-y: auto;
     font-size: 13px;
-    line-height: 1.6;
+    line-height: 1.35;
     margin: 0;
     padding-left: 24px;
     border-left: 1px solid #ddd;
@@ -92,19 +113,20 @@ body {
 
     ul {
       list-style: none;
-      padding-left: 14px;
-      margin-top: 4px;
-      margin-bottom: 4px;
+      padding-left: 12px;
+      margin: 3px 0;
     }
 
     li {
-      margin-bottom: 4px;
+      margin: 0;
     }
 
     a {
       color: #333;
       text-decoration: none;
-      display: inline-block;
+      display: block;
+      padding: 3px 0;
+      line-height: 1.35;
       transition: color 0.15s ease;
 
       &:hover {
@@ -192,6 +214,9 @@ pre:has(.language-mermaid) {
 
 .mermaid-inline-stage {
   position: relative;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(var(--mermaid-stage-width, 100%), calc(100vw - 32px));
 
   > svg {
     display: block;
@@ -273,5 +298,80 @@ pre:has(.language-mermaid) {
 
   .mermaid-inline-toolbar button {
     padding: 6px 8px;
+  }
+}
+
+.mermaid-resize-handle {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid $grey-color-light;
+  border-radius: 0 0 0 5px;
+  background: rgba(255, 255, 255, 0.95);
+  color: $grey-color-dark;
+  font-size: 24px;
+  cursor: nesw-resize;
+  touch-action: none;
+  user-select: none;
+
+  &[hidden] {
+    display: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $brand-color;
+    outline-offset: -3px;
+  }
+}
+
+.toc-toggle {
+  position: fixed;
+  top: 24px;
+  right: 36px;
+  z-index: 11;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: $grey-color;
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover, &:focus-visible {
+    background: #f3f5f7;
+    color: $text-color;
+  }
+
+  &[hidden] {
+    display: none;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $brand-color;
+    outline-offset: 2px;
+  }
+}
+
+@media screen and (min-width: 1200px) {
+  #markdown-toc.toc-collapsed {
+    display: none;
+  }
+
+  #markdown-toc.toc-collapsible {
+    top: 20px;
+    z-index: 10;
+    max-height: calc(100vh - 40px);
+    padding: 36px 16px 12px 24px;
+    background: #fff;
+    border: 1px solid $grey-color-light;
+    border-radius: 5px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
   }
 }

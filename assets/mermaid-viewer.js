@@ -24,6 +24,15 @@ export function initializeMermaidViewer() {
     trigger.innerHTML = '<span aria-hidden="true">点击调整</span>';
     stage.appendChild(trigger);
 
+    const resizeHandle = document.createElement('button');
+    resizeHandle.type = 'button';
+    resizeHandle.className = 'mermaid-resize-handle';
+    resizeHandle.hidden = true;
+    resizeHandle.setAttribute('aria-label', `等比例调整图表 ${index + 1} 的显示区域`);
+    resizeHandle.title = '拖动等比例调整区域 · 方向键调整 · Home 恢复正文宽度';
+    resizeHandle.textContent = '⤢';
+    stage.appendChild(resizeHandle);
+
     const toolbar = document.createElement('div');
     toolbar.className = 'mermaid-inline-toolbar';
     toolbar.setAttribute('role', 'group');
@@ -34,12 +43,16 @@ export function initializeMermaidViewer() {
       <button type="button" data-action="in" aria-label="放大">+</button>
       <button type="button" data-action="fit">完整显示</button>
       <button type="button" data-action="natural">原始大小</button>
+      <button type="button" data-action="reset-size">恢复正文宽度</button>
       <button type="button" data-action="toggle">完成</button>
-      <span>滚轮滚动页面 · Ctrl/⌘ + 滚轮缩放</span>`;
+      <span>拖动右上角调整区域 · Ctrl/⌘ + 滚轮缩放图形</span>`;
     container.prepend(toolbar);
     const toggle = toolbar.querySelector('[data-action="toggle"]');
     let panZoom = null;
     let active = false;
+    let resizeDrag = null;
+    let previousWidth = 0;
+    let previousHeight = 0;
 
     function sizeDiagram(natural = false) {
       const { width, height, viewBox, realZoom } = panZoom.getSizes();
@@ -51,6 +64,8 @@ export function initializeMermaidViewer() {
       active = enabled;
       container.classList.toggle('is-active', active);
       trigger.hidden = active;
+      resizeHandle.hidden = !active;
+      if (!active) stopResize();
       trigger.setAttribute('aria-expanded', String(active));
       toggle.textContent = active ? '完成' : '继续调整';
       toolbar.querySelectorAll('button:not([data-action="toggle"])').forEach(button => {
@@ -87,6 +102,8 @@ export function initializeMermaidViewer() {
           });
           panZoom.updateBBox();
           sizeDiagram();
+          previousWidth = stage.clientWidth;
+          previousHeight = stage.clientHeight;
         } catch (error) {
           panZoom?.destroy();
           panZoom = null;
@@ -112,6 +129,11 @@ export function initializeMermaidViewer() {
         if (action === 'in') panZoom.zoomIn();
         if (action === 'out') panZoom.zoomOut();
         if (action === 'fit' || action === 'natural') sizeDiagram(action === 'natural');
+        if (action === 'reset-size') {
+          stage.style.removeProperty('--mermaid-stage-width');
+          resizeDiagram();
+          sizeDiagram();
+        }
       }
     });
     container.addEventListener('keydown', event => {
@@ -131,22 +153,70 @@ export function initializeMermaidViewer() {
       });
     }, { passive: false });
 
-    let previousWidth = 0;
-    let previousHeight = 0;
-    const observer = new ResizeObserver(() => {
-      if (!panZoom) return;
-      const { width, height, realZoom } = panZoom.getSizes();
-      if (stage.clientWidth === previousWidth && stage.clientHeight === previousHeight) return;
-      const pan = panZoom.getPan();
-      panZoom.resize();
-      panZoom.zoom(panZoom.getZoom() * realZoom / panZoom.getSizes().realZoom);
-      panZoom.pan({
-        x: pan.x + (panZoom.getSizes().width - width) / 2,
-        y: pan.y + (panZoom.getSizes().height - height) / 2,
-      });
-      previousWidth = stage.clientWidth;
-      previousHeight = stage.clientHeight;
+    function setStageWidth(width) {
+      const maximum = Math.max(1, document.documentElement.clientWidth - 32);
+      const minimum = Math.min(240, container.clientWidth, maximum);
+      stage.style.setProperty('--mermaid-stage-width', `${Math.max(minimum, Math.min(maximum, width))}px`);
+      resizeDiagram();
+    }
+
+    function stopResize() {
+      if (!resizeDrag) return;
+      const { pointerId } = resizeDrag;
+      resizeDrag = null;
+      if (resizeHandle.hasPointerCapture(pointerId)) resizeHandle.releasePointerCapture(pointerId);
+    }
+
+    resizeHandle.addEventListener('pointerdown', event => {
+      if (!active || event.button !== 0 || resizeDrag) return;
+      event.preventDefault();
+      resizeHandle.focus({ preventScroll: true });
+      const { width, height } = stage.getBoundingClientRect();
+      resizeDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, width, ratio: width / height };
+      resizeHandle.setPointerCapture(event.pointerId);
     });
+    resizeHandle.addEventListener('pointermove', event => {
+      if (!resizeDrag || event.pointerId !== resizeDrag.pointerId) return;
+      const { x, y, width, ratio } = resizeDrag;
+      // The stage expands around its horizontal center, so its right edge moves half as far.
+      const delta = ((event.clientX - x) / 2 - (event.clientY - y) / ratio) / (0.25 + 1 / ratio ** 2);
+      setStageWidth(width + delta);
+    });
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      resizeHandle.addEventListener(name, event => {
+        if (event.pointerId === resizeDrag?.pointerId) stopResize();
+      });
+    }
+    resizeHandle.addEventListener('keydown', event => {
+      if (!active) return;
+      if (event.key === 'Home') {
+        event.preventDefault();
+        stage.style.removeProperty('--mermaid-stage-width');
+        resizeDiagram();
+        sizeDiagram();
+      } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        const direction = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
+        setStageWidth(stage.getBoundingClientRect().width + direction * (event.shiftKey ? 100 : 40));
+      }
+    });
+
+    function resizeDiagram() {
+      if (!panZoom) return;
+      const { realZoom } = panZoom.getSizes();
+      const nextWidth = stage.clientWidth;
+      const nextHeight = stage.clientHeight;
+      if (!nextWidth || !nextHeight || (nextWidth === previousWidth && nextHeight === previousHeight)) return;
+      const pan = panZoom.getPan();
+      const scale = nextWidth / previousWidth;
+      panZoom.resize();
+      panZoom.zoom(panZoom.getZoom() * realZoom * scale / panZoom.getSizes().realZoom);
+      panZoom.pan({ x: pan.x * scale, y: pan.y * scale });
+      previousWidth = nextWidth;
+      previousHeight = nextHeight;
+    }
+    const observer = new ResizeObserver(resizeDiagram);
     observer.observe(stage);
+    observer.observe(container);
   });
 }
