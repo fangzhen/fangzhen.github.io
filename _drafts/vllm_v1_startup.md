@@ -1,23 +1,24 @@
 ---
 layout: post
-title: "深入浅出 vLLM V1：从服务启动到推理引擎就绪"
+title: "vLLM V1 架构与实现：服务启动与引擎初始化"
 tags: llm vllm architecture distributed-systems
 date: 2026-11-04
+update: 2026-11-06
 featured: false
 ---
 
 * TOC
 {:toc}
 
-## 阅读范围：请求到来之前发生了什么
+## 启动流程概览
 
-[请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})从 HTTP 请求进入服务开始，介绍预处理、调度、执行与输出。本文沿时间线向前一步：**vLLM 如何把启动参数、模型权重和 GPU 资源组织成一个可以执行请求的推理引擎？**
+[请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})先建立组件职责和数据交接的总览。本文沿时间线向前一步：**vLLM 如何把启动参数、模型权重和 GPU 资源组织成一个可以执行请求的推理引擎？**
 
-源码基线为 vLLM 提交 `0c81a0371f586cc50a0daad6d216fbac21cf1a2d`。下文以单个 Python API Server、启用 EngineCore 多进程通信的常见 GPU 服务路径为主，路径均相对于该仓库。数据并行、多 API Server、Ray 和弹性扩容会增加进程协调或改变初始化分支；这里聚焦普通启动的依赖关系。
+源码基线为 vLLM 提交 `0c81a0371f586cc50a0daad6d216fbac21cf1a2d`。下文以单个 Python API Server、启用 EngineCore 多进程通信的常见 GPU 服务路径为主，路径均相对于该仓库。执行侧统一采用 `vllm/v1/worker/gpu/model_runner.py` 中的 V2 `GPUModelRunner`；V1 引擎架构与 V2 Runner 分属不同层次的版本称谓。数据并行、多 API Server、Ray 和弹性扩容会增加进程协调或改变初始化分支；这里聚焦普通启动的依赖关系。
 
 启动过程建立两类基础：一类是 Frontend、EngineCore 与 Worker 之间的通信和控制关系；另一类是模型、设备缓存与执行图等推理资源。两者准备完成后，请求才能沿运行期流水线推进。
 
-## 启动全景：从配置到可执行资源
+## 初始化阶段与资源依赖
 
 Frontend 通过 `AsyncLLM` 使用引擎，EngineCore 通过 Executor 管理 Workers，Worker 内的 ModelRunner 负责模型执行。这是职责划分；具体进程布局由 Executor 决定。单 GPU 的 `UniProcExecutor` 可以让 Worker 与 EngineCore 同进程，多 GPU 的 `MultiprocExecutor` 则创建独立 Worker 进程。
 
@@ -56,9 +57,9 @@ sequenceDiagram
 
 其中最重要的依赖是：**模型加载提供层级缓存需求，缓存规划将需求落实为设备资源，Scheduler 再依据这些资源建立运行期管理状态。** 编译和预热也会在 profiling 等路径中提前发生；图中的 `compile_or_warm_up_model()` 表示正式缓存初始化后的执行准备入口。
 
-## 阶段一：把模型配置与启动参数合成引擎配置
+## 阶段一：引擎配置生成
 
-### `config.json` 在这里读取
+### 模型配置读取
 
 `vllm serve` 的命令入口位于 `vllm/entrypoints/cli/serve.py`。在本文的单 API Server 路径中，控制流进入 `vllm/entrypoints/launchers/api_server/entry.py`，由 `build_async_engine_client()` 将参数转换为 `AsyncEngineArgs`，再调用 `create_engine_config()`。
 
@@ -108,7 +109,7 @@ AsyncEngineArgs.create_engine_config()
 
 字段名称随架构而异。多模态模型还可能将语言模型配置嵌在 `text_config` 中，因此 vLLM 会同时保留完整配置和提取出的文本配置。
 
-### 从原始配置到 `ModelConfig`
+### 模型配置解析与校验
 
 `ModelConfig` 将读取结果保存为 `hf_config`，通过 `get_hf_text_config()` 得到 `hf_text_config`，再生成供 vLLM 使用的 `ModelArchitectureConfig`。后者统一保存 `hidden_size`、`total_num_hidden_layers`、`total_num_attention_heads`、`total_num_kv_heads`、`head_size` 等架构信息，让上层代码按一致的字段访问不同模型。
 
@@ -127,7 +128,7 @@ ModelConfig
 
 `--dtype`、`--max-model-len` 和 `hf_overrides` 等选项参与配置合成与校验。`max_position_embeddings=8192` 提供长度推导依据；在其他约束允许时，`--max-model-len 4096` 可将服务长度限制为 4096。自动容量适配还可能在后续缓存规划阶段调整长度，并同步给 Workers。
 
-### `VllmConfig` 是这一阶段的输出
+### 引擎配置对象 `VllmConfig`
 
 `create_engine_config()` 继续构造并关联各子配置，最终返回 `VllmConfig`。模型文件提供网络描述，启动参数和默认策略提供部署方式，两者在这里汇合：
 
@@ -144,7 +145,7 @@ ModelConfig
 
 这个阶段产出的是可传递给后端的配置对象。模型权重随后在 Worker 中加载，缓存块数则等待实际显存预算确定。该提交的 API 启动实现集中在 `vllm/entrypoints/launchers/`，旧的 `openai/api_server.py` 保留兼容导出。
 
-## 阶段二：建立 Frontend 与 EngineCore 的连接
+## 阶段二：Frontend 与 EngineCore 连接
 
 API 启动代码调用 `AsyncLLM.from_vllm_config()`。`AsyncLLM` 组织输入处理、输出处理与引擎客户端；在多进程模式下，客户端通过 IPC 与后端 `EngineCoreProc` 通信。
 
@@ -157,7 +158,7 @@ EngineCore 收到元数据后更新相应配置，并用这些地址建立通信
 
 **地址交换和引擎就绪是两个时间点。** `EngineCoreProc._perform_handshake()` 先完成启动握手，在上下文退出时发送 `READY`。因此，Frontend 可以等待后端完成模型、缓存和调度器准备，再继续完成服务初始化。多 Engine 场景还要协调相应实例的就绪状态。
 
-## 阶段三：创建执行器，加载模型
+## 阶段三：执行器创建与模型加载
 
 `EngineCore.__init__()` 首先创建 `model_executor`。Executor 把引擎层的操作转换为 Worker 调用，并负责对应的执行拓扑。
 
@@ -167,11 +168,11 @@ EngineCore 收到元数据后更新相应配置，并用这些地址建立通信
 
 以 Llama 实现为例，构造函数读取 `hf_config` 的词表大小、层数、头数等字段，创建 Embedding、Attention、MLP 和输出投影。TP/PP 配置进一步决定本地持有的参数分片和网络层范围。接着，加载器读取权重文件，调用模型的 `load_weights()` 写入参数，并执行必要的量化或算子格式后处理。
 
-**这一阶段的结果是 ModelRunner 持有的模型实例及已加载参数。** 与之配套的 Attention 层还会注册到静态 forward context，供后续收集缓存规格。Runner 也准备输入批次和执行缓冲区；例如此版本的 `GPUModelRunner` 创建 `InputBatch`，按 `max_num_seqs`、`max_num_batched_tokens`、`max_model_len` 等限制准备请求、Token 与块表相关存储，缓存布局确定后再完成相应配置。
+**这一阶段的结果是 ModelRunner 持有的模型实例及已加载参数。** 与之配套的 Attention 层还会注册到静态 forward context，供后续收集缓存规格。V2 Runner 还按并发数、批次容量和长度限制准备可复用的请求状态与输入缓冲区；缓存布局确定后，再完成块表和相关执行配置。各对象怎样协作，留到 [Worker 篇]({% link _drafts/vllm_v1_worker_model_runner.md %}#6-请求状态与输入缓冲区)结合运行期输入展开。
 
 这一步还为缓存规划提供了信息来源：Attention 或状态层通过 `get_kv_cache_spec()` 声明各自需要保存的上下文状态。模型结构决定“需要哪些缓存”，设备显存预算则决定“这些缓存能容纳多少块”。后者在下一阶段确定。
 
-## 阶段四：把缓存需求落实为设备存储
+## 阶段四：缓存规划与设备存储分配
 
 模型加载完成后，`EngineCore._initialize_kv_caches()` 编排缓存初始化。它通过 Executor 向 Workers 收集 `KVCacheSpec`，确定所有相关后端支持的缓存布局，并调用 Core 中的规划函数生成全局缓存组。
 
@@ -195,9 +196,9 @@ Core 将缓存组投影到各 Worker，结合其预算生成 `KVCacheConfig`，�
 
 最后，`model_executor.initialize_from_config()` 将各 Worker 的配置下发。Worker 分配缓存缓冲区，建立层级视图并绑定到执行侧。后续请求使用块号寻址这些已分配的存储。
 
-缓存分组、跨 Worker 容量收敛，以及 CPU 块池与 GPU 张量的对应关系，详见[调度与 KV Cache 专题]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#启动准备从模型状态需求到缓存资源)。
+缓存分组、跨 Worker 容量收敛，以及 CPU 块池与 GPU 张量的对应关系，详见[调度与 KV Cache 专题]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#二启动期缓存规划)。
 
-## 阶段五：完成执行准备，建立调度器
+## 阶段五：执行准备与调度器创建
 
 在普通启动路径中，`_initialize_kv_caches()` 还会调用 `model_executor.compile_or_warm_up_model()`。Workers 根据配置和 ModelRunner 实现执行编译、预热与 CUDA Graph 捕获等准备工作。profiling 中也可能触发编译或图显存测量，因此这些工作围绕缓存规划分阶段进行。
 
@@ -219,7 +220,7 @@ Scheduler
 
 因此，启动结束时准备好的是“容量和管理规则”；请求持有哪些块，以及哪些块可以作为前缀复用，则随运行期不断变化。
 
-## 阶段六：发出就绪信号，交给运行期循环
+## 阶段六：就绪通知与服务启动
 
 EngineCoreProc 完成初始化和通信准备后，通过启动握手通道发送包含 `status="READY"` 的消息；DP 等模式还会附带配置校验或协调信息。引擎客户端完成连接，API Server 继续获取支持的任务、构建应用并初始化 Serving 状态，随后由 HTTP 服务处理请求。
 
@@ -227,7 +228,7 @@ EngineCoreProc 完成初始化和通信准备后，通过启动握手通道发�
 
 运行期随后接手这些资源：Frontend 把请求提交给 EngineCore，Scheduler 生成执行计划，Executor 驱动 Worker 前向和采样，输出再回到 Frontend。完整链路可接着阅读[请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})；调度和块管理细节则见[调度专题]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})。
 
-## 关键源码定位
+## 源码导航
 
 | 阶段 | 关键文件 | 阅读入口 |
 | --- | --- | --- |
@@ -245,6 +246,12 @@ EngineCoreProc 完成初始化和通信准备后，通过启动握手通道发�
 | GPU 设备、模型与预算 | `vllm/v1/worker/gpu_worker.py` | `init_device()`、`load_model()`、`determine_available_memory()` |
 | 缓存规划 | `vllm/v1/core/kv_cache_planning.py` | `get_global_kv_cache_groups()`、`get_kv_cache_configs()` |
 | 调度器资源建立 | `vllm/v1/core/sched/scheduler.py` | `Scheduler.__init__()` |
+
+第一次跟读启动代码，可以完成三项检查：
+
+1. 在 `create_engine_config()` 的返回值中找到模型描述、执行并行方式和缓存预算各自存放的位置。
+2. 沿 `_initialize_kv_caches()` 区分 Worker 上报的规格、规划后的 `KVCacheConfig`，以及最终分配的设备张量。
+3. 找到 Scheduler 创建与 `READY` 发送的位置，确认它们依赖哪些资源已经就绪。
 
 ## 总结
 

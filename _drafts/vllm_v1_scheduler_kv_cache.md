@@ -1,9 +1,9 @@
 ---
 layout: post
-title: "深入浅出 vLLM V1：调度器核心循环与多态 KV Cache 管理（以 DeepSeek-V4.1 为例）"
+title: "vLLM V1 架构与实现：调度与 KV Cache 管理（以 DeepSeek-V4.1 Flash 为例）"
 tags: llm vllm architecture distributed-systems deepseek memory-management
 date: 2026-10-30
-update: 2026-11-05
+update: 2026-11-06
 featured: false
 ---
 
@@ -14,9 +14,11 @@ featured: false
 huggingface repo for deepseek v4.1 flash: ~/develop/upstream/DeepSeek-V4.1-Flash-1017
 -->
 
-## 先建立整体图景：推进的是 Token，保存的是状态
+## 调度与缓存管理概览
 
 本文承接[请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})中的调度与显存分配，并展开[启动流程]({% link _drafts/vllm_v1_startup.md %})中的缓存准备。我们只追问一个问题：**DeepSeek-V4.1-Flash-1017 的一个请求向前计算时，调度器怎样知道该给它哪些缓存空间？**
+
+本篇沿用总览中的职责划分：Scheduler 管计算进度与资源使用，模型实现决定具体留下什么状态。下面的规格、分组、块表和引用管理属于框架机制；压缩比例、source/consumer 关系和四组成员则由 Flash 适配与本文运行条件确定。
 
 先把一次生成想成“向前走一步，留下供后续使用的记录”。调度器决定本步处理多少个 Token；模型各层留下的记录却不一样：有的只保留最近窗口，有的将历史压缩后长期保留，有的只是压缩过程的工作状态。因此，**同一段 Token 进度，不对应同一种缓存增长方式**。
 
@@ -42,11 +44,11 @@ flowchart LR
 
 模型配置确定状态需求，运行参数与后端共同确定显存布局和容量。为了让数字可以连起来，本文固定一个规划场景：仅使用 40 层主干、不启用投机，PP/PCP/DCP 均为 1，启用 hybrid 管理；主缓存逻辑块覆盖 256 个原始 Token，SWA 逻辑块覆盖 32 个 Token、窗口为 128。记录格式选用 **SM100 上的 NVIDIA FlashMLA MXFP8 packed 路径**，主缓存解析后的 dtype 为 `fp8_ds_mla`，索引 K 使用 FP8；布局为 `BLHNC`，使用 V2 ModelRunner，开启前缀缓存与 SWA bounded replay。
 
-后面的规格、分组与布局数字，是构造规格后在 CPU 上调用该提交的规划函数复算的结果，**不是 GPU 启动实测**。其他后端、硬件、dtype 或投机配置必须重新规划。阅读主线时，先记住“主缓存逻辑块 256、SWA 逻辑块 32、窗口 128”即可。
+后面的规格、分组与布局数字，是构造规格后在 CPU 上调用该提交的规划函数复算的结果，**不是 GPU 启动实测**。其他后端、硬件、dtype 或投机配置必须重新规划。阅读主线时，先记住“主缓存逻辑块 256、SWA 逻辑块 32、窗口 128”即可；具体页面字节数和地址表放在折叠节中供按需复算。
 
-## 一、Token、state、page 与 block：各自解决什么问题
+## 一、Token、state、page 与 block
 
-### 1. Token 是计算进度，state 是实际留下的一条记录
+### 1. Token 进度与缓存记录
 
 **Token** 是输入或生成序列中的一个位置。本文的“原始 Token”指压缩前的序列位置。Scheduler 用这个坐标描述请求计算到了哪里，例如 `[0, 64)` 表示处理位置 0–63。
 
@@ -66,7 +68,7 @@ ratio-2 记录：       s0      s1    ...     s127
 
 这些记录由模型的 Compressor 计算。ratio-1 则是一条记录对应一个原始 Token。
 
-### 2. 先明确缓存属于谁，再区分逻辑块与页面
+### 2. 层缓存、逻辑块与页面
 
 模型的一层在处理 Token 时，会产生需要留给后续计算使用的数据。**本文把某一层中、由一个缓存模块保存的一类数据称为“层缓存”**。以 DeepSeek-V4.1 的第 2 层为例，它包含几份用途不同的层缓存；下面的路径采用该模型适配中的命名：
 
@@ -98,7 +100,7 @@ ratio-2 记录：       s0      s1    ...     s127
 
 这里的 `head_size=512` 是 latent 的向量维度，`state_content_bytes=528` 是包含量化 scales 的实际记录字节数。`page_size_bytes` 给出一页最终占用的字节数，并计入规格要求的对齐或填充。
 
-### 3. 一个物理块容纳组内多页，块表记录它的编号
+### 3. 缓存组、物理块与块表
 
 **哪些层缓存可以组成一个缓存组（group）？核心条件是：对请求的各个进度，它们能够按一致的逻辑块边界分配空间，并按兼容的规则保留或回收数据。** 这样，它们才可以使用同一张块表；具体规格检查与布局限制在启动章节展开。
 
@@ -138,7 +140,7 @@ ratio-2 记录：       s0      s1    ...     s127
 
 本例各组共享一个物理块池。物理块 5 由 G2 使用期间，其中的空间按 G2 的八页布局解释；归还后可以交给其他组，再按新组的页面布局使用。
 
-### 4. 从缓存模块确定组号，再用 Token 序号查块表
+### 4. 缓存寻址
 
 **组号由缓存模块的归属决定，Token 序号决定组内的位置。** 启动分组后，第 2 层主 latent 属于 G2，第 2 层 SWA 属于 G0。同一个 Token 在执行过程中会涉及多组缓存。
 
@@ -163,11 +165,11 @@ ratio-2 记录：       s0      s1    ...     s127
 
 > 压缩器的环形工作状态按另一条规则访问：每请求在该组持有一个物理块，块内有 8 行可复用的工作记录，执行代码按位置循环使用这些行。这里的 `block_size=8` 表示工作行数。
 
-## 二、启动准备：把 Flash 的状态需求变成可借用的资源
+## 二、启动期缓存规划
 
 启动阶段要完成两件事：**让 Worker 知道每份缓存怎样存，让 Scheduler 知道每组缓存怎样管。** 两者通过共同的物理块编号衔接。
 
-### 1. 先问模型：哪些信息需要留下
+### 1. Flash 的缓存需求
 
 Flash 的缓存按用途分为三部分。
 
@@ -179,7 +181,7 @@ Flash 的缓存按用途分为三部分。
 
 需要特别分清“缓存生产者”和“索引计算者”。配置中的 `index_source_layer_ids=[2,8,14,20,24,28,32,36]` 有八层，但只产生四份索引 K 缓存。24/28/32/36 层读取第 20 层的 K，重新计算并发布索引结果。例如第 26 层使用第 20 层的主 latent 和第 24 层发布的索引结果，后者评分所用的 K 仍来自第 20 层。
 
-### 2. 再问每份缓存：记录怎样存，什么时候能丢
+### 2. 缓存规格与保留规则
 
 模型加载后，`EngineCore._initialize_kv_caches()` 通过 `model_executor.get_kv_cache_specs()` 向 Workers 查询需求。`GPUModelRunner.get_kv_cache_spec()` 从静态 forward context 中收集缓存模块的声明，得到 `{layer_name: KVCacheSpec}`。
 
@@ -235,7 +237,7 @@ source2_spec = MLAAttentionSpec(
 
 </details>
 
-### 3. 按共同管理需求分组
+### 3. 缓存分组
 
 现在已有 51 份规格。分组先判断哪些缓存的块管理规则兼容，再由布局规划决定每组装入多少成员。对于本文采用的 packed 路径，`UniformTypeKVCacheSpecs.is_uniform_type()` 的主要检查是：
 
@@ -260,7 +262,7 @@ EngineCore 通过 `get_global_kv_cache_groups()` 汇合各 Worker 的规格，�
 
 SWA 分成两组，是本次 packed 规划为了控制每组页面总宽度作出的布局选择。实际组号与成员划分以输出的 `layer_names` 为准。理解运行期只需记住：两个滑窗组、一个长历史组、一个工作状态组。
 
-### 4. 为物理块分配存储，同时建立 CPU 管理对象
+### 4. 设备存储与 CPU 管理对象
 
 分组之后，规划器还要确定一个物理块占用多少显存。这里沿用接口中的“设备存储”概念；**在本文 GPU 执行路径中，设备存储就是 GPU 显存**。
 
@@ -276,7 +278,7 @@ G0/G1 各组页面合计 337,920 B，G2 合计 422,400 B，G3 合计 98,304 B。
 
 统一大小换来的是：各组可从同一池中按需借还块，无需提前给 SWA、长历史和环形状态分别划死容量。规划器通过组合成员、拆分组来组织布局，但统一物理块的方案仍可能留下空余。本例 G3 的空间利用率就明显较低。
 
-#### 可用 KV 显存预算从哪里来
+#### KV 显存预算
 
 常规 GPU 部署中，一个 GPU Worker 绑定一张 GPU，负责这张卡上的模型计算与本地缓存。模型通过张量并行（TP）或流水线并行（PP）跨多卡执行时，多个 Worker 共同完成一次推理。本文示例使用单个 Worker；下面的预算流程也适用于同一执行实例内的多 Worker。
 
@@ -289,7 +291,7 @@ EngineCore 调用各 Worker 的 `determine_available_memory()` 获取本地 KV �
 
 非 KV 开销包括模型权重、峰值激活以及运行库、算子工作空间等开销；CUDA Graph 估算是否扣除取决于该源码版本的配置路径。因此，`gpu_memory_utilization=0.9` 表示给实例设定约 90% 的总显存预算，其中还要容纳模型和执行开销。若显式设置 `kv_cache_memory_bytes`，则以指定值控制 KV 预算，替代默认的比例推算路径；仍需确保本卡有足够空间。
 
-#### 共同块数怎样支持多 Worker 协作
+#### 多 Worker 容量协调
 
 每个 Worker 用自己的预算和本地布局计算容量，再统一可用的块号范围。以下概括普通设备缓存路径，省略手动块数覆盖等特殊配置：
 
@@ -361,9 +363,9 @@ G0/G1 各一个描述，`offset=0`、`layer_stride=16896`；G3 一个描述，`o
 
 到这里还没有任何请求，但设备空间已经准备好了。运行时的“分配块”是**借出预分配物理块的使用权并更新块表**。
 
-## 三、一次调度：先决定推进多少，再保证状态放得下
+## 三、调度预算与缓存分配
 
-### 1. 从预算到请求选择：本步让谁推进多少
+### 1. 请求选择与 Token 预算
 
 一次 `Scheduler.schedule()` 生成一份执行计划，称为一个**调度步（step）**。计划中的请求及各自要计算的 Token 片段组成一个**批次（batch）**。Prefill 是处理 Prompt、建立缓存的阶段；Decode 是利用已有缓存继续生成输出的阶段。同一批次可以同时包含某些请求的 Prefill 片段和另一些请求的 Decode 工作。
 
@@ -380,7 +382,7 @@ G0/G1 各一个描述，`offset=0`、`layer_stride=16896`；G3 一个描述，`o
 汇总请求、推进量和块映射，生成执行计划
 ```
 
-#### 两类执行预算，加上跨步保留的缓存容量
+#### 执行预算与缓存容量
 
 每次调度都会重新建立两类执行预算：
 
@@ -398,7 +400,7 @@ num_new_tokens + draft_slots <= input_budget
 
 **执行预算限制本步放入多少工作，KV 容量限制这些请求的状态能否继续驻留。** 前者每步重置，后者跨步持续：本步只算一个 Token，也可能恰好跨块而需要新块；本步算几十个 Token，也可能全落在已有页里。
 
-#### RUNNING：用已推进边界追赶目标长度
+#### RUNNING 请求的进度推进
 
 扫描到一个 RUNNING 请求时，先检查它本步能否执行。例如，前一个流水线步骤尚未满足执行间隔、所需多模态特征尚未就绪，或本步限制 Prefill 时，可以暂时跳过。通过检查后，再计算还差多少 Token：
 
@@ -427,7 +429,7 @@ input_budget -= num_new_tokens + draft_slots
 
 后面的请求使用扣减后的余额。分配失败时，RUNNING 路径会尝试暂停其他请求以回收缓存，再重试；这称为**抢占**，后文解释其恢复过程。
 
-#### WAITING：先确定能复用多少，再安排剩余工作
+#### WAITING 请求的前缀复用与准入
 
 RUNNING 扫描结束后，若本步没有发生抢占且允许继续准入，调度器用剩余预算尝试等待请求。通常先处理仍持有缓存的等待请求，再处理新请求或被抢占后恢复的请求；队列按先到先服务或配置的优先级排序。
 
@@ -459,7 +461,7 @@ G2 命中：32 个 256 Token 逻辑块对应的物理块
 
 贯穿本文的请求 A 有 512 Token Prompt。假设没有前缀命中，本步只安排首个 64 Token Chunk，那么 `num_new_tokens=64`。本文无投机，`draft_slots=0`，两本执行预算各扣 64。**原始 Token 是调度进度的单位**，这笔账不乘模型层数或缓存组数，也不因 ratio-2 压缩而除以二。四组各需要多少物理块，由下一节单独计算。
 
-### 2. `allocate_slots()`：让推进计划有缓存可用
+### 2. `allocate_slots()` 的容量检查与分配
 
 Scheduler 已为候选请求确定计算起点和 `num_new_tokens`，现在要确认：**执行这段工作时，各组需要读写的缓存都有可用空间。** `KVCacheManager.allocate_slots()` 就是请求进入本步批次之前的这道资源检查。
 
@@ -469,7 +471,7 @@ Lookahead 描述的是**缓存容量要覆盖多远**，本步主模型推进量
 
 沿着一次调用，可以把内部逻辑理解为下面五步。
 
-#### ① 确定本步终点与缓存预留边界
+#### ① 计算终点与缓存预留边界
 
 先将请求已推进的进度与本次采用的前缀命中合成计算起点。简化表示为：
 
@@ -480,13 +482,13 @@ Lookahead 描述的是**缓存容量要覆盖多远**，本步主模型推进量
 
 本步终点告诉管理器这次要推进到哪里，预留边界告诉需要相应缓存的组应准备多远。不同类型的状态仍按自己的规则解释这两个边界。对请求 A，起点为 0，推进 64，无 Lookahead，因此两者都是 64。
 
-#### ② 回收已不再需要、且可安全释放的旧块
+#### ② 旧块安全回收
 
 `KVCacheManager` 通过 Coordinator 通知各组 Manager 检查旧状态。例如，滑窗组可以解除窗口之外完整块的引用，归还可复用容量，再考虑新增分配。
 
 回收依据的是**安全的已处理进度**。异步执行时，已安排的边界可能领先于 GPU 实际完成位置，仍在执行的工作称为“在飞工作”。它可能继续读取旧页面，因此管理器还要用在飞 Token 数保护这些页面，不能只看本步计划终点来回收。
 
-#### ③ 各组计算需求，Coordinator 汇总
+#### ③ 分组需求计算与汇总
 
 对已经持有缓存的长历史请求，最直观的增量关系是：
 
@@ -504,13 +506,13 @@ Lookahead 描述的是**缓存容量要覆盖多远**，本步主模型推进量
 
 Coordinator 将各组结果汇总为对**同一共享池**的容量需求。因此，前缀命中可以节省计算和新增存储，但仍需要检查绑定后剩余的可用容量。
 
-#### ④ 统一检查容量，决定能否执行
+#### ④ 容量检查
 
 汇总需求必须能放进当前空闲容量，并满足适用的保留余量。这些余量用于给其他在飞工作或后续准入留出空间。配置还可能要求在准入时提前检查完整当前输入是否可容纳；实际借出的增量块仍以本步需求为准。
 
 容量不足时返回 `None`，由 Scheduler 按前述 RUNNING 或 WAITING 路径处理。容量检查通过后，才进入实际绑定与新增分配。
 
-#### ⑤ 绑定命中块、借出新块、更新各组块表
+#### ⑤ 块引用绑定与块表更新
 
 容量检查通过后，各组 Manager 先为采用的命中块建立引用，保护复用记录，再从 `BlockPool` 借出所需新块，并更新各自的 `req_to_blocks`。一个共享块要等最后一个引用释放，才能重新成为可借容量。`allocate_slots()` 返回本次块映射更新，Scheduler 将它与推进量一起放入执行计划。
 
@@ -518,7 +520,7 @@ Coordinator 将各组结果汇总为对**同一共享池**的容量需求。因�
 
 **绑定命中块可以复用已有记录，新分配块则提供后续写入空间。** Worker 按计划完成必要的 CoW 拷贝等准备，再执行前向，写入新记录或重建私有状态。下面再用请求 A 的无命中 Chunk，具体换算四组块需求。
 
-### 3. 请求 A 的第一个 Chunk：64 个 Token 为什么借六块
+### 3. 首个 Chunk 的缓存分配：64 Token、六个物理块
 
 请求 A 的 Prompt 长 512，本步计算 `[0,64)`，且无任何前缀命中。四组原本都没有 A 的块表：
 
@@ -542,9 +544,9 @@ G3.req_to_blocks["A"] = [6]
 
 执行时，ratio-2 的各 source 写入 32 条主 latent 与相应索引记录，ratio-1 source 写入 64 条；这些页面此时只有部分记录有效。G3 则在三份压缩器工作页中按位置循环更新行。
 
-首个 Chunk 结束时，Prompt 还没处理完，因此不立即采样。后续 Chunk 继续使用同一套规则：调度器推进原始 Token，Worker 根据各层规格形成不同数量的记录。
+首个 Chunk 结束时，Prompt 还没处理完，因此本步没有有效生成输出。本文 V2 普通路径仍可统一计算候选并采样，再将该请求的有效采样数设为 0；这个执行细节见 [Worker 篇]({% link _drafts/vllm_v1_worker_model_runner.md %}#2-prefill-完成与生成结果接纳)。后续 Chunk 继续使用同一套规则：调度器推进原始 Token，Worker 根据各层规格形成不同数量的记录。
 
-### 4. 从 512 推进到 513：三种生命周期终于分开
+### 4. Decode 跨块时的三类缓存变化
 
 继续跟踪 A。整个 Prefill 处理完并进入 Decode，假设当前计算边界为 512，下一步要计算到 513；为看清规则，先假设没有在飞访问。
 
@@ -558,9 +560,9 @@ G3.req_to_blocks["A"] = [6]
 
 如果 GPU 还有在飞工作，滑窗回收会更保守。安全进度要扣除 `num_in_flight_tokens`，防止 CPU 已经向前规划，GPU 却仍在读取被回收的旧窗口。长 Prefill Chunk 还要为其中较早 Query 保留各自所需的窗口记录。
 
-## 四、计划怎样执行，进度怎样回填
+## 四、计划执行与进度回填
 
-### 1. `SchedulerOutput` 连接块号与真实写入
+### 1. `SchedulerOutput` 与执行侧交接
 
 请求选择和缓存分配完成后，Scheduler 将本步推进量、新请求初始化数据与各组块映射更新打包为 `SchedulerOutput`。新请求用 `NewRequestData` 初始化，后续通过 `CachedRequestData` 传递增量；这里的 cached 表示 Worker 已保存请求状态。
 
@@ -596,7 +598,7 @@ sequenceDiagram
 
 新采样出的 Token 通常在后续前向中形成对应的 KV 记录。
 
-### 2. 异步调度：区分已安排与已完成的进度
+### 2. 异步调度与在飞进度
 
 CPU 可以在 GPU 执行批次 $t$ 时规划批次 $t+1$，减少两批之间的等待。`step_with_batch_queue()` 管理这些在飞计划，每次 `schedule()` 仍只构建一份计划并初始化自己的预算。
 
@@ -606,9 +608,9 @@ CPU 可以在 GPU 执行批次 $t$ 时规划批次 $t+1$，减少两批之间的
 
 **旧页面何时回收？** 要等仍在使用它的 GPU 工作完成。`num_in_flight_tokens` 标记尚未完成的计算，用于保护 GPU 仍可能读取的缓存。输出占位解决长度记账，在飞计数解决访问安全。
 
-`update_from_output()` 追加真实输出、清算占位、校正草稿接受情况，并判断 EOS、停止条件与长度上限。完成或中止请求也必须等到资源可安全释放。**计划提交、GPU 执行与结果回填共同维护进度和块所有权，单看一个计数无法判断全部状态。**
+`update_from_output()` 追加真实输出、清算占位、校正草稿接受情况，并判断 EOS、停止 Token 与长度上限；停止字符串则由前端结合解码文本检查，并在需要时通知后端中止。完成或中止请求也必须等到资源可安全释放。**计划提交、GPU 执行与结果回填共同维护进度和块所有权，单看一个计数无法判断全部状态。**
 
-### 3. 资源不足与投机：仍围绕同一套边界处理
+### 3. 抢占与投机回滚
 
 如果 `allocate_slots()` 返回 `None`，WAITING 路径停止本轮准入；RUNNING 路径则可能抢占请求以腾出空间。抢占会撤销受害者在本步的计划并归还相应预算，只能将可安全回收的块用于重试。请求随后以 `PREEMPTED` 状态重新等待，计算进度重置，恢复时再次查前缀并重算缺失部分。在飞的 stale 输出需要单独结算。
 
@@ -618,19 +620,83 @@ CPU 可以在 GPU 执行批次 $t$ 时规划批次 $t+1$，减少两批之间的
 
 对 Flash，环形工作行数还会随投机规模增加，超过容量档位后页面与分组都要重算；启用预测层也可能增加规格。规格数与组数应按启用投机后的实际配置重新确认。
 
-## 五、回到源码时，沿哪条路径验证
+## 五、源码导航
 
-读源码不必从类清单开始。先从一个具体请求的进度出发，按下面的因果顺序核对：
+下面把前文的进度、块表和资源归属对应到源码调用。路径均相对于本文固定的 vLLM 提交；调用链只保留普通本地缓存主线，省略远程 KV 传输、编码器缓存等可选分支。
+
+### 1. 启动与调度调用链
+
+```text
+EngineCore._initialize_kv_caches()
+  -> model_executor.get_kv_cache_specs()：取得各 Worker 的缓存规格
+  -> 确定可用 KV 显存预算
+  -> get_kv_cache_configs()：按规格、分组和预算规划各 Worker 的存储
+  -> generate_scheduler_kv_cache_config()：生成调度侧共同配置
+  -> model_executor.initialize_from_config()：让 Worker 分配、绑定缓存
+随后构造 Scheduler
+  -> KVCacheManager(...)：建立 Coordinator、各组 Manager 和共享 BlockPool
+
+EngineCore.add_request()
+  -> Scheduler.add_request()：登记 A，进入等待队列
+EngineCore.step()：展示基础调度驱动
+  -> Scheduler.schedule()
+     -> 为 RUNNING 请求计算本步工作量
+        -> KVCacheManager.allocate_slots()
+     -> 为可接纳的 WAITING 请求查前缀、计算剩余工作量
+        -> KVCacheManager.get_computed_blocks()
+        -> KVCacheManager.allocate_slots()
+     -> 生成 SchedulerOutput：请求、Token 数、块号等
+  -> model_executor.execute_model(SchedulerOutput)
+  -> 需要时另行调用 model_executor.sample_tokens()
+  -> Scheduler.update_from_output()
+     -> 接纳有效输出，处理停止条件与进度校正
+     -> 已结束且可释放时：_free_request() -> _free_blocks()
+        -> _free_request_blocks() -> KVCacheManager.free()
+```
+
+对 A 首步，`schedule()` 决定处理 64 个 Token，`allocate_slots()` 确保 G0–G3 的六个块可用，再将块号放入 `SchedulerOutput`。执行侧实际怎样填写输入、读写这些页面，可接着看 [Worker 与 ModelRunner 篇]({% link _drafts/vllm_v1_worker_model_runner.md %})。
+
+上面用 `EngineCore.step()` 展示基础调用关系；启用批次队列时由 `step_with_batch_queue()` 组织重叠执行，同样衔接 `schedule()` 和 `update_from_output()`。块的归还也要遵守第四节的在途执行约束，必要时延迟释放。
+
+### 2. 块分配与回收调用链
+
+```text
+KVCacheManager.get_computed_blocks(A)
+  -> coordinator.find_longest_cache_hit()
+     -> 各类 Manager 的前缀命中逻辑：确定可共同复用的历史边界
+
+KVCacheManager.allocate_slots(A, ...)
+  -> coordinator.remove_skipped_blocks()：按各组规则回收可安全跳过的旧块
+  -> coordinator.get_num_blocks_to_allocate()
+     -> 各组 Manager.get_num_blocks_to_allocate()：换算本组新增需求
+  -> 检查共享 BlockPool 的可用容量
+  -> coordinator.allocate_new_computed_blocks()：有前缀命中时绑定可复用块
+  -> coordinator.allocate_new_blocks()
+     -> 各组 Manager.allocate_new_blocks()
+        -> BlockPool.get_new_blocks()：借出物理块，更新请求的组块表
+  -> coordinator.cache_blocks()：按可缓存边界登记前缀块
+  -> 返回本次新增块，供 Scheduler 整理执行计划
+
+KVCacheManager.free(A)
+  -> coordinator.free(A.request_id)
+     -> 各组 Manager.free()
+        -> BlockPool.free_blocks()：减少引用，无引用块回到可借用队列
+```
+
+这里 `coordinator` 是 `KVCacheManager` 持有的协调对象，各组 Manager 按自己的保留规则计算需求；`BlockPool` 统一维护物理块及引用。`cache_blocks()` 管理的是前缀哈希与块的登记，页面中的缓存记录由随后模型前向写入。块归还后仍可保留前缀缓存身份，直到它被重新借用或淘汰，具体规则见 `BlockPool`。
+
+### 3. 关键文件索引
 
 | 想确认的问题 | 主要入口 |
 | --- | --- |
+| 谁衔接启动规划、调度、执行与回填？ | `vllm/v1/engine/core.py` 的 `_initialize_kv_caches()`、`step()`、`step_with_batch_queue()` |
 | 谁生产、谁消费哪些缓存？ | `vllm/models/deepseek_v41/attention.py` 的 source/consumer 配置 |
 | 一条记录和一页是什么格式？ | 各模块 `get_kv_cache_spec()`；`vllm/v1/kv_cache_interface.py` |
 | 哪些缓存共用块表、物理块占多少字节？ | `vllm/v1/core/kv_cache_planning.py`、`kv_cache_config_builder.py` |
-| 本步计算多少 Token？ | `vllm/v1/core/sched/scheduler.py` 的 `schedule()` |
-| 同一进度如何转成四组需求？ | `kv_cache_manager.py` → `kv_cache_coordinator.py` → `single_type_kv_cache_manager.py` |
-| 块何时可用、前缀何时可复用？ | `vllm/v1/core/block_pool.py` |
-| Worker 收到什么、结果如何校正？ | `vllm/v1/core/sched/output.py`、`Scheduler.update_from_output()` |
+| 本步计算多少 Token，何时接纳和释放请求？ | `vllm/v1/core/sched/scheduler.py` 的 `schedule()`、`update_from_output()` |
+| 同一进度如何转成四组需求？ | `vllm/v1/core/kv_cache_manager.py` → `kv_cache_coordinator.py` → `single_type_kv_cache_manager.py` |
+| 块何时可借还、前缀何时可复用？ | `vllm/v1/core/block_pool.py` 的 `get_new_blocks()`、`free_blocks()`、`cache_full_blocks()` |
+| Worker 收到什么执行计划？ | `vllm/v1/core/sched/output.py` 的 `SchedulerOutput` |
 
 <details markdown="1">
 <summary>迁移到真实部署时需要重新确认的边界</summary>
@@ -646,7 +712,13 @@ CPU 可以在 GPU 执行批次 $t$ 时规划批次 $t+1$，减少两批之间的
 
 </details>
 
-## 总结：用同一个请求把几个层次连起来
+第一次跟读调度代码，可以选择三项任务：
+
+1. 在 `schedule()` 中找到 A 从 WAITING 准入 RUNNING 的位置，对照预算扣减与 `num_computed_tokens` 的提前增长。
+2. 沿 `allocate_slots()` 跟到各组 Manager，复算 A 首步六块的需求，并找到它们各自的 `req_to_blocks`。
+3. 在 `BlockPool` 中区分块引用释放、前缀索引保留和重新分配时的旧缓存淘汰。
+
+## 总结
 
 再次看请求 A：Scheduler 决定首步处理 64 个原始 Token；缓存系统把这段进度换算为两个滑窗组各两块、长历史组一块、工作状态组一块；Worker 按启动时绑定的页面布局，分别写入未压缩记录、压缩记录和环形工作行。到了后续 Decode，长历史继续增长，滑窗回收旧页，工作块循环复用。
 
