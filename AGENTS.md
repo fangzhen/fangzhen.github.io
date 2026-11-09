@@ -72,6 +72,21 @@ print(average)
 | 平均值 $\bar{x}$ | $4$ |
 ````
 
+### 折叠补充内容
+
+使用 HTML 原生的 `<details>` 与 `<summary>`；`markdown="1"` 让 kramdown 继续解析内部的 Markdown。标题放在首个 `<summary>` 中，正文前后留空行：
+
+```html
+<details markdown="1">
+<summary>补充说明</summary>
+
+这里可以写 **Markdown**、列表、公式或代码块。
+
+</details>
+```
+
+默认收起，需要默认展开时添加 `open` 属性。文章正文中的折叠块由 `assets/main.scss` 统一设置样式：收起时浅灰底细边框，展开后标题保持同一底色、正文使用更浅的灰底，并以细线分隔，保留原生展开标记和键盘交互。
+
 ### 元数据约定
 
 - `layout`：普通文章使用 `post`。
