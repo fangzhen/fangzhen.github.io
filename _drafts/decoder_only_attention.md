@@ -17,7 +17,7 @@ update: 2026-11-11
 2. [神经网络原理与架构（二）：循环网络、序列学习与注意力]({% link _drafts/rnn_to_attention.md %})
 3. [神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成]({% link _drafts/decoder_only_attention.md %})
 4. [神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _drafts/deepseek_v41_flash.md %})
-5. [神经网络原理与架构（五）：DSpark 草拟验证与高效推理]({% link _drafts/dspark_and_efficient_inference.md %})
+5. [神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码]({% link _drafts/dspark_speculative_decoding.md %})
 
 ## 一、Decoder-only 的整体计算链
 

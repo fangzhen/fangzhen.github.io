@@ -17,7 +17,7 @@ update: 2026-11-09
 2. [神经网络原理与架构（二）：循环网络、序列学习与注意力]({% link _drafts/rnn_to_attention.md %})
 3. [神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成]({% link _drafts/decoder_only_attention.md %})
 4. [神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _drafts/deepseek_v41_flash.md %})
-5. [神经网络原理与架构（五）：DSpark 草拟验证与高效推理]({% link _drafts/dspark_and_efficient_inference.md %})
+5. [神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码]({% link _drafts/dspark_speculative_decoding.md %})
 
 本文从一个神经元出发，建立多层前馈网络的计算、损失与学习过程。向量、矩阵乘法、偏导数和链式法则都会在首次使用时解释；读者可以先沿小规模算例理解数值变化，再回看一般公式。正文中的激活值、隐藏状态和注意力输出，都是网络针对当前输入形成的**中间表示**。
 
