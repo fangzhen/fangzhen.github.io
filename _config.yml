@@ -23,6 +23,7 @@ markdown: kramdown
 theme: minima
 plugins:
   - jekyll-feed
+port: 3150
 
 show_excerpts: false
 header_pages:
