@@ -3,7 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：Worker 与 ModelRunner（以 DeepSeek-V4.1 Flash 为例）"
 tags: llm vllm architecture distributed-systems deepseek gpu-kernel
 date: 2026-10-30
-update: 2026-11-06
+update: 2026-11-17
 featured: false
 ---
 
@@ -32,7 +32,7 @@ flowchart TD
     P --> O["返回有效结果<br/>Scheduler 决定继续还是结束"]
 ```
 
-全文按执行顺序展开：**启动准备 → 接收计划并登记请求 → 选择执行方式和尺寸 → 填充输入并准备缓存地址 → 模型前向 → 采样与回传。**
+全文按执行顺序展开：**执行前状态准备 → 接收计划并登记请求 → 选择执行方式和尺寸 → 填充输入并准备缓存地址 → 模型前向 → 采样与回传。**
 
 这里有两种会留下来的结果：**各层缓存留在 GPU 上供后续前向读取；生成的 Token 等少量结果返回调度侧。**
 
@@ -54,82 +54,37 @@ num_scheduled_tokens["A"] = 64       # 本步计算 t0..t63
 
 缓存数值继续沿用上一篇的固定条件：40 层主干，PP/PCP/DCP 为 1，hybrid 缓存管理，SM100 上选用 FlashMLA MXFP8 packed 路径，主缓存格式 `fp8_ds_mla`、索引 K 为 FP8、布局 `BLHNC`。这些数值来自源码规划。PP/PCP/DCP 为 1 表示流水线和上下文维度均保持完整，张量并行规模由其自身配置决定。
 
-## 一、Worker 与 Runner 的启动准备
+## 一、执行前的 Runner 运行时状态
 
-如果每来一个请求都加载一次权重、分配一次全部历史存储，执行成本会很高。vLLM 将这些工作提前完成；A 到达时，主要是登记请求和取得已有存储中的块。
+设备映射、分布式通信组建立、模型权重加载、KV Cache 显存分配与绑定以及 CUDA Graph 捕获都在引擎启动期完成（完整启动链路见[启动与模型抽象篇]({% link _drafts/vllm_v1_startup.md %})）。请求 A 到达时，Worker 与 V2 `GPUModelRunner` 已经持有完整的静态执行资产，只需登记请求状态、填写本步输入并按块表读写已有存储。
 
-### 1. 设备与通信初始化
+### 1. 启动就绪资产与运行期衔接
 
-`GPUWorker.init_device()` 主要解决三个具体问题：
+启动完成后，Runner 侧直接用于单步执行的三类静态资产如下：
 
-1. **这个进程往哪张 GPU 放张量？** 根据本地 rank 和设备映射确定 CUDA 设备，设置当前设备，并检查 GPU 是否支持模型的数据类型。
-2. **需要与哪些进程交换数据？** `init_worker_distributed_environment()` 建立分布式通信环境，再按配置建立模型并行通信组。例如，张量并行将一次层计算分到多张 GPU，这些进程需要在指定组内交换或合并结果。
-3. **还能留多少显存给缓存？** 通信库会占用显存，因此先初始化 NCCL 等资源，再取显存快照；后续结合权重占用、运行时工作空间和显存分析确定缓存预算。最终缓存容量由这些信息共同确定。
+| 启动就绪资产 | 构造入口 | 运行期作用 |
+| --- | --- | --- |
+| 设备环境、通信组与模型权重 | `GPUWorker.init_device()` → `GPUModelRunner.load_model()`（详见[启动篇第二章]({% link _drafts/vllm_v1_startup.md %}#二执行层抽象从-vllmconfig-到-nnmodule-模块树与权重加载)） | 确定本地 CUDA 设备与 TP/PP/EP 通信组；加载 `DeepseekV41LLMForCausalLM`（主干 `DeepseekV4Model` 含 40 层 `DeepseekV4DecoderLayer`，每层含 `self.attn` 与 `self.ffn`） |
+| 已绑定物理张量视图的 KV Cache | `GPUModelRunner.initialize_kv_cache()` → `init_kv_cache()`（详见[启动篇第三章]({% link _drafts/vllm_v1_startup.md %}#三状态层抽象与引擎就绪从模块树到-kvcacheconfig张量绑定与图捕获)） | 51 个缓存持有者模块已通过 `bind_kv_cache()` 拿到共享底层存储的张量视图（如压缩器工作状态保存 `kv_cache.squeeze(1)`） |
+| 已预热捕获的 CUDA Graph 候选 | `ModelCudaGraphManager._init_candidates()` → `capture_model()`（详见[启动篇第三章 §2]({% link _drafts/vllm_v1_startup.md %}#2-跨进程规格收集规划张量绑定与引擎就绪流水线)） | 提前捕获 `FULL` 整图与 `PIECEWISE` 分段图候选，运行期按本批形状直接匹配回放 |
 
-这一步结束后，Worker 知道自己负责的设备，参与并行计算的进程也知道如何通信。A 的历史将在请求进入系统并执行前向时建立。
+在进入前向追踪前，需区分两件事：**权重来自模型文件，供所有请求共享；KV Cache 张量池在启动时绑定给缓存模块，而各请求使用哪些物理块由运行期调度决定。** 具体到本例：
 
-### 2. 模型构造与权重加载
+- **启动时**：第 2 层的缓存对象已经拿到了覆盖全部物理块的底层存储张量视图。
+- **调度 A 时**：Scheduler 给 A 分配物理块号；Runner 将这些块号写入 A 的块表，模型前向才知道本次读写存储中的哪些块。
 
-`GPUModelRunner.load_model()` 调用模型加载器。可以把加载过程理解成两步：
-
-- **构造网络**：读取模型配置中的架构等信息，由模型注册表找到具体 Python 类，创建嵌入层、各个 Decoder Layer、注意力、前馈等对象。
-- **填入参数**：读取权重文件，将参数装入这些对象；必要时进行量化格式等加载后处理。
-
-Flash 在本文路径中的模型入口类是 `DeepseekV41LLMForCausalLM`。它的主干 `DeepseekV4Model` 持有 `self.layers`，其中的 `DeepseekV4DecoderLayer` 又包含 `self.attn` 和 `self.ffn`。这些是后文沿 `forward()` 实际追踪的对象；配置解析和权重加载的完整过程见[启动篇]({% link _drafts/vllm_v1_startup.md %}#阶段三执行器创建与模型加载)。
-
-**权重来自模型文件，供所有请求计算使用；KV Cache 中的记录由请求的前向计算产生。** 随着 A 的输入逐步经过模型，各层会生成相应的缓存记录，供后续位置计算注意力时读取。
-
-### 3. Flash 的缓存状态
-
-上一篇已经从保留规则解释 Flash 的四类状态，这里只回顾执行时各自的用途：
+结合上一篇的 51 份规格与四组布局，请求 A 首步（64 个原始 Token）在 Flash 第 2 层留下的四类缓存记录如下（层 2/8/14/20 生产长历史与索引 K，其余相应层直接读取源层张量，各层独立维护 SWA）：
 
 | 数据 | 执行中怎样使用 | A 首步在第 2 层留下什么 |
 | --- | --- | --- |
-| SWA，即滑动窗口缓存 | 为局部注意力保留近期逐 Token 记录 | 64 条记录 |
-| 主 latent，即压缩历史表示 | 为后续注意力保存紧凑的长历史 | ratio-2 形成 32 条记录 |
+| SWA（滑动窗口缓存） | 为局部注意力保留近期逐 Token 记录 | 64 条记录 |
+| 主 latent（压缩历史表示） | 为后续注意力保存紧凑的长历史 | ratio-2 形成 32 条记录 |
 | 索引 K | 供索引器筛选相关历史位置 | 与主记录对应的 32 条索引记录 |
 | 压缩器工作状态 | 让跨步压缩过程接续，循环使用请求私有空间 | 更新中间向量和分数 |
 
-层 2/8/14/20 是主 latent 和索引 K 的源层，其他相应层读取这些源层的长历史；各层另行保存自己的 SWA。层 2/8/14 使用 ratio-2，层 20 使用 ratio-1。源层共享与压缩是 Flash 的实现，框架负责提供其声明的存储和访问元数据。
+### 2. 持久请求状态、输入缓冲区与模型专属状态
 
-### 4. 缓存对象与规格声明
-
-模型构造时，需要缓存的对象按名字登记到 `compilation_config.static_forward_context`。可以先把它理解成“缓存对象名字 → 实际对象”的字典。`CompressorStateCache` 此时已经是模型中的对象，`kv_cache` 字段尚未绑定实际工作存储。
-
-Runner 的 `get_kv_cache_spec()` 经由 `gpu/attn_utils.py` 遍历已登记对象，调用各自的 `get_kv_cache_spec(vllm_config)`。模型、缓存配置和后端要求共同确定规格，规划器据此生成 `KVCacheConfig`。本例沿用上一篇的 51 份规格和四个组。
-
-以第 2 层主 latent 为例，`block_size=256`、`tokens_per_state=2` 表示每页容纳 128 条记录；`head_size=512` 是语义维度，`state_content_bytes=528` 是该打包格式每条记录的实际内容字节数。完整声明、页面大小和分组依据见[调度篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#2-缓存规格与保留规则)。这里继续追踪：**规划完成后，这个对象怎样拿到可读写的张量？**
-
-### 5. 缓存分配与张量绑定
-
-有了规格和显存预算，缓存规划代码决定组、每组的页面安排和可用块数，生成 `KVCacheConfig`。Runner 的 `initialize_kv_cache()` 收到它后，才真正建立缓存张量与访问它们需要的结构。
-
-关键调用在 `gpu/attn_utils.py` 的 `init_kv_cache()`：
-
-```text
-allocate_kv_cache(...)        分配缓存存储，得到各份缓存的张量
-map_kv_caches_to_kernel_blocks(...)  按内核需要整理访问视图
-bind_kv_cache_to_layers(...)  按名字找到对象，把对应张量交给它
-```
-
-绑定时会调用 `forward_context[layer_name].bind_kv_cache(kv_cache)`。例如压缩器工作状态的实现就是：
-
-```python
-self.kv_cache = kv_cache.squeeze(1)
-```
-
-它把分配好的张量保存到对象字段，并去掉大小为 1 的维度。这里的**张量视图**指同一份底层存储的形状和步长解释，与原张量共享底层数据。以后压缩器调用 `self.kv_cache`，就能访问这片存储。
-
-此时还要区分两件事：
-
-- **启动时**：第 2 层的缓存对象拿到了能访问许多物理块的存储张量；各请求使用哪些块，由运行时调度决定。
-- **调度 A 时**：Scheduler 给 A 分配块号。Runner 将这些块号写入 A 的块表，模型才知道本次该访问存储中的哪些部分。
-
-这些缓存张量在启动时分配并绑定到对象，随后跨步复用。组和页面布局解释“存在哪里”，运行时请求块表解释“A 现在能用哪些块”。
-
-### 6. 请求状态与输入缓冲区
-
-除权重、缓存外，Runner 还准备了可复用的数据容量：
+除模型权重与 KV Cache 外，Runner 还维护三类可复用的运行时数据容器，以及模型专属状态准备对象：
 
 | 对象 | 放什么 | A 执行完首步后如何处理 |
 | --- | --- | --- |
@@ -138,18 +93,9 @@ self.kv_cache = kv_cache.squeeze(1)
 | `InputBatch` | 描述本步哪些请求参与，以及它们在输入数组中的区间等信息 | 随本步批次组织 |
 | 各层 KV Cache | 模型前向算出的历史及压缩工作状态 | 按 Scheduler 的持有、共享和回收规则保留 |
 
-这些是跨步状态、输入容量与本步批次三种用途，存储位置分别由实现决定。V2 的 `RequestState` 同时包含 CPU 数组、GPU 张量和可暂存更新的数据；完整 Token 历史默认可通过 UVA（统一虚拟寻址）访问主机存储，部分配置改用设备驻留。**复用状态与缓冲区减少重复分配，具体字段仍有各自的写入和同步过程。** 各层 KV Cache 则按本文规划绑定到 GPU 存储，二者应分开理解。
+这四类对象分别对应跨步状态、输入容量、本步批次与历史缓存，存储位置各自独立。V2 的 `RequestState` 同时包含 CPU 数组、GPU 张量和可暂存更新的数据；完整 Token 历史默认可通过 UVA（统一虚拟寻址）访问主机存储，部分配置改用设备驻留。**复用状态与缓冲区可避免每步重复分配，具体字段仍按批次写入和同步。**
 
-### 7. CUDA Graph 候选、预热与捕获
-
-GPU 一次模型前向包含很多算子。若 CPU 每步都逐个发起相似操作，会产生重复开销。**CUDA Graph** 将兼容的一段 GPU 操作及其依赖提前记录下来；运行时把新数据填进约定的缓冲区，再回放这些操作。这里的准备发生在启动过程中，主线可以分成两个阶段：
-
-1. **缓存初始化时，先建立“准备捕获什么”的候选表。** `GPUModelRunner.initialize_kv_cache()` 在建立缓存、块表和注意力后端相关结构后，调用 `resolve_cudagraph_mode_and_sizes()`，结合配置中的 `cudagraph_capture_sizes`、后端支持能力等确定模式和尺寸，再创建 `ModelCudaGraphManager`。其基类 `CudaGraphManager` 的构造函数调用 `_init_candidates()`，建立待捕获的描述符和运行时匹配用的候选表。例如，配置可以为 Decode 准备 `FULL` 整图候选，为 Prefill 或混合批次准备 `PIECEWISE` 分段图候选。此时保存的是模式、容量和适用条件等描述。
-2. **后续编译与预热阶段，真正运行模型并捕获图。** `GPUWorker.compile_or_warm_up_model()` 组织编译和算子预热，在启用图捕获时调用 `GPUModelRunner.capture_model()`，再进入管理器的 `capture()`。管理器按候选描述符组织模拟输入、块表和注意力元数据，使用已加载的模型及可复用缓冲区执行预热，然后捕获相应计算。`FULL` 保存整段前向的图，`PIECEWISE` 通过编译路径或相应包装器捕获计算片段；捕获完成后，管理器将 `_graphs_captured` 置为 `True`，运行时才能匹配这些图候选。
-
-例如，为容量 64 准备图时，启动阶段用模拟批次记录兼容的计算；A 到达后再把它的 Token ID、位置和缓存访问信息填进约定缓冲区。**启动时准备可复用的执行方式，运行时按本批数据选择其中兼容的一种。** 第三节将沿 A 说明如何匹配 `NONE`、`PIECEWISE` 和 `FULL`。
-
-以上是正式执行前的准备主线。显存预算评估也可能临时试捕获部分图以估算开销，正式运行使用的图随后重新捕获。完整启动过程见[启动篇]({% link _drafts/vllm_v1_startup.md %})。
+此外，Runner 在加载模型后通过 `init_model_state()` 构造模型专属的准备对象（Flash 普通路径返回 `DeepseekV41ModelState`），用于在第四节补充 `input_ids`/`positions` 之外的额外输入（如 Engram 跨块 `lookback_token_ids`）以及前缀重放时的注意力读写约束。
 
 ## 二、调度计划接收与请求状态更新
 
@@ -208,7 +154,7 @@ input_batch.idx_mapping = [7]  # 本批第 0 个请求对应持久请求状态�
 
 ## 三、执行模式与批次尺寸选择
 
-Runner 已知道 A 本步计算 64 个 Token。接下来先调用 `dispatch_cg_and_sync_dp()`，决定使用哪种执行方式，以及输入缓冲区需要填到多大；第四节再按这个结果准备具体数组和缓存地址。
+Runner 已知道 A 本步计算 64 个 Token。启动阶段，`ModelCudaGraphManager` 已按配置与后端能力在 `_init_candidates()` 中生成 `FULL`（整图）和 `PIECEWISE`（分段图）候选，并在 `compile_or_warm_up_model()` 阶段完成模拟预热与图捕获（完整两阶段启动流程见[启动篇第三章 §2]({% link _drafts/vllm_v1_startup.md %}#2-跨进程规格收集规划张量绑定与引擎就绪流水线)）。运行期到来时，Runner 调用 `dispatch_cg_and_sync_dp()` 从已捕获的候选中匹配本步执行方式与填充尺寸；第四节再按该结果准备具体输入数组和缓存地址。
 
 ### 1. 批次执行描述符
 
@@ -363,6 +309,10 @@ common_attn_metadata = CommonAttentionMetadata(
 
 后端构建器再将通用元数据转换成自己的类型。例如，SWA 后端生成 `DeepseekSparseSWAMetadata`，其中 `query_start_loc`、`seq_lens`、`slot_mapping` 沿用相应名字，块表字段名为 `block_table`。Runner 最终得到 `attn_metadata[layer_name]`，即缓存对象名字到本次后端元数据的映射。
 
+这里的 **attention backend（注意力后端）**，是将模型需要的注意力运算落实为具体 GPU 内核调用的实现层，FlashAttention、FlashInfer 等属于这一层的实现选择。它贯穿三个环节：启动时确定兼容实现及其缓存布局、执行能力等约束；本步由后端构建器准备元数据；模型前向时，各层注意力再使用这些元数据和缓存执行计算。输入、输出投影等外围计算仍由模型的注意力模块组织。
+
+本文固定使用 FlashMLA 路径；第五节将沿 `forward_mqa(...)` 追到实际注意力计算。不同后端支持的模型结构、缓存格式与硬件各有要求，应按具体路径选择。文章简称 **Flash** 指模型，与 FlashAttention 等实现名称分别使用。
+
 Flash 的 `model_state.prepare_attn()` 负责组织上述构建过程，并补充模型需要的约束；`build_slot_mappings_by_layer()` 另外生成 `slot_mappings_by_layer[layer_name]`，将每组写入映射关联到具体缓存对象。执行期间通过 `forward_context` 提供元数据和写入映射，注意力对象可以按自己的名字取得它们。
 
 这也连接了上一篇的前缀重放：若命中到 8192，却要重算 `[8064,8192)` 来恢复私有 SWA 与工作状态，这些位置仍会成为模型输入；但 Flash 的相关准备逻辑会禁止重复写入已共享的 G2 历史，并限制 SWA 的可读范围。**重放时重新计算输入，同时保护已共享的历史缓存。**
@@ -396,11 +346,11 @@ else:
 | `PIECEWISE` | 通过模型的编译路径或 breakable graph 包装器执行，兼容部分使用分段图回放，动态边界保留相应调用 |
 | `FULL` | 回放启动时捕获的整段前向；本步输入已写入图使用的缓冲区 |
 
-**FlashMLA 决定注意力怎么计算，CUDA Graph 决定兼容的计算怎么被启动。** 图回放减少的是重复启动算子的开销。CPU 仍需要组织请求、填写输入、准备元数据和处理结果。
+**Attention backend 决定注意力怎么计算，CUDA Graph 决定兼容的计算怎么被启动。** 本文前者采用 FlashMLA 路径；后端的图捕获支持能力也会约束 Runner 可选的执行模式。图回放减少的是重复启动算子的开销。CPU 仍需要组织请求、填写输入、准备元数据和处理结果。
 
 ### 2. 模型 `forward()` 调用链
 
-前四节完成了启动、请求登记、执行方式选择和输入准备；本节继续展开 **Flash 前向内部算什么**。三种模式都执行相应的 Flash 模型计算，区别在于当前步如何进入和复用这段计算：
+前四节完成了运行态准备、请求登记、执行方式选择和输入准备；本节继续展开 **Flash 前向内部算什么**。三种模式都执行相应的 Flash 模型计算，区别在于当前步如何进入和复用这段计算：
 
 - `NONE`：从 `self.model(**model_inputs)` 进入，最容易直接追踪下面的 Python 调用链。
 - `PIECEWISE`：从 `run_pw_graph()` 进入模型编译路径或包装器，执行中复用捕获好的计算片段。
@@ -599,26 +549,14 @@ Scheduler 的 `update_from_output()` 接纳这些有效 Token，检查停止 Tok
 
 ## 七、源码导航
 
-下面的源码导航可供按需查阅。它将“谁调用谁”与前面的数据过程对应起来；省略零 Token、流水线中间结果和其他可选分支。
+下面的源码导航聚焦单步执行与采样主线（省略零 Token、流水线中间结果和其他可选分支）；启动期设备初始化、模型加载、KV 绑定与图捕获的完整调用链见[启动与模型抽象篇]({% link _drafts/vllm_v1_startup.md %})。
 
 ```text
-GPUWorker.init_device()
-  -> init_worker_distributed_environment()
-GPUModelRunner.load_model()
-  -> model_loader.load_model()：构造具体模型并加载权重
-  -> init_model_state()：选择模型专属准备对象
-GPUModelRunner.get_kv_cache_spec()
-  -> attn_utils.get_kv_cache_spec()
-     -> 各缓存对象.get_kv_cache_spec()
-规划完成后：GPUModelRunner.initialize_kv_cache(KVCacheConfig)
-  -> init_kv_cache() -> allocate / map / bind
-  -> resolve_cudagraph_mode_and_sizes()
-  -> ModelCudaGraphManager(...) -> _init_candidates()
-GPUWorker.compile_or_warm_up_model()
-  -> 编译、预热
-  -> GPUModelRunner.capture_model()
-     -> cudagraph_manager.capture()：模拟输入、预热、捕获图
+[启动就绪前提，详见启动篇]
+GPUWorker.init_device() -> load_model() / init_model_state()
+  -> initialize_kv_cache() -> compile_or_warm_up_model() / capture_model()
 
+[单步执行与采样主线]
 GPUWorker.execute_model(SchedulerOutput)
   -> GPUModelRunner.execute_model()
      -> update_pp_decode_requests()
