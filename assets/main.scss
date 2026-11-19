@@ -82,6 +82,70 @@ body {
   text: 0.85em;
 }
 
+.post-section-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-end: 0.3em;
+  padding: 0;
+  vertical-align: 0.1em;
+  color: $grey-color;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+
+  &::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translate(-1px, 0) rotate(-45deg);
+  }
+
+  &[aria-expanded="true"]::before {
+    transform: translate(0, -2px) rotate(45deg);
+  }
+
+  &:hover, &:focus-visible {
+    background: #f3f5f7;
+    color: $text-color;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $brand-color;
+    outline-offset: 2px;
+  }
+}
+
+@media screen {
+  .post-content {
+    position: relative;
+  }
+
+  // Preserve layout measurements for Mermaid rendering inside a collapsed section.
+  .post-section-body[hidden]:has(.language-mermaid) {
+    display: block;
+    position: absolute;
+    inset: 0 0 auto;
+    height: 0;
+    overflow: clip;
+    visibility: hidden;
+  }
+}
+
+@media print {
+  .post-section-toggle {
+    display: none;
+  }
+
+  .post-section-body[hidden] {
+    display: block;
+  }
+}
+
 .post-content details {
   margin: 1.5em 0;
   padding: 0 16px;

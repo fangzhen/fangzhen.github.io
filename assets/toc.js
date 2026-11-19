@@ -20,14 +20,18 @@
   function followCurrent(force = false) {
     if (!desktop.matches || !expanded || !sections.length) return;
 
-    let section = sections[0];
+    let section = null;
     for (const candidate of sections) {
+      if (candidate.heading.closest('.post-section-body[hidden]') ||
+          !candidate.heading.getClientRects().length) continue;
+      if (!section) section = candidate;
       if (candidate.heading.getBoundingClientRect().top > 80) break;
       section = candidate;
     }
     if (current === section && !force) return;
     if (current) current.link.removeAttribute('aria-current');
     current = section;
+    if (!current) return;
     current.link.setAttribute('aria-current', 'location');
 
     const item = current.link.getBoundingClientRect();
@@ -63,6 +67,7 @@
   });
   desktop.addEventListener('change', update);
   window.addEventListener('scroll', scheduleFollow, { passive: true });
+  document.addEventListener('post:section-toggle', scheduleFollow);
   window.addEventListener('resize', () => followCurrent(true));
   window.addEventListener('load', () => followCurrent(true));
   update();
