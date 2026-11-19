@@ -3,21 +3,28 @@
   if (!article) return;
 
   const setExpanded = new Map();
+  const sections = [];
   let sequence = 0;
-  let heading = null;
-  let content = [];
 
-  function addSection() {
-    if (!heading || !content.some(node => node.nodeType === Node.ELEMENT_NODE ||
-        (node.nodeType === Node.TEXT_NODE && node.textContent.trim()))) return;
-
+  function startSection(heading) {
     const body = document.createElement('div');
     body.className = 'post-section-body';
-    do {
-      body.id = `post-section-body-${++sequence}`;
-    } while (document.getElementById(body.id));
     heading.after(body);
-    body.append(...content);
+    sections.push({ heading, body });
+  }
+
+  function finishSection() {
+    const { heading, body } = sections.pop();
+    if (!body.firstElementChild && !body.textContent.trim()) {
+      body.replaceWith(...body.childNodes);
+      return;
+    }
+
+    let id;
+    do {
+      id = `post-section-body-${++sequence}`;
+    } while (document.getElementById(id));
+    body.id = id;
 
     const button = document.createElement('button');
     const title = heading.textContent.trim();
@@ -37,21 +44,27 @@
 
     button.addEventListener('click', () => update(body.hidden));
     update(true);
-    heading.prepend(button);
+    heading.append(button);
     setExpanded.set(heading, update);
     setExpanded.set(body, update);
   }
 
   for (const node of [...article.childNodes]) {
-    if (node.nodeType === Node.ELEMENT_NODE && node.matches('h1, h2, .toc-toggle, #markdown-toc, .footnotes')) {
-      addSection();
-      heading = node.matches('h2') ? node : null;
-      content = [];
-    } else if (heading) {
-      content.push(node);
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.matches('.toc-toggle, #markdown-toc, .footnotes')) {
+        while (sections.length) finishSection();
+        continue;
+      }
+      if (node.matches('h1, h2, h3, h4, h5, h6')) {
+        while (sections.length && sections.at(-1).heading.tagName >= node.tagName) finishSection();
+        sections.at(-1)?.body.append(node);
+        startSection(node);
+        continue;
+      }
     }
+    sections.at(-1)?.body.append(node);
   }
-  addSection();
+  while (sections.length) finishSection();
   if (!setExpanded.size) return;
 
   function reveal(hash) {
@@ -64,8 +77,12 @@
     }
     const target = document.getElementById(id);
     if (!target) return;
-    const expand = setExpanded.get(target) || setExpanded.get(target.closest('.post-section-body'));
-    if (expand?.(true)) return target;
+    let changed = setExpanded.get(target)?.(true);
+    for (let body = target.parentElement?.closest('.post-section-body'); body;
+        body = body.parentElement?.closest('.post-section-body')) {
+      if (setExpanded.get(body)(true)) changed = true;
+    }
+    if (changed) return target;
   }
 
   document.addEventListener('click', event => {
