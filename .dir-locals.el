@@ -7,10 +7,10 @@
             ("doc" :components ("doc-org" "doc-static"))
             ("doc-org"
              ;; Path to org files.
-             :base-directory ,(expand-file-name "org" (projectile-project-root))
+             :base-directory ,(expand-file-name "org" (project-root (project-current t)))
              :base-extension "org"
              ;; Path to Jekyll Posts
-             :publishing-directory ,(projectile-project-root)
+             :publishing-directory ,(project-root (project-current t))
              :recursive t
              :exclude "^resume/"
              :publishing-function org-html-publish-to-html
@@ -19,9 +19,9 @@
              :body-only t
              )
             ("doc-static"
-             :base-directory ,(expand-file-name "org" (projectile-project-root))
+             :base-directory ,(expand-file-name "org" (project-root (project-current t)))
              :base-extension "css\\|js\\|png\\|jpg\\|gif\\|pdf\\|mp3\\|ogg\\|swf\\|php"
-             :publishing-directory ,(projectile-project-root)
+             :publishing-directory ,(project-root (project-current t))
              :recursive t
              :exclude "^resume/"
              :publishing-function org-publish-attachment)
