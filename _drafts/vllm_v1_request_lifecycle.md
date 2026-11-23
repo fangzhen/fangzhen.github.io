@@ -273,7 +273,7 @@ POST /v1/chat/completions
 
 ## 三、调度循环、动态组批与前缀复用 {#lifecycle-scheduling}
 
-进入后端循环后，`EngineCore` 持续把活跃请求编排为一个个计算批次。本节提炼驱动主线、双约束调度规则、A/B/C 动态组批实例与前缀缓存复用机制；关于多组异构缓存管理器、块池数据结构、抢占与外部 KV Connector 的完整展开，见[调度与 KV Cache 篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-runtime-objects)。
+进入后端循环后，`EngineCore` 持续把活跃请求编排为一个个计算批次。本节提炼驱动主线、双约束调度规则、A/B/C 动态组批实例与前缀缓存复用机制；关于多组异构缓存管理器、块池与前缀缓存算法的完整展开见[KV Cache 管理与核心算法篇]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)，关于单步调度闭环、抢占与外部 KV 接入见[调度器与单步执行闭环篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})。
 
 ### 1. `EngineCore` 驱动循环与预算/缓存约束
 
@@ -286,7 +286,7 @@ Scheduler.schedule()                                 # 选出本步批次与增�
   → Scheduler.update_from_output(...)                # 接纳有效输出、检查停止条件、回收安全块，产出 EngineCoreOutputs
 ```
 
-当 `max_concurrent_batches > 1`（例如开启异步调度或流水线并发）时，`EngineCoreProc` 自动切换为 `EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715`）：主循环把每个已提交批次的 `(future, scheduler_output, exec_future)` 压入有界双端队列 `batch_queue`，在队未满时先返回继续调度下一批，从而将批次 $t+1$ 的 CPU 调度准备与批次 $t$ 的 GPU 计算重叠；随后按 FIFO 顺序弹出最早批次并调用 `future.result()`（由 Executor 将 Worker 侧 `AsyncOutput` 解包为 `ModelRunnerOutput`）结算给 `Scheduler.update_from_output()`（详见[调度与 KV Cache 篇第三章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
+当 `max_concurrent_batches > 1`（例如开启异步调度或流水线并发）时，`EngineCoreProc` 自动切换为 `EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715`）：主循环把每个已提交批次的 `(future, scheduler_output, exec_future)` 压入有界双端队列 `batch_queue`，在队未满时先返回继续调度下一批，从而将批次 $t+1$ 的 CPU 调度准备与批次 $t$ 的 GPU 计算重叠；随后按 FIFO 顺序弹出最早批次并调用 `future.result()`（由 Executor 将 Worker 侧 `AsyncOutput` 解包为 `ModelRunnerOutput`）结算给 `Scheduler.update_from_output()`（详见[调度器与单步执行闭环篇第三章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
 
 `Scheduler.schedule()` 用统一的 Token 进度衡量所有请求：未处理完 Prompt 的请求缺口来自已知输入，Decode 请求缺口来自刚采样得到、尚未写入 KV 缓存的新 Token。每步严格执行“**先推进 `RUNNING`、再准入 `WAITING`**”的次序，并受两类性质不同的资源共同约束：
 
@@ -328,7 +328,7 @@ seq_lens        = [64, 901]                               # 本步结束时两�
 - **零引用保活与 LRU 淘汰**：请求结束释放块引用时，引用计数归零的已缓存块不会立即清除内容，而是保留哈希映射并插入空闲队列尾部（无哈希块放头部优先复用）。后续请求只要在该块被新分配淘汰前命中同一前缀哈希，即可直接递增引用计数并挂入自身块表，省去重复计算。
 - **末 Token 重算约束**：对生成请求，即便整段 Prompt 全部命中本地前缀缓存，`get_max_cache_hit_length()` 仍将最大复用长度限制在 `len(prompt) - 1`，刻意保留最后一个 Prompt Token 参与一次前向计算以产出首步采样所需的 logits。
 
-对于 DeepSeek-V4.1-Flash 这类同时包含全量压缩历史、滑动窗口与环形缓冲的混合缓存模型，前缀复用还受各组缓存类型与对齐边界共同约束（例如命中长历史后触发 128 Token 的 SWA bounded replay 重建私有滑窗状态），完整追踪见[调度与 KV Cache 篇第一章块表寻址]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-block-table)及[第二章切片 B、C]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)。
+对于 DeepSeek-V4.1-Flash 这类同时包含全量压缩历史、滑动窗口与环形缓冲的混合缓存模型，前缀复用还受各组缓存类型与对齐边界共同约束（例如命中长历史后触发 128 Token 的 SWA bounded replay 重建私有滑窗状态），完整追踪见[KV Cache 管理与核心算法篇第一章块表寻址]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-block-table)及[调度器与单步执行闭环篇第二章切片 B、C]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)。
 
 ---
 
@@ -526,9 +526,11 @@ data: {"id":"chatcmpl-...","object":"chat.completion.chunk","choices":[{"index":
 
 ### 系列阅读导航
 
-本文串联了单条流式请求的端到端主线；若需深入启动期资源构建、异构缓存管理器或 GPU 执行细节（后三篇均以 DeepSeek-V4.1-Flash-1017 为完整实例），可按以下顺序继续阅读：
+本文串联了单条流式请求的端到端主线；若需深入启动期资源构建、KV Cache 核心算法、调度器闭环、GPU 执行细节与外部 KV 传输（主干均以 DeepSeek-V4.1-Flash-1017 为完整实例），可按以下顺序继续阅读：
 
 - [启动与模型抽象]({% link _drafts/vllm_v1_startup.md %})：从 `vllm serve` 到配置层（`VllmConfig`）、执行层（模块树与权重加载）与状态层（`KVCacheSpec` → `KVCacheConfig` 规划、物理张量绑定、CUDA Graph 捕获与调度器就绪）的完整建立过程。
-- [调度与 KV Cache 管理]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：深入运行期 `BlockPool`、多组缓存管理器（`FullAttentionManager`、`SlidingWindowManager`、`CircularBufferManager`）、逻辑块表寻址、`allocate_slots()` / `update_from_output()` 闭环、异步调度、抢占与外部 KV Connector。
+- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %})：深入运行期逻辑块表寻址、共享 `BlockPool`、自动前缀缓存与 CoW、异构多组协调（HMA）、全谱系专用 Manager 与分布式块映射。
+- [调度器与单步执行闭环]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：承接 `KVCacheManager` 窄接口，深入 `Scheduler.schedule()` / `update_from_output()` 闭环、两本执行预算、Flash 运行切片、异步调度、抢占与外部 KV 接入。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：承接 `SchedulerOutput`，深入 V2 `GPUModelRunner` 的持久槽位同步、CUDA Graph 派发、`ModelState` 扩展点、40 层混合前向与 GPU 采样异步回传。
+- [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：展开 KV Cache 跨越单实例 GPU 显存边界后的 `KVConnectorBase_V1` 协议、NIXL PD 分离与多级分层卸载。
 

@@ -12,7 +12,7 @@ featured: false
 
 ## 模型执行的整体视角
 
-[启动与模型抽象篇]({% link _drafts/vllm_v1_startup.md %})在 GPU Worker 上建立了模型模块树、绑定了物理 KV Cache 张量并预热捕获了 CUDA Graph 候选；[调度与 KV Cache 篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})在每个调度步为活跃请求分配了 Token 预算与各组物理块号，并打包出 `SchedulerOutput`。本文承接这两个上游产出，聚焦单个执行步在 GPU 侧的完整闭环：**V2 `GPUModelRunner` 同步持久请求状态、匹配执行图、构造输入与注意力元数据、驱动 Flash 40 层前向计算，并完成 GPU 采样与异步回传**。
+[启动与模型抽象篇]({% link _drafts/vllm_v1_startup.md %})在 GPU Worker 上建立了模型模块树、绑定了物理 KV Cache 张量并预热捕获了 CUDA Graph 候选；[调度器与单步执行闭环篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})在每个调度步为活跃请求分配了 Token 预算与各组物理块号，并打包出 `SchedulerOutput`。本文承接这两个上游产出，聚焦单个执行步在 GPU 侧的完整闭环：**V2 `GPUModelRunner` 同步持久请求状态、匹配执行图、构造输入与注意力元数据、驱动 Flash 40 层前向计算，并完成 GPU 采样与异步回传**。
 
 在 V2 执行架构中，Worker 进程内围绕两类对象分工协作：**启动就绪的静态资产**跨全生命周期复用于每一轮前向，**运行期动态容器**则基于预分配缓冲承接每个批次的增量调度指令：
 
@@ -168,6 +168,16 @@ GPUModelRunner.execute_model(scheduler_output, intermediate_tensors)
 - **持久槽位与批次索引分离（`idx_mapping`）**：请求 A 一旦登记在 `RequestState` 的第 $k$ 个持久槽位，直到完成或抢占前始终不动；每步 `gather_batch_req_state()` 仅构建一个轻量的整数映射数组 `idx_mapping`，把本批第 $0, 1, \dots$ 个请求指向各自的持久槽位。
 - **图匹配前置到输入构建之前**：在步骤 5 确定 `batch_desc.num_tokens`（含填充尺寸）和 `cg_mode` 后，第二章的 `prepare_inputs()` 才能一次性把真实输入与 padding 槽位写入与该捕获图匹配的静态缓冲区。
 
+#### 数据面块维护机制：差量提交、物理清零与 CoW 拷贝 {#worker-block-ops}
+
+步骤 2 与步骤 3 承载了控制面块号指令向 GPU 物理显存落地的三项关键机制（控制面触发条件见[KV Cache 管理与核心算法篇]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-block-pool)）：
+
+1. **`BlockTables` 差量块号提交**：每个缓存组持有一张按持久请求槽位索引的 GPU `StagedWriteTensor[max_num_reqs, group_row_capacity]` 与一份 CPU/UVA 同步的 `num_blocks` 计数。新请求覆盖写入（`overwrite=True` 从列 0 起写，逻辑长度由计数约束，不清表尾），续跑请求按当前计数追加。调用 `apply_staged_writes()` 时，Runner 仅将本步变动的 `(row, start, payload)` 打包进轮转 UVA staging 缓冲，由 Triton `_apply_write_kernel`（多组由 `FusedStagedWriter` 合并为单次 kernel launch）scatter 写入目标行，再发布 `num_blocks` 的 UVA 快照。该路径仅同步整数块 ID 元数据，不搬运 KV 显存内容。
+2. **物理块清零（`new_block_ids_to_zero`）**：仅当模型启用 `needs_kv_cache_zeroing`（如含 Mamba 层或混合精度 KV）时由调度器下发。`KVBlockZeroer` 在初始化时枚举各 `AttentionSpec` 的真实物理存储段 `(base, block_stride, page_span)`（跳过 Mamba 规格并处理 overlay / 虚拟拆块），每步仅做一次索引 H2D，再由 Triton `_zero_kv_blocks_kernel` 按 `(block, segment, chunk)` 批量写零。同步外部读取 Connector 若保证完整覆盖某些注意力块，可在下发前将其从清零名单排除。
+3. **写时拷贝（`kv_cache_block_copies`）**：面对 Partial Block Caching 触发的 `(src, dst)` 整块拷贝列表，`copy_kv_cache_blocks_inplace` 对全部层张量视图按几何结构去别名（当底层存储恰好按完整调度块连续平铺时直接转 `uint8` storage view 按底层存储对象去重，否则将虚拟 kernel 块折回调度块粒度），随后经 PyTorch CUDA 高级索引 `blocks[dst] = blocks[src]` 完成整块复制。
+
+步骤 2 内必须维持**严格执行序：先 `apply` 暂存记录 → 再物理清零 → 再 CoW 拷贝 → 最后进入前向（零 Token 纯传输快路径亦在维护完成后返回）**。先清零后 CoW 防止清零指令抹掉刚复制出的目标块；CoW 在前向之前完成保证模型只读到私有副本；清零与 CoW 均落在模型计算之前，使调度器持有的共享源块在步序安全栅栏后即可归还块池。
+
 ### 3. 实例追踪：请求 A 首步的槽位登记与图模式匹配
 
 请求 A 首步的 `SchedulerOutput` 仅包含一条新请求记录与四组初始块表：
@@ -259,10 +269,11 @@ GPUModelRunner.execute_model()（续）
                      **model_state.prepare_inputs(input_batch, req_states)}
 ```
 
-关于步骤 6–8 有三点底层机制决定运行期正确性：
+关于步骤 6–8 有四点底层机制决定运行期正确性：
 
-- **多请求拼接与 Graph padding 隔离**：同一个 `InputBatch` 可无缝拼接 Prefill Chunk 与 Decode 请求（例如 A 的 64 个 Token 拼上 B 在位置 900 的 1 个 Decode Token，则 `query_start_loc=[0, 64, 65]`、`seq_lens=[64, 901]`）。当图尺寸大于真实 Token 数时，补齐位置的 `slot_mapping` 被填为 `PAD_SLOT_ID`，使缓存写入算子直接跳过这些占位行。
-- **物理写入槽位（`slot_mapping`）的消费方式**：通用逻辑块表寻址见[调度与 KV Cache 篇第一章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-block-table)。在 GPU 侧，`compute_slot_mappings()` 将原始位置 $p$、组逻辑块跨度 $B$ 查得的物理块号 $b = \mathrm{table}[\lfloor p / B \rfloor]$ 编码为线性槽位 $s = b \cdot B + (p \bmod B)$ 喂给各层缓存写入算子；压缩层（如 ratio-2）则在写入与读取核函数内按压缩比进一步折算页内记录号。
+- **多请求拼接与 Graph padding 隔离**：同一个 `InputBatch` 可无缝拼接 Prefill Chunk 与 Decode 请求（例如 A 的 64 个 Token 拼上 B 在位置 900 的 1 个 Decode Token，则 `query_start_loc=[0, 64, 65]`、`seq_lens=[64, 901]`）。当图尺寸大于真实 Token 数时，补齐位置的 `slot_mapping` 被填为 `PAD_SLOT_ID = -1`，使缓存写入算子直接跳过这些占位行。
+- **滑窗前缀视图屏蔽（`gather_block_tables()`）**：每个 GPU program 负责一对 `(group, batch_row)`，通过 `idx_mapping` 读取持久块表并写入固定地址的批次前向视图 `input_block_tables`。对于具有滑窗保留长度 $R$（即 `sliding_window - 1 + extra_retained_tokens`）的缓存组，给定请求首 query 位置 $p_{\mathrm{first}}$（即 `num_computed_tokens[req_idx]`），内核将前 $\lfloor \max(p_{\mathrm{first}} - R, 0) / B \rfloor$ 个完整逻辑页掩码填充为 `0`（即 `null_block`）。该屏蔽保留绝对列号、仅作用于前向工作视图而不改动持久块表，防止注意力内核跨窗左边界读取已被调度器回收重用的物理块（`cp_size > 1` 时列不再对应连续 Token 区间，禁用该屏蔽）。padding 行及旧 batch 尾行同步清零，实请求仅覆写有效列区间。
+- **通用槽位映射与压缩槽位分层（`compute_slot_mappings()`）**：通用内核直接读取未 gather 的持久块表，按 `query_start_loc` 切分各请求 Token 区间并产出线性槽位 $s = \mathrm{table}[\text{req}, \lfloor p / B \rfloor] \cdot B + (p \bmod B)$。在启用 DCP 切分（并行度 $D$、交错粒度 $I$）的组上，内核计算块内虚拟偏移 $v = p \bmod (B \cdot D)$，仅归属当前 rank（$\lfloor v / I \rfloor \bmod D = \text{rank}$）的 Token 按本地位置 $p_{\text{local}} = \lfloor p / (B \cdot D) \rfloor \cdot B + \lfloor v / (I \cdot D) \rfloor \cdot I + (v \bmod I)$ 写入物理槽位，非本 rank、禁写组与图填充行统一写 `PAD_SLOT_ID = -1`（注意与 `null_block = 0` 概念区分）。需要留意的是，**V2 `BlockTables` 本身不携带 `tokens_per_state` 参数**；压缩层槽位由具体注意力后端（如 MLA 索引器调用 `CompressedSlotMappingKernel`）二次折算：对整数压缩比 $r$ 与页宽 $B_{\text{state}} = B / r$，仅当 $(p + 1) \bmod r = 0$ 且基础槽非 `PAD_SLOT_ID` 时，按 $s_{\text{comp}} = \lfloor p_{\text{local}} / r \rfloor$ 查批次块表得到 $b \cdot B_{\text{state}} + (s_{\text{comp}} \bmod B_{\text{state}})$，其余位置填 `PAD_SLOT_ID`。
 - **注意力后端（Attention Backend）的三阶段贯通**：启动期决定兼容的内核实现与缓存布局，步骤 8 通过各自的 `MetadataBuilder` 把通用 `CommonAttentionMetadata` 翻译为后端专属元数据，第三章前向时再驱动对应 GPU 内核（如 FlashMLA / FlashInfer）读取这些元数据和已绑定缓存张量完成注意力运算。
 
 ### 3. 实例追踪：Flash 的四组元数据、压缩寻址与 `DeepseekV41ModelState` {#worker-flash-model-state}
@@ -279,7 +290,7 @@ input_batch.seq_lens        = [64]
 input_batch.logits_indices  = [63]          # 指向本步最后一个输入位置
 ```
 
-- **步骤 7（四组块表与写入槽位消费）**：承接步骤 2 同步入卡的四组块表，`compute_slot_mappings()` 按各组逻辑块跨度 $B$ 将 `[0, 64)` 编码为本步物理写入槽位（后续跨块推进如 `p=300` 在 `G2` 与 `G0` 的压缩寻址复算见[调度与 KV Cache 篇第一章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#flash-four-groups)）：
+- **步骤 7（四组块表与写入槽位消费）**：承接步骤 2 同步入卡的四组块表，`compute_slot_mappings()` 按各组逻辑块跨度 $B$ 将 `[0, 64)` 编码为本步物理写入槽位（后续跨块推进如 `p=300` 在 `G2` 与 `G0` 的压缩寻址复算见[KV Cache 管理与核心算法篇第一章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#flash-four-groups)）：
 
 ```text
 slot_mappings[0, :64]  = [32, ..., 95]      # G0（块表 [1, 2]，B=32）：块 1 (32..63) 与块 2 (64..95)
@@ -290,7 +301,7 @@ slot_mappings[2, :64]  = [1280, ..., 1343]  # G2（块表 [5]，B=256）：块 5
 
 - **步骤 8 与步骤 9（扩展点 B / C：`DeepseekV41ModelState` 的两项核心特化）**：
   Flash 在启动期经 `init_model_state()` 挂载 `DeepseekV41ModelState`（`vllm/models/deepseek_v41/nvidia/model_state.py`），在两个扩展点介入通用流程：
-  1. **前缀有界重放保护（`prepare_attn()`）**：当长上下文请求命中长历史前缀并触发 SWA bounded replay（如[调度与 KV Cache 篇第二章切片 C]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)中回退 128 Token 重算 `[8064, 8192)`），`DeepseekV41ModelState.prepare_attn()` 对 prefix-cacheable 缓存组（`G2`）将重放区对应的 `slot_mapping` 掩码为 `PAD_SLOT_ID`，避免重复覆写已共享的长历史页面；同时把记录的 `replay_start` 经 `ReplayAttnMetadata` 注入 `DeepseekSparseSWAMetadataBuilder`，产出含 `replay_start`、`prefill_left_visible`、`prefill_right_visible`、`decode_swa_indices`、`cache_slot_mapping` 等字段的 `DeepseekSparseSWAMetadata`（`vllm/v1/attention/backends/mla/sparse_swa.py`），在重建私有 SWA 与压缩器状态的同时限制 SWA 可见窗口。
+  1. **前缀有界重放保护（`prepare_attn()`）**：当长上下文请求命中长历史前缀并触发 SWA bounded replay（如[调度器与单步执行闭环篇第二章切片 C]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)中回退 128 Token 重算 `[8064, 8192)`），`DeepseekV41ModelState.prepare_attn()` 对 prefix-cacheable 缓存组（`G2`）将重放区对应的 `slot_mapping` 掩码为 `PAD_SLOT_ID`，避免重复覆写已共享的长历史页面；同时把记录的 `replay_start` 经 `ReplayAttnMetadata` 注入 `DeepseekSparseSWAMetadataBuilder`，产出含 `replay_start`、`prefill_left_visible`、`prefill_right_visible`、`decode_swa_indices`、`cache_slot_mapping` 等字段的 `DeepseekSparseSWAMetadata`（`vllm/v1/attention/backends/mla/sparse_swa.py`），在重建私有 SWA 与压缩器状态的同时限制 SWA 可见窗口。
   2. **跨块前驱 Token 回看（`prepare_inputs()`）**：Flash 的第 1、14 层 Engram 模块需要结合当前 Token 及其紧邻前驱构造 N-gram 哈希。当请求处于后续分块（如 `[64, 128)`）时，块首 Token 的前驱位于上一块中；`DeepseekV41ModelState.prepare_inputs()` 调用 `_gather_lookback_kernel` 从 `req_states.all_token_ids.gpu` 采集每个 Chunk 起点之前的历史 Token 填入持久缓冲 `lookback_token_ids`，并作为额外关键字参数并入 `model_inputs`。
 
 > **与标准模型的对照**：标准 Llama 使用 `DefaultModelState`，仅有一组 `block_tables[0]` / `slot_mappings[0]`，不注入 `lookback_token_ids` 也不存在前缀重放槽位掩码，全部 32 层直接消费标准 FlashAttention/FlashInfer 元数据。
@@ -445,7 +456,7 @@ class ModelRunnerOutput:
     cudagraph_stats: CUDAGraphStat | None = None
 ```
 
-- **`AsyncOutput`（`vllm/v1/worker/gpu/async_utils.py:116`）**：衔接 GPU 侧 `SamplerOutput` 与 CPU 侧 `ModelRunnerOutput` 的非阻塞交接对象。构造时持有预建的 `ModelRunnerOutput` 壳子与 CUDA `copy_event`，在独立 GPU copy stream 上等待主计算流后发起 `sampled_token_ids`、`num_sampled`、`logprobs` 等小张量的非阻塞 D2H 复制并记录事件；消费方调用 `AsyncOutput.get_output()` 时等待该事件完成，再依据每个请求的 `num_sampled` 截取每行有效 Token 列表填回 `ModelRunnerOutput.sampled_token_ids`。与引擎侧对接时，`AsyncOutput` 经由 Executor 封装为异步 `future`（`UniProcExecutor` 在 `AsyncOutputFuture.result()` 中调用 `get_output()`，`MultiprocExecutor` 在 Worker 侧 `WorkerProc.enqueue_output()` 中先解包再经 RPC 返回），对应 `EngineCore.step_with_batch_queue()` 暂存在 `batch_queue` 中并延后调用 `future.result()` 结算给 `Scheduler.update_from_output()` 的批次结果（详见[调度与 KV Cache 篇第三章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
+- **`AsyncOutput`（`vllm/v1/worker/gpu/async_utils.py:116`）**：衔接 GPU 侧 `SamplerOutput` 与 CPU 侧 `ModelRunnerOutput` 的非阻塞交接对象。构造时持有预建的 `ModelRunnerOutput` 壳子与 CUDA `copy_event`，在独立 GPU copy stream 上等待主计算流后发起 `sampled_token_ids`、`num_sampled`、`logprobs` 等小张量的非阻塞 D2H 复制并记录事件；消费方调用 `AsyncOutput.get_output()` 时等待该事件完成，再依据每个请求的 `num_sampled` 截取每行有效 Token 列表填回 `ModelRunnerOutput.sampled_token_ids`。与引擎侧对接时，`AsyncOutput` 经由 Executor 封装为异步 `future`（`UniProcExecutor` 在 `AsyncOutputFuture.result()` 中调用 `get_output()`，`MultiprocExecutor` 在 Worker 侧 `WorkerProc.enqueue_output()` 中先解包再经 RPC 返回），对应 `EngineCore.step_with_batch_queue()` 暂存在 `batch_queue` 中并延后调用 `future.result()` 结算给 `Scheduler.update_from_output()` 的批次结果（详见[调度器与单步执行闭环篇第三章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
 
 ### 2. 调用流水线：`GPUModelRunner.sample_tokens()` 与 `Sampler`
 
@@ -542,7 +553,7 @@ $$
 | --- | --- |
 | Worker 入口与 PP 中间张量收发 | `vllm/v1/worker/gpu_worker.py::Worker.{execute_model,sample_tokens}()` |
 | V2 ModelRunner 单步主线与采样 | `vllm/v1/worker/gpu/model_runner.py::GPUModelRunner.{execute_model,prepare_inputs,prepare_attn,sample_tokens,sample,postprocess_sampled}()`；`ExecuteModelState` |
-| 持久槽位、批次缓冲与块表 | `vllm/v1/worker/gpu/states.py::RequestState`；`vllm/v1/worker/gpu/input_batch.py::{InputBuffers,InputBatch,get_num_sampled_and_rejected}`；`vllm/v1/worker/gpu/block_table.py::BlockTables` |
+| 持久槽位、批次缓冲与块表 | `vllm/v1/worker/gpu/states.py::RequestState`；`vllm/v1/worker/gpu/input_batch.py::{InputBuffers,InputBatch,get_num_sampled_and_rejected}`；`vllm/v1/worker/gpu/block_table.py::BlockTables`；`vllm/v1/worker/gpu/buffer_utils.py::{StagedWriteTensor,FusedStagedWriter}`；`vllm/v1/worker/utils.py::{KVBlockZeroer,copy_kv_cache_blocks_inplace}` |
 | CUDA Graph 派发与 DP 同步 | `vllm/v1/worker/gpu/cudagraph_utils.py::{BatchExecutionDescriptor,CudaGraphManager,ModelCudaGraphManager}`；`vllm/v1/worker/gpu/dp_utils.py::dispatch_cg_and_sync_dp()` |
 | 注意力元数据与默认 ModelState | `vllm/v1/attention/backend.py::CommonAttentionMetadata`；`vllm/v1/worker/gpu/attn_utils.py::{build_attn_metadata,build_slot_mappings_by_layer}()`；`vllm/v1/worker/gpu/model_states/default.py` |
 | Flash 专属状态与前向计算 | `vllm/models/deepseek_v41/nvidia/{vl_model,model,model_state}.py`；`vllm/models/deepseek_v41/{attention,compressor}.py`；`vllm/v1/attention/backends/mla/sparse_swa.py::DeepseekSparseSWAMetadata` |
@@ -560,5 +571,7 @@ $$
 ### 系列前后衔接
 
 - [启动与模型抽象]({% link _drafts/vllm_v1_startup.md %})：本文依赖的静态执行资产（模块树、`G0`–`G3` 物理布局、51 份已绑定张量、已捕获 CUDA Graph 与 `DeepseekV41ModelState`）的规划与构建过程。
-- [调度与 KV Cache 管理]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：本文消费的 `SchedulerOutput` 与四组逻辑块表的运行期分配过程，以及 `ModelRunnerOutput` 返回后调度侧的清算与回收。
+- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %})：控制面逻辑块表寻址、`BlockPool`、前缀哈希、CoW 触发与 DCP 虚拟块对齐算法，与本文数据面块清零、CoW 拷贝和槽位映射构成完整闭环。
+- [调度器与单步执行闭环]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：本文消费的 `SchedulerOutput` 的单步编排过程，以及 `ModelRunnerOutput` 返回后调度侧的进度清算、抢占与释放。
+- [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：承接本文 `ActiveKVConnector` 的 `pre_forward` / `post_forward` 钩子，展开 NIXL 与 OffloadingConnector 等外部搬运机制。
 - [请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})：将 Frontend、EngineCore、Scheduler 与本文的 GPU 执行闭环串联为一次完整的端到端流式生成。
