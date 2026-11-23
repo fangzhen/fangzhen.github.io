@@ -76,8 +76,55 @@ body {
 }
 
 $post-code-background: #f0f0f0;
+$post-max-width: 840px;
+$toc-breakpoint: 1200px;
+$toc-width: 320px;
+$toc-gap: 40px;
+$toc-column-width: $toc-gap + $toc-width;
+$post-centered-width: $post-max-width + 2 * $toc-column-width;
+
+@media screen {
+  .page-content > .wrapper:has(> .post) {
+    max-width: none;
+
+    > .post {
+      max-width: $post-max-width;
+      margin-inline: auto;
+    }
+  }
+}
+
+@media screen and (min-width: $toc-breakpoint) {
+  .page-content > .wrapper:has(> .post #markdown-toc) {
+    --post-toc-inset: max(#{$spacing-unit}, (100% - #{$post-centered-width}) / 2);
+    max-width: $post-max-width;
+    margin-right: calc(var(--post-toc-inset) - #{$spacing-unit});
+    padding-right: $spacing-unit + $toc-column-width;
+  }
+}
+
+.post-table-scroll {
+  margin-bottom: $spacing-unit;
+
+  > table {
+    margin-bottom: 0;
+  }
+
+  @media screen {
+    overflow-x: auto;
+
+    &:focus-visible {
+      outline: 2px solid $brand-color;
+      outline-offset: 2px;
+    }
+  }
+}
 
 .post-content {
+  a {
+    overflow-wrap: anywhere;
+  }
+
   code:not(.language-mermaid),
   pre:not(:has(.language-mermaid)),
   .highlight:not(:has(.language-mermaid)) {
@@ -214,7 +261,7 @@ $post-code-background: #f0f0f0;
   }
 }
 
-@media screen and (min-width: 1200px) {
+@media screen and (min-width: $toc-breakpoint) {
   #markdown-toc {
     a[aria-current="location"] {
       color: $text-color;
@@ -222,11 +269,11 @@ $post-code-background: #f0f0f0;
     }
 
     position: fixed;
-    top: 20px;
-    right: 32px;
-    width: 320px;
+    top: 0;
+    right: var(--post-toc-inset, #{$spacing-unit});
+    width: $toc-width;
     box-sizing: border-box;
-    max-height: calc(100vh - 30px);
+    max-height: 100vh;
     overflow-y: auto;
     font-size: 13px;
     line-height: 1.35;
@@ -342,9 +389,14 @@ pre:has(.language-mermaid) {
 
 .mermaid-inline-stage {
   position: relative;
-  left: 50%;
+  left: var(--mermaid-stage-center, 50%);
   transform: translateX(-50%);
-  width: min(var(--mermaid-stage-width, 100%), calc(100vw - 32px));
+  width: min(var(--mermaid-stage-width, 100%), var(--mermaid-stage-max-width, 100%));
+
+  &.is-expanded {
+    z-index: 12;
+    background: $background-color;
+  }
 
   > svg {
     display: block;
@@ -457,8 +509,8 @@ pre:has(.language-mermaid) {
 
 .toc-toggle {
   position: fixed;
-  top: 24px;
-  right: 36px;
+  top: 4px;
+  right: calc(var(--post-toc-inset, #{$spacing-unit}) + 4px);
   z-index: 11;
   width: 28px;
   height: 28px;
@@ -487,19 +539,16 @@ pre:has(.language-mermaid) {
   }
 }
 
-@media screen and (min-width: 1200px) {
+@media screen and (min-width: $toc-breakpoint) {
   #markdown-toc.toc-collapsed {
     display: none;
   }
 
   #markdown-toc.toc-collapsible {
-    top: 20px;
     z-index: 10;
-    max-height: calc(100vh - 40px);
     padding: 36px 16px 12px 24px;
     background: #fff;
     border: 1px solid $grey-color-light;
     border-radius: 5px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
   }
 }

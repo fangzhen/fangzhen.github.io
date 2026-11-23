@@ -2,6 +2,33 @@
   const article = document.querySelector('.post-content');
   if (!article) return;
 
+  const tables = article.querySelectorAll('table:not(.rouge-table)');
+  if (tables.length) {
+    const resize = new ResizeObserver(entries => {
+      const scrollers = new Set(entries.map(({ target }) => target.closest('.post-table-scroll')));
+      for (const scroller of scrollers) {
+        const scrollable = scroller.clientWidth > 0 && scroller.scrollWidth > scroller.clientWidth;
+        if (scrollable) {
+          scroller.tabIndex = 0;
+          scroller.setAttribute('role', 'region');
+          scroller.setAttribute('aria-label', '可横向滚动的表格');
+        } else {
+          scroller.removeAttribute('tabindex');
+          scroller.removeAttribute('role');
+          scroller.removeAttribute('aria-label');
+        }
+      }
+    });
+    for (const table of tables) {
+      const scroller = document.createElement('div');
+      scroller.className = 'post-table-scroll';
+      table.before(scroller);
+      scroller.append(table);
+      resize.observe(scroller);
+      resize.observe(table);
+    }
+  }
+
   const setExpanded = new Map();
   const sections = [];
   let sequence = 0;

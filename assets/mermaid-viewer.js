@@ -130,8 +130,7 @@ export function initializeMermaidViewer() {
         if (action === 'out') panZoom.zoomOut();
         if (action === 'fit' || action === 'natural') sizeDiagram(action === 'natural');
         if (action === 'reset-size') {
-          stage.style.removeProperty('--mermaid-stage-width');
-          resizeDiagram();
+          resetStageWidth();
           sizeDiagram();
         }
       }
@@ -153,11 +152,41 @@ export function initializeMermaidViewer() {
       });
     }, { passive: false });
 
+    const viewportGutter = 16;
+
+    function maximumStageWidth() {
+      return Math.max(1, document.documentElement.clientWidth - 2 * viewportGutter);
+    }
+
+    function layoutStage() {
+      if (stage.style.getPropertyValue('--mermaid-stage-width')) {
+        stage.style.setProperty('--mermaid-stage-max-width', `${maximumStageWidth()}px`);
+        const bounds = container.getBoundingClientRect();
+        const halfWidth = stage.getBoundingClientRect().width / 2;
+        const center = bounds.left + bounds.width / 2;
+        // Keep the stage centered on the article until a viewport edge would clip it.
+        const leftLimit = viewportGutter + halfWidth;
+        const rightLimit = document.documentElement.clientWidth - leftLimit;
+        stage.style.setProperty('--mermaid-stage-center', `${Math.max(leftLimit, Math.min(rightLimit, center)) - bounds.left}px`);
+        stage.classList.toggle('is-expanded', 2 * halfWidth > bounds.width);
+      } else {
+        stage.style.removeProperty('--mermaid-stage-center');
+        stage.style.removeProperty('--mermaid-stage-max-width');
+        stage.classList.remove('is-expanded');
+      }
+      resizeDiagram();
+    }
+
+    function resetStageWidth() {
+      stage.style.removeProperty('--mermaid-stage-width');
+      layoutStage();
+    }
+
     function setStageWidth(width) {
-      const maximum = Math.max(1, document.documentElement.clientWidth - 32);
+      const maximum = maximumStageWidth();
       const minimum = Math.min(240, container.clientWidth, maximum);
       stage.style.setProperty('--mermaid-stage-width', `${Math.max(minimum, Math.min(maximum, width))}px`);
-      resizeDiagram();
+      layoutStage();
     }
 
     function stopResize() {
@@ -191,8 +220,7 @@ export function initializeMermaidViewer() {
       if (!active) return;
       if (event.key === 'Home') {
         event.preventDefault();
-        stage.style.removeProperty('--mermaid-stage-width');
-        resizeDiagram();
+        resetStageWidth();
         sizeDiagram();
       } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
         event.preventDefault();
@@ -215,8 +243,9 @@ export function initializeMermaidViewer() {
       previousWidth = nextWidth;
       previousHeight = nextHeight;
     }
-    const observer = new ResizeObserver(resizeDiagram);
+    const observer = new ResizeObserver(layoutStage);
     observer.observe(stage);
     observer.observe(container);
+    window.addEventListener('resize', layoutStage);
   });
 }
