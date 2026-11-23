@@ -3,7 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：启动流程与模型抽象（以 DeepSeek-V4.1 Flash 为例）"
 tags: llm vllm architecture deepseek distributed-systems
 date: 2026-11-04
-update: 2026-11-19
+update: 2026-11-23
 featured: false
 ---
 
@@ -88,23 +88,24 @@ EngineCoreProc.run_engine_core(vllm_config, ...)            # v1/engine/core.py
   │    │         └─ WorkerProc.make_worker_process(vllm_config=self.vllm_config, ...)
   │    │
   │    │    ┌────────────────────────────────────────────────────────────────────────────┐
-  │    │    │ [GPU Worker 进程]（每个本地 Rank 独立运行）                                   │
+  │    │    │ [GPU Worker 进程]（每个本地 Rank 独立运行；类名 vllm/v1/worker/gpu_worker.py::Worker）│
   │    │    │ WorkerProc.worker_main()                                                   │
-  │    │    │   └─ WorkerWrapperBase.init_worker() → 实例化 GPUWorker + V2 GPUModelRunner  │
-  │    │    │        ├─ GPUWorker.init_device()          # 绑定 CUDA 设备与分布式通信组     │
-  │    │    │        └─ GPUWorker.load_model() → GPUModelRunner.load_model() # [第二章放大] │
+  │    │    │   └─ WorkerWrapperBase.init_worker() → 实例化 Worker + V2 GPUModelRunner     │
+  │    │    │        ├─ Worker.init_device()             # 绑定 CUDA 设备与分布式通信组     │
+  │    │    │        └─ Worker.load_model() → GPUModelRunner.load_model()   # [第二章放大] │
   │    │    └────────────────────────────────────────────────────────────────────────────┘
   │    │
   │    ├─ EngineCore._initialize_kv_caches(vllm_config)     # [第三章放大] 规格收集、规划、张量绑定与编译/图捕获
-  │    └─ 初始化 Scheduler / KVCacheManager → 向 Frontend 发送 READY 信号  # [第三章放大]
+  │    └─ 初始化 Scheduler / KVCacheManager                 # [第三章放大]
+  ├─ EngineCoreProc 向 Frontend 发送 READY 信号             # [第三章放大] 握手完成后开放接流
   │
   └─ EngineCoreProc.run_busy_loop()                         # 就绪后进入运行期请求驱动循环
        └─ EngineCore.step() / step_with_batch_queue()
             ├─ Scheduler.schedule()                         # 分配预算与逻辑块，产出 SchedulerOutput
             ├─ model_executor.execute_model(scheduler_output)
-            │    └─ GPUWorker.execute_model() → GPUModelRunner.execute_model() → model.forward()
+            │    └─ Worker.execute_model() → GPUModelRunner.execute_model() → model.forward()
             ├─ model_executor.sample_tokens()               # 需要采样时接续调用，返回 ModelRunnerOutput
-            │    └─ GPUWorker.sample_tokens() → GPUModelRunner.sample_tokens()
+            │    └─ Worker.sample_tokens() → GPUModelRunner.sample_tokens()
             └─ Scheduler.update_from_output(...)            # 回填进度并生成 EngineCoreOutputs 发回 AsyncLLM
 ```
 
@@ -115,7 +116,7 @@ EngineCoreProc.run_engine_core(vllm_config, ...)            # v1/engine/core.py
 - **完整 `VllmConfig` 随 `multiprocessing.Process` 参数传递**：Frontend 与 EngineCore 之间的 ZMQ 握手（`vllm/v1/engine/core.py:1400–1505`）使用 msgpack 仅交换通信端点地址与轻量并行元数据。完整的 `VllmConfig` 通过子进程启动 `kwargs` 逐级传入 EngineCore 与 Worker——采用 `fork` 时子进程通过写时复制（COW）共享内存对象；采用 `spawn` 时，vLLM 通过 `multiprocessing.reducer.register(VllmConfig, ...)`（`vllm/transformers_utils/config.py:1169–1233`）注册了基于 `cloudpickle` 的序列化规约器，使包含动态加载 HF 配置类的 `VllmConfig` 能够按值还原，子进程直接复原已有配置对象，省去重复解析 CLI 与磁盘 JSON 的开销。
 - **多 API Server 模式的启动分工**：开启多前端进程（`run_multi_api_server`）时，CLI 父进程构造一份配置启动 EngineCore，随后向各个子前端进程传递原始 CLI `args` 与 `client_config`（ZMQ 地址），由各子前端自行构建本地配置并连接到已有 EngineCore。
 
-### 2. 源码基线与贯穿案例
+### 2. 源码基线与贯穿案例 {#startup-baseline}
 
 本文与同系列文章保持同一固定基线：
 
@@ -322,7 +323,7 @@ Flash 的 `config.json` 顶层声明了 `"architectures": ["DeepseekV41ForCausal
 
 <a id="阶段三执行器创建与模型加载"></a>
 
-## 二、执行层抽象：从 `VllmConfig` 到 `nn.Module` 模块树与权重加载
+## 二、执行层抽象：从 `VllmConfig` 到 `nn.Module` 模块树与权重加载 {#startup-execution-layer}
 
 本章放大总览调用链中的第二个核心环节：从 `EngineCore` 创建 `Executor`、拉起 GPU Worker，到 **`GPUModelRunner.load_model()`** 完成模块树构造与权重装填。执行层依赖一组分层解耦的运行时组件承接配置分发、调度决策、分布式调用与单卡计算；模块树正是在这条调用链的末端依据 `VllmConfig` 构造并装填权重，再通过统一协议暴露给 Runner。
 
@@ -335,7 +336,7 @@ Flash 的 `config.json` 顶层声明了 `"architectures": ["DeepseekV41ForCausal
 | **Engine**（`AsyncLLM` / `EngineCore`） | `AsyncLLM` 位于 Frontend 进程；`EngineCore` 位于后端 `EngineCoreProc`，由 `EngineCoreClient` 通过 IPC/ZMQ 衔接 | `AsyncLLM` 确定 `Executor` 类型、装配 `InputProcessor`/`OutputProcessor` 并拉起后端；`EngineCore` 创建 `Executor`、编排全局 KV Cache 规格收集与规划并初始化 `Scheduler` | `AsyncLLM` 负责分词渲染、增量解码与异步流关联；`EngineCore` 驱动主循环 `schedule() → execute_model() / sample_tokens() → update_from_output()` |
 | **Scheduler** | 由 `EngineCore` 创建并持有，内置 `KVCacheManager` | 接收规划完成的 `KVCacheConfig`，初始化各缓存组管理器与 `BlockPool` | 维护后端跨步 `Request` 状态、等待/运行队列、每步 Token 预算、分块 Prefill、块分配/前缀复用/抢占，产出本步 `SchedulerOutput` 并消费执行结果更新进度 |
 | **Executor** | 由 `EngineCore` 创建并持有（如 `UniProcExecutor`、`MultiprocExecutor`、`RayDistributedExecutor`） | 按 `parallel_config` 启动并管理所有 Worker 进程/实例，下发 `VllmConfig` 与初始化 RPC | 屏蔽单进程单卡、多进程多卡与跨机集群的拓扑差异，将 `EngineCore` 的单次调用广播分发给各 Worker 并回收结果 |
-| **Worker** | 由 `Executor` 创建，每个并行 Rank 对应一个实例（如 `WorkerProc` 中的 `GPUWorker`） | 调用 `init_device()` 绑定 CUDA 设备、初始化 TP/PP/EP 等分布式通信组、记录初始显存快照、组织可用显存探测与模型编译预热 | 承接来自 `Executor` 的 RPC 调用，协调设备级资源并将其委派给内部的 `ModelRunner` |
+| **Worker** | 由 `Executor` 创建，每个并行 Rank 对应一个实例（GPU 路径下类名为 `vllm/v1/worker/gpu_worker.py::Worker`） | 调用 `init_device()` 绑定 CUDA 设备、初始化 TP/PP/EP 等分布式通信组、记录初始显存快照、组织可用显存探测与模型编译预热 | 承接来自 `Executor` 的 RPC 调用，协调设备级资源并将其委派给内部的 `ModelRunner` |
 | **ModelRunner** | 由 `Worker` 创建并持有（本文路径为 V2 `GPUModelRunner`） | 调用 `load_model()` 构造模块树并装填权重，汇报 `KVCacheSpec`，按 `KVCacheConfig` 分配并绑定显存张量，准备可复用缓冲与 CUDA Graph 候选 | 维护跨步持久请求槽位（`RequestState`）与输入缓冲（`InputBuffers`），将 `SchedulerOutput` 整理为 GPU 输入张量与注意力元数据，按执行模式调用模型 `forward()` 与采样，返回精简 `ModelRunnerOutput` |
 
 五个组件按总览代码调用链中的“控制面 → 调度与拓扑面 → 设备与计算面”逐层委托，确立了三项架构边界，并将执行模型中的其他关键抽象挂接在对应层次上：
@@ -346,7 +347,7 @@ Flash 的 `config.json` 顶层声明了 `"architectures": ["DeepseekV41ForCausal
 
 ### 2. 设备映射、分布式通信组与初始显存快照
 
-`MultiprocExecutor` 拉起每个本地 Rank 的 `WorkerProc` 后，在加载模型权重之前首先执行 `GPUWorker.init_device()`，完成三项设备级初始化：
+`MultiprocExecutor` 拉起每个本地 Rank 的 `WorkerProc` 后，在加载模型权重之前首先执行 `Worker.init_device()`，完成三项设备级初始化：
 
 1. **绑定本地 CUDA 设备与精度校验**：依据 `local_rank` 与设备映射绑定目标 GPU（`cuda:{local_rank}`），并核验硬件是否支持 `ModelConfig` 解析出的运行 `dtype` 与量化特性。
 2. **建立分布式通信环境**：调用 `init_worker_distributed_environment()` 初始化分布式后端，再按 `parallel_config` 创建张量并行（TP）、流水线并行（PP）、专家并行（EP）与上下文并行（DCP/PCP）通信组（`GroupCoordinator`），使各并行维度内的 Rank 能够在后续权重加载与前向计算中协同通信。
@@ -515,23 +516,28 @@ if self.compress_ratio > 0:
 
 ---
 
-## 三、状态层抽象与引擎就绪：从模块树到 `KVCacheConfig`、张量绑定与图捕获
+## 三、状态层抽象与引擎就绪：从模块树到 `KVCacheConfig`、张量绑定与图捕获 {#startup-state-layer}
 
 本章放大总览调用链中的第三个核心节点——EngineCore 与 Worker 双向协同的 **`EngineCore._initialize_kv_caches()`**，以及缓存绑定之后的编译预热、CUDA Graph 捕获与服务就绪收尾。模块树加载完毕后，GPU 上已持有全部权重，但用于保存请求历史状态的 KV Cache 显存尚未分配。在 vLLM V1 中，**缓存需求由已实例化的模块树自底向上申报，由 EngineCore 全局规划后再下发分配与绑定**。对 Flash 而言，静态配置仅记录 `num_hidden_layers=40`，只有当 40 层模块树真正实例化后，系统才确切掌握滑窗、主压缩 KV、Indexer K、压缩器环形缓冲的实际数量以及选定注意力后端的物理布局宽度。
 
-### 1. 核心数据结构：从模块申报规格到物理寻址配置
+### 1. 缓存粒度与核心数据结构：从模块申报规格到物理寻址配置 {#startup-state-structs}
 
-理解状态层数据结构前，先确立 KV Cache 中的五个基本粒度（完整推导、页字节换算与运行期块表寻址示例见[调度与 KV Cache 篇第一章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#一tokenstatepage-与-block)）：
+<a id="startup-kv-granularity"></a>
 
-| 术语 | 含义与作用 |
-| --- | --- |
-| **原始 Token** | 序列压缩前的位置坐标，是 Scheduler 推进进度与划分块边界的统一单位 |
-| **state（缓存记录）** | 缓存中对应单个或压缩后多个原始 Token 的一条状态记录（如 `tokens_per_state=2` 表示每 2 个原始 Token 对应 1 条记录） |
-| **逻辑块（logical block）与页（page）** | 每 `block_size` 个原始 Token 构成一个逻辑块；它在某一具体层缓存中对应的连续存储段称为一页 |
-| **缓存组（group）** | 块边界与保留/回收规则兼容的一组层缓存集合，在运行期共用同一张请求块表 |
-| **物理块（physical block）** | 启动时在共享块池（`BlockPool`）中预留的定长设备存储单元，以 `block_id` 编号，按组解释为该组全部成员的页面集合 |
+理解启动期的状态规划，先确立 KV Cache 中五个静态基本粒度之间的结构关系：
 
-状态层围绕三个递进对象建立 Worker 与 EngineCore 之间的契约（`vllm/v1/kv_cache_interface.py`）：
+- **原始 Token 与缓存记录（state）**：原始 Token 是序列压缩前的位置坐标；state 是缓存在显存中保存的一条状态记录。标准 Attention 为每个原始 Token 保存 K/V 向量，MLA 保存紧凑的潜在表示（latent）。当层缓存声明 `tokens_per_state=2` 时，每 2 个原始 Token 经压缩器合并为 1 条记录：
+
+```text
+原始 Token 位置：  0   1   2   3   ...   254  255
+                   |___|   |___|          |____|
+ratio-2 记录：       s0      s1    ...     s127
+```
+
+- **层缓存、逻辑块（logical block）与页（page）**：某一层中由单个 `AttentionLayerBase` 模块维护的一类缓存称为一份**层缓存**。每 `block_size` 个原始 Token 构成一个逻辑块；该逻辑块在某份具体层缓存中对应的连续存储段称为一**页**。同一逻辑块区间内，不同层缓存的压缩比与单条记录字节宽（`state_content_bytes`）可以不同，因此页面大小（`page_size_bytes`，含对齐填充）各自独立。
+- **缓存组（group）与物理块（physical block）**：逻辑块跨度、分片方式与保留/回收规则兼容的多份层缓存归入同一**缓存组**，共用同一张请求块表。请求在该组的一个逻辑块，对应组内全部成员缓存各一页；这一整套页面共同放进底层块池预留的一个**物理块**（以整数 `block_id` 标识）。运行期如何由原始 Token 位置查块表得到 `block_id` 与页内记录号，见[调度与 KV Cache 篇第一章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-block-table)。
+
+上述静态粒度经由三组跨进程契约对象（`vllm/v1/kv_cache_interface.py`）在 Worker 与 EngineCore 之间传递：
 
 1. **`AttentionLayerBase` 与 `KVCacheSpec` 子类（模块向引擎的声明）**：每个需要引擎分配状态的模块继承自 `AttentionLayerBase`，并在 `get_kv_cache_spec()` 中返回一个具体的 `KVCacheSpec` 子类（如 `FullAttentionSpec`、`SlidingWindowMLASpec`、`MLAAttentionSpec`、`CircularBufferSpec`），描述块大小、头维度、数据类型、页字节大小、是否支持前缀缓存以及压缩比 `tokens_per_state` 等语义。
 2. **`KVCacheGroupSpec`（逻辑调度分组）**：`KVCacheGroupSpec(layer_names, kv_cache_spec)` 表示一组**共用同一张块表（block table）与相同块边界/保留规则**的层缓存集合，作为 `KVCacheManager` 与 `Scheduler` 分配、复用和回收逻辑块的基本单位。
@@ -557,9 +563,9 @@ class KVCacheConfig:
     hash_block_size: int | None = None
 ```
 
-`KVCacheTensor` 用统一寻址公式刻画每层每个物理块在设备缓冲中的位置：第 `l` 个层的第 `b` 个块起始字节偏移为 `offset + l * layer_stride + b * block_stride`。由于任意物理块 ID 在同一时刻只归属一个缓存组，不同缓存组的 `KVCacheTensor` 甚至可以共享同一段底层设备内存区间。
+`KVCacheTensor` 用统一物理寻址公式刻画每层每个物理块在设备缓冲中的位置：第 `layer_index` 个层成员的第 `block_id` 个物理块页首字节偏移为 `offset + layer_index * layer_stride + block_id * block_stride`。在支持跨组共享块池的 packed 布局下，由于任意 `block_id` 在同一时刻只归属一个缓存组，不同缓存组的 `KVCacheTensor` 可以指向同一底层设备内存分配中的重叠区间。
 
-### 2. 跨进程规格收集、规划、张量绑定与引擎就绪流水线
+### 2. 跨进程规格收集、规划、张量绑定与引擎就绪流水线 {#startup-kv-planning}
 
 放大 `EngineCore._initialize_kv_caches()`（`vllm/v1/engine/core.py:258–423`）以及随后的调度器构建与服务就绪收尾，状态层与执行图经由 Worker、EngineCore 和 Frontend 之间的六阶段协同完成闭环：
 
@@ -567,7 +573,7 @@ class KVCacheConfig:
 sequenceDiagram
     participant Mod as "模块树子模块<br/>(AttentionLayerBase)"
     participant SFC as "static_forward_context"
-    participant WK as "GPUWorker / V2 ModelRunner"
+    participant WK as "Worker / V2 ModelRunner"
     participant EC as "EngineCore + kv_cache_planning"
     participant FE as "Frontend 进程<br/>(API Server)"
 
@@ -610,26 +616,31 @@ sequenceDiagram
 
 EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/core.py:258–423
   │
-  │  [步骤 2] 规格收集与逻辑分组                             ◀── 扩展点 I：AttentionLayerBase.get_kv_cache_spec() 与 Attention 后端布局
+  │  [步骤 2] 规格收集与逻辑分组                             ◀── 扩展点 I：AttentionLayerBase.get_kv_cache_spec() 与 KVCacheConfigBuilder
   ├─ kv_cache_specs = model_executor.get_kv_cache_specs()
   │    └─ Worker: get_kv_cache_spec()
   │         └─ 遍历 static_forward_context 中的 AttentionLayerBase，跳过非持有者（返回 None 或 kv_sharing_target_layer_name）
-  ├─ resolve_kv_cache_layout(...) + get_global_kv_cache_groups(...)  # vllm/v1/core/kv_cache_planning.py
-  │    ├─ 合并跨 TP/PP rank 同名规格，经 KVCacheConfigBuilder 校验并确定全局 kv_cache_layout 与 KVCacheGroupSpec 列表
+  ├─ resolve_kv_cache_layout(...)                           # vllm/v1/attention/backends/utils.py
+  ├─ get_global_kv_cache_groups(...)                        # vllm/v1/core/kv_cache_planning.py
+  │    ├─ 合并跨 TP/PP rank 同名规格并断言一致，校验 KVCacheSpecRegistry
+  │    ├─ get_kv_cache_groups_from_builder() → DefaultKVCacheConfigBuilder.get_kv_cache_groups()
+  │    │    ├─ 兼容判定：UniformTypeKVCacheSpecs.is_uniform_type() 校对 block_size、dcp_sharded、管理族与窗口参数
+  │    │    └─ 布局成组：按 uniform / packed / uniform-page 规则决定各组最终成员与拆分数量
   │    └─ 仅在显式设置 disable_hybrid_kv_cache_manager 时调用 unify_hybrid_kv_cache_specs() 强行统一
   │
   │  [步骤 3] 显存预算分析与统一块数规划
   ├─ available_gpu_memory = model_executor.determine_available_memory()
   │    └─ Worker：执行前向显存 profiling（含图显存试估），扣除权重、峰值激活与 CUDA Graph 预留开销，返回可用字节数
   ├─ kv_cache_configs = get_kv_cache_configs(vllm_config, kv_cache_specs, available_gpu_memory, global_kv_cache_groups)
-  │    ├─ 将全局分组投影到各 rank，按各 rank 预算取跨 rank 最小可用块数为统一 num_blocks，生成每 rank KVCacheConfig
+  │    ├─ 将全局分组投影到各 rank；每 rank 按 (可用 KV 字节数 // 本地物理块字节数) 试算局部 KVCacheConfig
+  │    ├─ 取跨相关 Worker 的最小 num_blocks 作为统一块数，并对容量更大的 rank 重建布局确保 offset 与 stride 准确匹配
   │    └─ 若开启自动上下文长度适配并缩短了 max_model_len，则通过 collective_rpc("update_max_model_len") 同步回各 Worker
-  ├─ scheduler_kv_cache_config = generate_scheduler_kv_cache_config(kv_cache_configs)
-  │    └─ 汇总各 rank 配置生成调度侧共同视图（含代表层规格、统一 num_blocks 与前缀对齐块大小）
+  ├─ scheduler_kv_cache_config = generate_scheduler_kv_cache_config(kv_cache_configs) # vllm/v1/core/kv_cache_utils.py
+  │    └─ 校验各 rank 块数一致，深拷贝 worker 0 配置并将 UniformTypeKVCacheSpecs 替换为代表层规格，供调度侧使用
   │
   │  [步骤 4] 物理显存分配、张量绑定与 CUDA Graph 候选构建
   ├─ model_executor.initialize_from_config(kv_cache_configs)
-  │    └─ GPUWorker.initialize_from_config(kv_cache_config) → GPUModelRunner.initialize_kv_cache(kv_cache_config)
+  │    └─ Worker.initialize_from_config(kv_cache_config) → GPUModelRunner.initialize_kv_cache(kv_cache_config)
   │         ├─ init_attn_backend(...)                       # 构建 attn_groups 并汇总后端图支持能力 attn_cg_support
   │         ├─ BlockTables(...)                             # 分配各缓存组的运行期块表容器
   │         ├─ resolve_cudagraph_mode_and_sizes(...)        # 结合后端能力与 cudagraph_capture_sizes 确定模式与捕获尺寸
@@ -642,7 +653,7 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
   │
   │  [步骤 5] 编译预热与 CUDA Graph 正式捕获
   └─ model_executor.compile_or_warm_up_model()              # vllm/v1/worker/gpu_worker.py
-       └─ GPUWorker.compile_or_warm_up_model() → _compile_or_warm_up_model()
+       └─ Worker.compile_or_warm_up_model() → _compile_or_warm_up_model()
             ├─ torch.compile 尺寸预热（_dummy_run()）与算子预热（kernel_warmup() / warmup_kernels()）
             └─ 非 enforce_eager 时：GPUModelRunner.capture_model() → cudagraph_manager.capture(...)
                  └─ 基于已绑定真实 KV Cache 与可复用输入缓冲区按候选表捕获，置 _graphs_captured = True
@@ -653,10 +664,16 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
   └─ Frontend：收到 READY 后执行 build_and_serve()，完成 FastAPI 路由与 OpenAI Serving 初始化并开始处理 HTTP 请求
 ```
 
+步骤 2–3 的规划引擎包含三项直接影响显存利用率与跨卡一致性的核心权衡：
+
+- **兼容性与布局拆分分离（步骤 2）**：`UniformTypeKVCacheSpecs.is_uniform_type()` 判断一组层缓存能否共用同一张块表与同一套增删规则（要求 `block_size`、`dcp_sharded`、管理族及滑窗参数一致，但允许成员拥有不同的 `tokens_per_state` 与页面字节大小）；随后 packed 规划器再根据每组总页宽与对齐约束决定是否拆分，例如把 40 层 SWA 拆成两组以平衡单块宽度。
+- **共享块池 packed 布局下的统一物理块大小与空余权衡（步骤 3）**：在共享块池 packed 混合布局路径中，各缓存组共用同一个 `BlockPool`，Worker 为不同组建立指向同一底层设备缓冲区的重叠张量视图，单个物理块的字节容量取所有共享组页面总宽度（含对齐）的最大值。统一尺寸使各组可以按运行期实际工作负载动态借还空闲块，无需静态切死各组容量；代价是页面较窄的组借用物理块时会留下未使用的内部空余字节，该块归还前仅服务于当前持有组（单组均质模型不存在组间宽度差，也无此类内部空余；其他平台或非 packed 混合布局按各自 `KVCacheConfigBuilder` 规则决定页宽与张量切分）。
+- **显存预算与多 Worker 最小块数对齐（步骤 3）**：默认路径以 `GPU 总显存 × gpu_memory_utilization` 扣除试运行测得的模型权重、峰值激活、算子工作区及启用的 CUDA Graph 预留开销，得到各卡可用 KV 字节数（显式配置 `kv_cache_memory_bytes` 时直接采用指定值）。在 TP/PP 等多 Worker 协同实例中，每个 Worker 先独立算得本地可容纳块数，规划器取全员最小值作为统一 `num_blocks` 并重建较大容量 Worker 的张量布局。这样运行期 Scheduler 只需广播同一整数 `block_id`，各 Worker 即在本地 GPU 显存中定位对应的分片或本 PP 阶段层页面。
+
 步骤 4–6 衔接了“缓存就绪”与“服务就绪”，其中两项机制直接影响运行期延迟与排障观测：
 
-- **CUDA Graph 两阶段准备与编译预热**：为消除运行期逐算子下发的 CPU 调度开销，V2 `GPUModelRunner` 将 CUDA Graph 准备拆为紧邻缓存绑定的两个阶段。第一阶段位于步骤 4 的 `initialize_kv_cache()` 中：建立注意力后端与块表后，`resolve_cudagraph_mode_and_sizes()` 结合 `cudagraph_capture_sizes` 与注意力后端能力确定最终模式和捕获尺寸，构造 `ModelCudaGraphManager` 并在 `_init_candidates()` 中生成待捕获的描述符与运行时匹配候选表（例如面向 Decode 的 `FULL` 整图候选，以及面向 Prefill 或混合批次的 `PIECEWISE` 分段图候选）。第二阶段位于步骤 5 的 `GPUWorker.compile_or_warm_up_model()`：先完成 `torch.compile` 尺寸预热和内核预热，再调用 `GPUModelRunner.capture_model()` → `cudagraph_manager.capture()`，使用已加载模型、已绑定的真实 KV Cache 张量与可复用输入缓冲区，按候选描述符组织模拟批次完成预热与正式捕获（区别于步骤 3 profiling 阶段为估算显存进行的试捕获），最后置 `_graphs_captured = True` 供运行期匹配回放。
-- **调度器构建、`READY` 握手与服务接流边界**：`_initialize_kv_caches()` 返回最终 `scheduler_kv_cache_config` 后，`EngineCore.__init__()` 据此构建 `Scheduler` 及其内部的 `KVCacheManager`、`HybridKVCacheCoordinator`、各组管理器与共享 `BlockPool`（详见[调度与 KV Cache 篇第二章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#3-统一物理块池容量规划与管理器实例化)），再由 `EngineCoreProc` 向 Frontend 发送 `READY` 信号并进入 `run_busy_loop()`。Frontend 收到 `READY` 后在 `build_and_serve()` 中完成 FastAPI 路由与 OpenAI Serving 状态初始化，正式在监听 socket 上处理请求。由于监听 socket 在 `run_server()` 早期即可完成绑定，排查启动卡顿或健康检查状态时应区分“端口绑定”“EngineCore `READY`”与“HTTP 请求处理开始”三个时间点。
+- **CUDA Graph 两阶段准备与编译预热**：为消除运行期逐算子下发的 CPU 调度开销，V2 `GPUModelRunner` 将 CUDA Graph 准备拆为紧邻缓存绑定的两个阶段。第一阶段位于步骤 4 的 `initialize_kv_cache()` 中：建立注意力后端与块表后，`resolve_cudagraph_mode_and_sizes()` 结合 `cudagraph_capture_sizes` 与注意力后端能力确定最终模式和捕获尺寸，构造 `ModelCudaGraphManager` 并在 `_init_candidates()` 中生成待捕获的描述符与运行时匹配候选表（例如面向 Decode 的 `FULL` 整图候选，以及面向 Prefill 或混合批次的 `PIECEWISE` 分段图候选）。第二阶段位于步骤 5 的 `Worker.compile_or_warm_up_model()`：先完成 `torch.compile` 尺寸预热和内核预热，再调用 `GPUModelRunner.capture_model()` → `cudagraph_manager.capture()`，使用已加载模型、已绑定的真实 KV Cache 张量与可复用输入缓冲区，按候选描述符组织模拟批次完成预热与正式捕获（区别于步骤 3 profiling 阶段为估算显存进行的试捕获），最后置 `_graphs_captured = True`；运行期每个批次如何匹配候选并执行回放见[Worker 与 ModelRunner 篇第一章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-state-dispatch)。
+- **调度器构建、`READY` 握手与服务接流边界**：`_initialize_kv_caches()` 返回最终 `scheduler_kv_cache_config` 后，`EngineCore.__init__()` 据此构建 `Scheduler` 及其内部的 `KVCacheManager`、`HybridKVCacheCoordinator`、各组管理器与共享 `BlockPool`（详见[调度与 KV Cache 篇第一章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-runtime-objects)），再由 `EngineCoreProc` 向 Frontend 发送 `READY` 信号并进入 `run_busy_loop()`。Frontend 收到 `READY` 后在 `build_and_serve()` 中完成 FastAPI 路由与 OpenAI Serving 状态初始化，正式在监听 socket 上处理请求。由于监听 socket 在 `run_server()` 早期即可完成绑定，排查启动卡顿或健康检查状态时应区分“端口绑定”“EngineCore `READY`”与“HTTP 请求处理开始”三个时间点。
 
 ### 3. 实例追踪：DeepSeek-V4.1-Flash-1017 的状态申报、绑定与服务就绪
 
@@ -676,28 +693,53 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 这份账本集中体现了两项架构解耦：
 
 - **8 个 Indexer 实例对应 4 份 Indexer K 缓存**：层 2、8、14、20、24、28、32、36 均构造了 Indexer，后四层（24/28/32/36）在构造期直接持有了第 20 层的 `DeepseekV4IndexerCache` 引用，因此全模型仅有 4 个 `DeepseekV4IndexerCache` 实例登记注册表并申报 4 份 Indexer K 规格。
-- **语义维度与设备物理布局相互独立**：第一章 `ModelArchitectureConfig` 报告的 `head_size=512` 和 Indexer 的逻辑维度 128 属于模型语义层；每条缓存记录在设备显存中占据的字节宽、`dtype` 与页对齐方式由 Worker 选定的注意力后端和 `kv_cache_dtype` 决定，与 checkpoint 权重精度解耦。
-
-<details markdown="1">
-<summary>补充对照：NVIDIA 分支下不同后端与缓存格式的物理记录宽度</summary>
-
-在 NVIDIA 平台上，Flash 根据 GPU 架构与配置自动选择注意力后端（SM120 选用专用 FlashInfer，SM100 符合条件时优先 FlashMLA Mega，其余或回退走 FlashMLA / 普通 FlashInfer），进而决定 `KVCacheSpec` 的 `dtype`、每状态字节宽与页对齐：
-
-- **SM100 packed `fp8_ds_mla`**（`uint8` 打包）：SWA 与主压缩 KV 均为 `528` B/状态（512 B E4M3 + 16 B scales），页对齐 `512` B；Indexer K 默认 FP8 为 `132` B/状态。
-- **SM100 packed `nvfp4_ds_mla`**（`uint8` 打包，SM100 Mega 在 `auto` / 泛 `fp8` 下的偏好格式）：SWA 保持 `528` B/状态，主压缩 KV 缩至 `288` B/状态（256 B + 32 B scales），页对齐 `512` B。
-- **非 SM100 packed FP8**（`uint8` 打包）：`584` B/状态（448 B FP8 + 64 B BF16 + 7 B scales + 1 B padding），页对齐 `576` B。
-- **普通 FlashInfer plain rows**：`auto`/BF16 下为 `bfloat16`、`1024` B/状态；FP8 下为 `float8_e4m3fn`、`512` B/状态，页对齐 `512` B。
-- **逻辑块大小与 kernel block 大小的区别**：主压缩与 Indexer 的逻辑 `block_size` 由 `CacheConfig` 与平台规划决定（例如固定规划场景下可取 256 原始 token，ratio-2 下每页容纳 128 条压缩状态）；底层 FlashMLA / Indexer kernel 支持的物理块粒度（SM90 为 64，其余为 128）通过视图映射衔接。
-
-</details>
+- **语义维度与设备物理布局相互独立**：第一章 `ModelArchitectureConfig` 报告的 `head_size=512` 和 Indexer 的逻辑维度 128 属于模型语义层；每条缓存记录在设备显存中占据的字节宽、`dtype` 与页对齐方式由 Worker 选定的注意力后端（SM100 FlashMLA Mega / FlashMLA / FlashInfer）和 `kv_cache_dtype` 决定，与 checkpoint 权重精度解耦（NVIDIA 分支各后端的 packed / plain 记录宽度与页字节复算明细见下方步骤 3 折叠表）。
 
 若开启 DSpark 投机解码，3 个草稿解码阶段会额外在 `static_forward_context` 中注册并申报 3 份草稿 `SlidingWindowMLASpec`，与上述 51 份主干规格一并进入全局规划。
 
-#### 步骤 3 与步骤 4：分组规划、张量绑定与跨层零重复共享
+#### 步骤 3（规划落位）：Flash 四组物理布局与统一物理块步幅 {#startup-flash-four-groups}
 
-进入步骤 3，`kv_cache_planning.py` 将这 51 份规格归并成少数几个共享块表的 `KVCacheGroupSpec`——例如在[调度与 KV Cache 篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#二缓存分组共享块池与管理器构建)固定的 SM100 规划场景下，40 份滑窗、3 份压缩器工作环以及 4 份主压缩 KV + 4 份 Indexer K 最终组织进 4 个缓存组，结合 `determine_available_memory()` 的显存预算算出跨 rank 统一的 `num_blocks` 与每 rank `KVCacheTensor` 布局（分组兼容性判定、统一物理块大小与内部碎片权衡、显存预算公式及多 Worker 容量协调详见该篇第二章）。
+为了在全系列中复用同一组确定性数值，固定如下规划场景：仅使用 40 层主干、关闭投机解码、`PP=PCP=DCP=1`、开启混合缓存管理（hybrid）、前缀缓存与 SWA bounded replay；主缓存逻辑块跨度 `block_size=256`，SWA 逻辑块跨度 `32`、滑动窗口 `128`；采用 **SM100 上的 NVIDIA FlashMLA MXFP8 packed 路径**（主缓存格式 `fp8_ds_mla`，索引 K 为 FP8，布局 `BLHNC`，V2 `GPUModelRunner`；若切换硬件、后端、dtype 或开启投机，规划结果会随之重算）。
 
-步骤 4 将分配好的物理张量视图绑定回 51 个持有者模块（各模块在 `bind_kv_cache(kv_cache)` 中保存共享同一底层存储的视图，例如压缩器工作状态通过 `self.kv_cache = kv_cache.squeeze(1)` 将 `[B, 1, N, C]` 压缩为 `[B, N, C]`）。其余 36 个非源消费者层在运行期通过两条直接路径读取源层张量，无需规划器分配重复显存：
+在此场景下，例如第 2 层主 latent 声明 `MLAAttentionSpec(block_size=256, num_kv_heads=1, head_size=512, dtype=torch.uint8, tokens_per_state=2, state_content_bytes=528, alignment=512)`。进入步骤 3，经 `UniformTypeKVCacheSpecs` 兼容性检验与 SM100 packed 规划器分组，51 份规格归入 4 个共享块表的缓存组（全系列简称 `G0`–`G3`）：
+
+| 组简称 | 包含的层缓存成员 | 逻辑块跨度 | 单组页面总宽 | Scheduler 看到的代表规格 |
+| --- | --- | --- | --- | --- |
+| `G0` | 20 个偶数层的 SWA（`.swa_cache`） | 32 Token | 337,920 B | `SlidingWindowMLASpec` |
+| `G1` | 20 个奇数层的 SWA（`.swa_cache`） | 32 Token | 337,920 B | `SlidingWindowMLASpec` |
+| `G2` | 源层 `2/8/14/20` 的 4 份主 latent + 4 份索引 K | 256 Token | 422,400 B | `MLAAttentionSpec` |
+| `G3` | 源层 `2/8/14` 的 3 份压缩器工作环 | 8 工作行/请求 | 98,304 B | `CircularBufferSpec` |
+
+四组页面总宽的最大值为 `G2` 的 **422,400 B（412.5 KiB）**，满足 512 B 对齐后即成为本场景的统一物理块步幅 `block_stride`。当一个物理块借给 `G0`/`G1` 时内部空余 84,480 B，借给 `G3` 时内部空余 324,096 B。若结合 `determine_available_memory()` 的显存预算规划出 `num_blocks=1024`，底层显存共分配 412.5 MiB，其中 `block_id=0` 保留给 `null_block`，其余 1023 块进入运行期空闲队列。
+
+<details markdown="1">
+<summary>页面字节明细、不同后端记录宽度对照与物理块地址复算表</summary>
+
+本场景下所有层缓存均为单 KV 头槽（`num_kv_heads=1`）。主 latent 的 528 B 包含 512 B E4M3 数据与 16 B scales；FP8 索引 K 的 132 B 包含 128 B 数据与 4 B scale；环形工作行宽 1024 个 FP32（`2 × head_dim`，分别存 KV 与 score），行数取 `max(8, next_power_of_two(num_speculative_tokens + 2))`，无投机时为 8。
+
+| 层缓存 | 每逻辑块内容 | 单页大小 | 所属组与 `KVCacheTensor` 偏移（`block_stride=422,400`） |
+| --- | --- | --- | --- |
+| 每层 SWA（40 层） | 32 条 × 528 B | 16,896 B | `G0`/`G1` 各 1 个张量描述：`offset=0`、`layer_stride=16,896` |
+| `2/8/14` 层主 latent | 128 条 × 528 B | 67,584 B | `G2` 描述 1：`offset=0`、`layer_stride=67,584` |
+| `2/8/14` 层索引 K | 128 条 × 132 B | 16,896 B | `G2` 描述 2：`offset=202,752`、`layer_stride=16,896` |
+| `20` 层主 latent | 256 条 × 528 B | 135,168 B | `G2` 描述 3：`offset=253,440`、`layer_stride=135,168` |
+| `20` 层索引 K | 256 条 × 132 B | 33,792 B | `G2` 描述 4：`offset=388,608`、`layer_stride=33,792` |
+| `2/8/14` 层压缩器工作环 | 8 行 × 1024 × 4 B | 32,768 B | `G3` 描述：`offset=0`、`layer_stride=32,768` |
+
+某层第 `block_id` 个物理块的页首字节地址为 `offset + layer_index * layer_stride + block_id * block_stride`（`layer_index` 为该描述内成员序号）。例如第 8 层主 latent 为描述 1 的第 1 号成员，块号 `7` 的页首偏移为 `0 + 1 * 67584 + 7 * 422400 = 3,024,384` B。全部 7 个张量描述共享同一底层显存分配，不同组在同一块号上的字节区间重叠，借还互斥保证访问隔离。
+
+**NVIDIA 分支下不同后端与缓存格式的物理记录宽度对照**：
+- **SM100 packed `fp8_ds_mla`**（`uint8` 打包，本固定场景采用）：SWA 与主压缩 KV 均为 `528` B/状态（512 B E4M3 + 16 B scales），页对齐 `512` B；Indexer K 默认 FP8 为 `132` B/状态。
+- **SM100 packed `nvfp4_ds_mla`**（`uint8` 打包，SM100 Mega 在 `auto` / 泛 `fp8` 下的偏好格式）：SWA 保持 `528` B/状态，主压缩 KV 缩至 `288` B/状态（256 B + 32 B scales），页对齐 `512` B。
+- **非 SM100 packed FP8**（`uint8` 打包）：`584` B/状态（448 B FP8 + 64 B BF16 + 7 B scales + 1 B padding），页对齐 `576` B。
+- **普通 FlashInfer plain rows**：`auto`/BF16 下为 `bfloat16`、`1024` B/状态；FP8 下为 `float8_e4m3fn`、`512` B/状态，页对齐 `512` B。
+- **逻辑块大小与 kernel block 大小**：主压缩与 Indexer 的逻辑 `block_size` 由 `CacheConfig` 与平台规划决定（固定场景取 `256` 原始 Token，ratio-2 下每页容纳 128 条压缩状态）；底层 FlashMLA / Indexer kernel 支持的物理块粒度（SM90 为 64，其余为 128）在步骤 4 通过 `map_kv_caches_to_kernel_blocks()` 视图映射衔接。
+
+</details>
+
+#### 步骤 4：张量绑定与跨层零重复共享
+
+步骤 4 按上述 7 个 `KVCacheTensor` 描述分配底层显存，将切分好的物理张量视图绑定回 51 个持有者模块（各模块在 `bind_kv_cache(kv_cache)` 中保存共享同一底层存储的视图，例如压缩器工作状态通过 `self.kv_cache = kv_cache.squeeze(1)` 将 `[B, 1, N, C]` 压缩为 `[B, N, C]`）。其余 36 个非源消费者层在运行期通过两条直接路径读取源层张量，无需规划器分配重复显存：
 
 - **主压缩 KV 消费者（如第 21、24 层）**：构造期已根据 `kv_source_layer_id` 计算出源层前缀 `compressed_cache_prefix = P_20`；前向执行与元数据构造时，直接从 `static_forward_context[P_20]` 读取第 20 层的 `kv_cache` 张量与源层元数据，而滑窗计算继续访问本层独立绑定的 `.swa_cache`。
 - **非持有型 Indexer（第 24、28、32、36 层）**：构造期已直接持有第 20 层的 `DeepseekV4IndexerCache` 模块引用；前向打分算子直接从该引用读取第 20 层已绑定的 index K 张量。
@@ -708,10 +750,10 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 
 完成 51 个持有者模块的显存绑定与 `BlockTables`、`ModelCudaGraphManager` 候选表构建后，Flash 沿步骤 5–6 完成最终就绪：
 
-- **步骤 5（编译预热与图捕获）**：`compile_or_warm_up_model()` 对 Flash 主干所选后端（如 SM100 FlashMLA Mega / FlashInfer）与启用时的 DSpark 草稿模型执行算子预热，并在 `capture_model()` → `cudagraph_manager.capture()` 中基于真实绑定的 4 组 KV Cache 张量完成 `FULL` 与 `PIECEWISE` 候选图捕获，置 `_graphs_captured = True`。
+- **步骤 5（编译预热与图捕获）**：`compile_or_warm_up_model()` 对 Flash 主干所选后端（如 SM100 FlashMLA Mega / FlashInfer）与启用时的 DSpark 草稿模型执行算子预热，并在 `capture_model()` → `cudagraph_manager.capture()` 中基于真实绑定的 4 组 KV Cache 张量，按步骤 4 依据配置与后端能力确定的模式与尺寸表完成对应候选图（`FULL` / `PIECEWISE`）捕获，置 `_graphs_captured = True`。
 - **步骤 6（调度器构建与开放接流）**：`EngineCore` 以 4 组 `scheduler_kv_cache_config` 实例化 `Scheduler`、`HybridKVCacheCoordinator`、各组缓存管理器与共享 `BlockPool`，冻结启动堆后向 Frontend 发送 `READY` 并进入 `run_busy_loop()`；Frontend 随后在 `build_and_serve()` 中完成路由初始化并接受 HTTP 请求。
 
-> **与标准模型的对照**：一个 32 层的标准 Llama 模型在步骤 1 只向 `static_forward_context` 注册 32 个 `Attention` 实例，步骤 2 收集出 32 份完全相同的 `FullAttentionSpec`，步骤 3 全部归入唯一的 1 个 `KVCacheGroupSpec`，步骤 4–6 完成单组块池绑定、常规 `FULL`/`PIECEWISE` 图捕获与单组调度器就绪。
+> **与标准模型的对照**：一个 32 层的标准 Llama 模型在步骤 1 只向 `static_forward_context` 注册 32 个 `Attention` 实例，步骤 2 收集出 32 份完全相同的 `FullAttentionSpec`，步骤 3 全部归入唯一的 1 个 `KVCacheGroupSpec`（无组间物理块宽度差异和内部空余），步骤 4–6 完成单组块池绑定、按配置捕获对应候选图以及单组调度器就绪。
 
 至此，**模型的配置视图、计算模块树、KV Cache 显存池、执行图与调度器全部就绪**。
 
@@ -729,7 +771,7 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 | 改写量化标识，或联合多子配置探测平台特性 | `MODELS_CONFIG_MAP` 两阶段钩子（扩展点 D1 / D2） | 校验完成的 `ModelConfig` 与 `VllmConfig` | 改写 `fp8` → `deepseek_v4_fp8`；在 SM100 上自动启用 `indexer_sparse_logits` |
 | 分词、对话渲染、多模态预处理、混合量化 | `TokenizerRegistry`、`RENDERER_REGISTRY`、`MULTIMODAL_REGISTRY`、`QUANTIZATION_METHODS` | 统一的 Tokenizer/Renderer/Processor 与 `QuantMethod` 抽象 | `DeepseekV41Tokenizer`、`DeepseekV41Renderer`、`DeepseekV4VLMultiModalProcessor`、`DeepseekV4FP8Config` |
 | 逐层计算图、非均质子模块、权重重映射、层间引用、草稿模型 | 模型类层工厂、`make_layers()`、`WeightsMapper`、`AutoWeightsLoader`、独立 `Speculator`（扩展点 F / G / H） | 透明的 `nn.Module` 与 `forward()` 调用 | 40 层非均质拓扑、跨层复用第 20 层 KV/Indexer K、mHC、Engram、过滤 `mtp.*`、独立 DSpark 草稿 |
-| 新的推理状态粒度、压缩比、环形缓冲或物理量化布局 | `AttentionLayerBase` + `KVCacheSpec` 子类 + Attention 后端（扩展点 I） | `dict[str, KVCacheSpec]` → `KVCacheConfig` | 4 类 51 份规格（`SlidingWindowMLASpec`、`MLAAttentionSpec`、`CircularBufferSpec`）及 packed 布局 |
+| 新的推理状态粒度、压缩比、环形缓冲、分组策略或物理量化布局 | `AttentionLayerBase` + `KVCacheSpec` 子类 + `KVCacheConfigBuilder` + Attention 后端（扩展点 I） | `dict[str, KVCacheSpec]` → `KVCacheConfig` | 4 类 51 份规格经 SM100 packed 规划归入 `G0`–`G3` 四组，统一物理块步幅 `422,400 B` |
 | 新的缓存回收策略、前缀复用约束或请求推进语义 | `KVCacheManager`、`SingleTypeKVCacheManager` 与 `Scheduler` | 块分配、前缀哈希与状态步进契约 | `tokens_per_state`、SWA bounded replay 与非前缀复用的 `CircularBufferSpec` 管理器 |
 
 顺着这张分层表自上而下，vLLM 的架构边界清晰可见：
@@ -742,7 +784,7 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 
 本文覆盖了从 `vllm serve` 启动到模型配置、模块树与 KV Cache 绑定就绪的完整建立过程。运行期链路分属同系列另外三篇：
 
-- [调度与 KV Cache 管理]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：承接本文产出的 51 份 `KVCacheSpec`，深入展开缓存分组算法、块池管理、前缀复用以及请求推进时的借块与回收。
+- [调度与 KV Cache 管理]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：承接本文规划完成的 4 组 `scheduler_kv_cache_config` 与统一 `num_blocks`，深入运行期 `BlockPool`、多组管理器与逻辑块表寻址，以及每个调度步的借块、前缀复用、回收与异步调度闭环。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：承接本文加载好的模块树与已绑定张量，追踪一个具体请求如何进入 V2 Runner、组织批次与块表并跑完 40 层前向与采样。
 - [请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})：站在端到端视角，将 Frontend、EngineCore、Scheduler 与 Worker 串回一次完整的流式生成链路。
 
@@ -756,5 +798,5 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 | HF 配置与架构归一化 | `vllm/transformers_utils/config.py::HFConfigParser`；`vllm/transformers_utils/configs/deepseek_v41.py::DeepseekV41Config`；`vllm/transformers_utils/model_arch_config_convertor.py` |
 | 模型注册、协议与加载 | `vllm/model_executor/models/registry.py::_ModelRegistry`；`vllm/model_executor/models/{interfaces_base,interfaces,utils}.py`；`vllm/model_executor/model_loader/{base_loader,utils}.py` |
 | Flash 模型树、量化与草稿 | `vllm/models/deepseek_v41/__init__.py`；`vllm/models/deepseek_v41/nvidia/{vl_model,model,dspark}.py`；`vllm/models/deepseek_v41/{attention,compressor,quant_config}.py` |
-| 规格收集、规划与张量绑定 | `vllm/v1/worker/gpu/attn_utils.py::{get_kv_cache_spec,init_kv_cache}()`；`vllm/v1/kv_cache_interface.py`；`vllm/v1/engine/core.py::_initialize_kv_caches()`；`vllm/v1/core/kv_cache_planning.py`；`vllm/v1/worker/utils.py::bind_kv_cache_to_layers()` |
-| 设备初始化、编译与图捕获 | `vllm/v1/worker/gpu_worker.py::{init_device,compile_or_warm_up_model}()`；`vllm/v1/worker/gpu/model_runner.py::{initialize_kv_cache,capture_model}()`；`vllm/v1/worker/gpu/cudagraph_utils.py` |
+| 规格收集、规划与张量绑定 | `vllm/v1/worker/gpu/attn_utils.py::{get_kv_cache_spec,init_kv_cache}()`；`vllm/v1/kv_cache_interface.py`（`UniformTypeKVCacheSpecs` 及各类 Spec）；`vllm/v1/engine/core.py::_initialize_kv_caches()`；`vllm/v1/attention/backends/utils.py::resolve_kv_cache_layout()`；`vllm/v1/core/kv_cache_planning.py`；`vllm/v1/core/kv_cache_config_builder.py`；`vllm/v1/core/kv_cache_utils.py::generate_scheduler_kv_cache_config()`；`vllm/v1/worker/utils.py::bind_kv_cache_to_layers()` |
+| 设备初始化、编译与图捕获 | `vllm/v1/worker/gpu_worker.py::Worker.{init_device,compile_or_warm_up_model}()`；`vllm/v1/worker/gpu/model_runner.py::{initialize_kv_cache,capture_model}()`；`vllm/v1/worker/gpu/cudagraph_utils.py` |
