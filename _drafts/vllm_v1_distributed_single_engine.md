@@ -17,8 +17,8 @@ featured: false
 
 按**控制面边界与步内同步耦合度**，vLLM V1 的分布式体系分为三层：
 
-1. **单 `EngineCore` 内紧耦合并行（本文焦点）**：唯一一个 `Scheduler` 与 `KVCacheManager` 产出同一份调度决策，由单个 `Executor` 向 $\text{PP} \times \text{PCP} \times \text{TP}$ 个 Worker 扇出指令，各 rank 执行各自的计算与状态切片并收敛结果。这一层涵盖张量并行（TP）、序列并行（SP）、流水线并行（PP）以及上下文并行（PCP / DCP）。
-2. **多 `EngineCore` 锁步协同（大规模 MoE 专篇）**：多个独立 `EngineCore` 各自调度不同请求并维护独立 KV 状态，但在共享 MoE 专家池的层上通过跨 DP 的专家并行（Wide-EP）与步调同步（`DPCoordinator`、Dummy Forward、DBO 与 EPLB）保持集合通信次序一致。
+1. **单 `EngineCore` 内紧耦合并行（本文焦点）**：唯一一个 `Scheduler` 与 `KVCacheManager` 产出同一份调度决策，由单个 `Executor` 向 $\text{PP} \times \text{PCP} \times \text{TP}$ 个 Worker 广播下发指令，各 rank 执行各自的计算与状态切片并收敛结果。这一层涵盖张量并行（TP）、序列并行（SP）、流水线并行（PP）以及上下文并行（PCP / DCP）。
+2. **多 `EngineCore` 锁步协同（[大规模 MoE 分布式并行篇]({% link _drafts/vllm_v1_distributed_moe.md %})）**：多个独立 `EngineCore` 各自调度不同请求并维护独立 KV 状态，但在共享 MoE 专家池的层上通过跨 DP 的专家并行（Wide-EP）与步调同步（`DPCoordinator`、Dummy Forward、DBO 与 EPLB）保持集合通信次序一致。
 3. **跨实例松耦合数据面（[外部 KV 传输篇]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})）**：Prefill 池、Decode 池与外部缓存池之间各自独立前向，通过 `KVConnector`（如 NIXL、分层 Offload）按请求与传输协议交接 KV 状态（分层卸载也可在单实例内部跨内存层级发生）。
 
 ```mermaid
@@ -30,7 +30,7 @@ flowchart TB
         Sched --> BQ --> Exec
     end
 
-    subgraph Broadcast["控制面扇出与输出收敛"]
+    subgraph Broadcast["控制面广播下发与输出回传"]
         MQ["rpc_broadcast_mq<br/>SHM 环形队列 / ZMQ XPUB"]
         Resp["worker_response_mq<br/>默认仅 output_rank 回传"]
     end
@@ -59,7 +59,7 @@ flowchart TB
 ```
 
 全文使用两组具体拓扑建立直觉：
-- **主案例（8 卡模型并行）**：$\text{TP}=4, \text{PP}=2, \text{PCP}=1, \text{DCP}=1$，用于贯穿五维网格编号、Executor 指令扇出、TP 算子切分以及 PP 异步流水线。
+- **主案例（8 卡模型并行）**：$\text{TP}=4, \text{PP}=2, \text{PCP}=1, \text{DCP}=1$，用于贯穿五维网格编号、Executor 指令下发、TP 算子切分以及 PP 异步流水线。
 - **上下文并行案例（4 卡）**：$\text{TP}=4, \text{PCP}=1, \text{DCP}=4$ 与 $\text{TP}=2, \text{PCP}=2, \text{DCP} \in \{1, 2, 4\}$，在第四章专门用于拆解 PCP 双块负载均衡、DCP 虚拟块交错存储与注意力结果合并（具体可用模型与后端约束在第四章逐一列出）。
 
 ---
@@ -192,9 +192,9 @@ all_ranks = torch.arange(world_size).reshape(
 
 ---
 
-## 二、Executor 控制面扇出、KV 规划收敛与输出回传 {#dist-executor}
+## 二、Executor 控制面广播下发、KV 规划汇总与输出回传 {#dist-executor}
 
-通信底座就绪后，`EngineCore` 通过 `Executor` 抽象层（`vllm/v1/executor/abstract.py`）统一托管 Worker 生命周期、启动期 KV 规格聚合、运行期指令扇出与结果收集。
+通信底座就绪后，`EngineCore` 通过 `Executor` 抽象层（`vllm/v1/executor/abstract.py`）统一托管 Worker 生命周期、启动期 KV 规格聚合、运行期指令广播与结果收集。
 
 ### 1. 四类 Executor 选型与统一热路径
 
@@ -220,7 +220,7 @@ all_ranks = torch.arange(world_size).reshape(
 2. **跨 rank 容量木桶对齐**：取所有 Worker 可容纳块数的最小值作为全局 `num_blocks`，保证任意逻辑块号在每张卡上都有对应物理槽位；
 3. **保存并行布局元信息**：记录 TP KV 头复制倍数（`kv_cache_groups_tp_replicas()`）与 DCP 虚拟块跨度，向上对 `Scheduler` 暴露稳定的逻辑组号与统一块容量。
 
-### 3. 运行期指令扇出、唯一 `output_rank` 收敛与异步回传
+### 3. 运行期指令广播、唯一 `output_rank` 汇聚与异步回传
 
 热路径上，`MultiprocExecutor` 通过 `collective_rpc(method, args, kwargs, non_block, unique_reply_rank)` 向所有 Worker 下发指令。在常规生成路径中，每个调度步由 **`execute_model` 与 `sample_tokens` 两次 RPC** 配合完成（V2 `GPUModelRunner` 在非异步或结构化输出语法受限时分开驱动采样；即使异步调度连续派发，二者仍各自作为独立 RPC 入队）：
 
@@ -262,7 +262,7 @@ sequenceDiagram
     EX-->>EC: ModelRunnerOutput
 ```
 
-这一扇出与收敛链路包含三项关键机制：
+这一指令广播与结果回传链路包含三项关键机制：
 
 - **唯一 `output_rank` 过滤**：`MultiprocExecutor._get_output_rank()` 计算：
   ```python
@@ -315,7 +315,7 @@ sequenceDiagram
 1. **TP 到 MoE EP 的接口桥接（`ParallelConfig.use_sequence_parallel_moe`）**：在同时启用 `enable_expert_parallel`、$\text{TP}>1$、$\text{DP}>1$，且模型实现与 All-to-All 后端均支持该路径时激活。以 `DeepseekV2DecoderLayer` 为例：
    - Attention 层设 `reduce_results=False`，跳过末尾 `all_reduce`，改为 `tensor_model_parallel_reduce_scatter(..., dim=0)`（残差流经 `sequence_parallel_chunk` 切片），把激活按 token 维切分到各 TP rank；
    - 各 rank 局部执行 `post_attention_layernorm` 与 `mlp(..., already_sequence_parallel=True)`，向 EP 专家网络送入互不重复的 token 切片；
-   - MoE 结束后在进入下一层 Attention 前通过 `tensor_model_parallel_all_gather(..., dim=0)` 恢复全量 token。其端到端路由收益与完整算例将在后续大规模 MoE 篇展开。
+   - MoE 结束后在进入下一层 Attention 前通过 `tensor_model_parallel_all_gather(..., dim=0)` 恢复全量 token。其端到端路由收益与 4 卡张量追踪见[大规模 MoE 篇第二章]({% link _drafts/vllm_v1_distributed_moe.md %}#moe-ep-sp)。
 2. **模型专用 HyperConnection SP（`enable_hc_sp`）**：针对具备高开销残差流变换的特定架构（如 Qwen4Exp，要求 $\text{TP}>1, \text{PP}=1$）沿序列维分摊 HyperConnection 计算。
 
 ### 3. Pipeline Parallel（PP）：层切分与中间张量 P2P 传输
@@ -531,7 +531,7 @@ flowchart TB
 
 单引擎分布式并行的核心架构可以概括为四条设计主线：
 - **拓扑与通信分层**：以 `ExternalDP × DP × PP × PCP × TP` 五维网格定义所有通信组，用 `device_group` / `cpu_group` 分离 GPU 数据面与 CPU 控制面，经 `torch.ops.vllm.*` 自定义算子让 `torch.compile` 跟踪通信节点与形状，并用 `CustomAllreduce`（含 CUDA Graph IPC 缓冲区注册）和 `ShmRingBuffer` 混合队列分别压低 GPU 与 CPU 控制面通信开销。
-- **控制面协议统一**：`RayExecutorV2` 直接继承 `MultiprocExecutor`，原生多机 `mp` 经 `_INNER_DP_WORLD` 交换队列句柄，最终汇流为“单广播队列扇出 + 默认唯一 `output_rank`（末级 PP 代表卡）收敛 + 异步拷贝线程解耦”的控制闭环，并在启动期向 `Scheduler` 屏蔽底层分片差异。
+- **控制面协议统一**：`RayExecutorV2` 直接继承 `MultiprocExecutor`，原生多机 `mp` 经 `_INNER_DP_WORLD` 交换队列句柄，最终汇流为“单广播队列下发 + 默认唯一 `output_rank`（末级 PP 代表卡）回传 + 异步拷贝线程解耦”的控制闭环，并在启动期向 `Scheduler` 屏蔽底层分片差异。
 - **流水线气泡压缩与侧流回传**：控制面借助 `step_with_batch_queue()` 与 `next_decode_eligible_step` 维持 $\text{PP}$ 至 $\text{PP}+1$ 个批次在途；数据面借助 `AsyncIntermediateTensors`（满足整除条件时启用 TP 切片传输）与 `PPHandler`（独立 `pp_broadcast` 兄弟组、侧流 `PendingRecv` 队列及 `req_idx_gen_np` 代际校验）将跨级前向传输与反向采样回传尽量与计算流重叠。
 - **长上下文非对称切分**：PCP 由 `PCPManager` 通过双块交错切分均衡因果 Prefill 算力、AllGather latent 写缓存并维持单卡调度块长；DCP 通过虚拟块扩张保持单一逻辑块号空间，结合交错槽位映射（启用 NIXL 时支持单实例本地块对齐解析）与 LSE 加权归约，在代表性 MLA、`PCP=1` 场景下可将 Decode 每层集合通信压减至 1 次。
 
@@ -554,4 +554,4 @@ flowchart TB
 - [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)：控制面逻辑块表与物理块池实现，第五章从控制面视角交代了 TP/PP 全局组对齐、容量木桶对齐与 DCP 虚拟块跨度，与本文第四章的数据面执行与通信闭环互为补充。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：V2 `GPUModelRunner` 数据面主线，本文的 `PPHandler`、`PCPManager` 与 `BatchSharder` 均挂接在其 `execute_model` / `sample_tokens` 生命周期中。
 - [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面），通过 `kv_cache_groups_tp_replicas()` 与 `cp_kv_cache_interleave_size` 在支持的布局兼容边界与本文单引擎并行对接。
-- 大规模 MoE 分布式并行篇（待续）：分布式体系第二层，展开跨引擎 `DP` 锁步协同、Wide-EP、MoE SP、All-to-All 后端谱系、DBO 微批重叠与 EPLB / Elastic EP。
+- [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 `DP` 锁步协同、Wide-EP、MoE SP、All-to-All 后端谱系、DBO 微批重叠与 EPLB / Elastic EP。

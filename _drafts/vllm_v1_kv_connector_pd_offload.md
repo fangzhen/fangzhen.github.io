@@ -125,7 +125,7 @@ sequenceDiagram
 
 跨实例传输前，D 的 Worker 后台线程通过 ZMQ `REQ` 向 P 侧 Scheduler 的 ZMQ `ROUTER` 按 `(PP rank, TP rank)` 拉取远端元数据（msgpack 封装，先校验 `compatibility_hash`，再核对运行时 TP、块大小与内存布局），据此注册远端 NIXL agent 与预备传输描述符。
 
-当 P 与 D 的并行度、注意力架构或缓存布局不一致时，NIXL 通过三层几何映射完成精确搬运：
+当 P 与 D 在**受支持的兼容布局边界内**存在并行度、注意力架构或缓存布局差异时，NIXL 通过三层几何映射完成精确搬运（单引擎内 TP 副本与 DCP 交错布局定义见[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)与[单引擎分布式并行篇]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-cp-kv)）：
 
 1. **异构 TP 切片映射（`tp_mapping.py`）**：按缓存组分别计算目标 rank 需要对接的源 rank 集合、head 切片范围（offset/length）以及每个 P 源块预期的消费者计数：
    - **$\text{TP}_D > \text{TP}_P$**：多个 D rank 从同一个 P rank 拉取不同的 KV head 子切片，P 源块的预期完成通知数相应倍增；
@@ -185,7 +185,7 @@ flowchart LR
 
 1. **首个正命中优先加载**：查询外部命中时按配置顺序依次询问各子 Connector；**选中第一个返回正命中长度的子 Connector 负责本次加载**（不跨子取最大值，也不拼接不同子 Connector 的分段命中）。若任一子 Connector 返回 `None`（暂时忙碌），则整体推迟本步查询。
 2. **全子分配通知**：分配目的块后，所有子 Connector 都会收到真实的 `KVCacheBlocks`，但仅被选中的加载者收到 `num_external_tokens > 0`，其余子 Connector 收到 `0`——由此未承担加载的子 Connector（如 Offloading）仍可感知该请求的块表以便后续持久化保存。
-3. **联合源块保留**：前向/后向钩子向所有子扇出，元数据按子索引对位打包；请求结束时通过 `extra_async_saves` 追踪所有返回 `keep_blocks=True` 的子 Connector，**待全部声明保留块的子都回报发送完成后才释放源块**。任意两子返回的 `kv_transfer_params` 存在键冲突时直接报错；仅当所有子均实现 `SupportsHMA` 且布局相容时才允许启用混合多组。
+3. **联合源块保留**：前向/后向钩子向所有子 Connector 分发，元数据按子索引对位打包；请求结束时通过 `extra_async_saves` 追踪所有返回 `keep_blocks=True` 的子 Connector，**待全部声明保留块的子都回报发送完成后才释放源块**。任意两子返回的 `kv_transfer_params` 存在键冲突时直接报错；仅当所有子均实现 `SupportsHMA` 且布局相容时才允许启用混合多组。
 4. **失败不跨子降级**：子 Connector 上报的失败集合取并集直接上报，不自动切换至下一个子 Connector 重试。
 
 ### 2. 多 Rank 失败聚合与恢复算法
@@ -225,3 +225,5 @@ V1 KV Connector 体系通过“控制面状态机 + 数据面零侵入钩子”�
 - [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %})：本地 `BlockPool`、链式前缀哈希、`MambaManager` 边界状态卸载与分布式块映射，是理解外部 KV 键构造与源块锁定的基础。
 - [调度器与单步执行闭环]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：本文协议在 `Scheduler.schedule()` 与 `update_from_output()` 中的完整单步接入点，以及 DeepSeek-V4.1 Flash 的 HMA 重放判定。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：V2 Runner 在 `execute_model()` 前后驱动 `ActiveKVConnector` 与执行块清零/CoW 的精确位置。
+- [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，深入单个 `EngineCore` 内的 TP、PP、PCP 与 DCP 并行执行，以及面向外部传输的 TP 副本数与 DCP 本地块对齐约束。
+- [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 DP 锁步协同与 Wide-EP；PD 分离部署中 P 池与 D 池各自内部可运行跨引擎 Wide-EP，两池之间无共同前向锁步，而是借本文的 `KVConnector` 按请求协议交接 KV 状态。

@@ -563,7 +563,7 @@ flowchart TB
 
 | 协调器实现 | 选用条件 | 职责边界 |
 | --- | --- | --- |
-| `KVCacheCoordinatorNoPrefixCache` | 禁用 APC（支持任意组数，含 0 组） | 前缀查询直接返空，其余生命周期指令按组扇出 |
+| `KVCacheCoordinatorNoPrefixCache` | 禁用 APC（支持任意组数，含 0 组） | 前缀查询直接返空，其余生命周期指令按组分发 |
 | `UnitaryKVCacheCoordinator` | 启用 APC 且仅 1 组（`hash_block_size == block_size`） | 直通委派唯一 Manager 查前缀，零跨组协调开销 |
 | `HybridKVCacheCoordinator` | 启用 APC 的多组异构模型 | 承载跨组前缀收敛、写读留存反馈与共享池两阶段锁定 |
 
@@ -599,7 +599,7 @@ flowchart TB
 #### （4）共享资源次序与参数转译
 
 - **两阶段锁定防自驱逐**：多组共用同一 `BlockPool` 时，`allocate_new_computed_blocks()` 强制“先全组 `touch()` 锁定本地命中 → 再全组借出外部/新增块”，防止前一组借块从空闲队列驱逐后一组尚未锁定的零引用命中块（详见第二章第 3 节）。
-- **特殊组参数转译**：对不按解码 Token 长度配块的组（如 `CrossAttentionManager` 按编码器长度 `num_encoder_tokens` 静态配块），协调器在容量估算与分配扇出时完成参数替换，避免编码器特判泄漏到 `KVCacheManager`。
+- **特殊组参数转译**：对不按解码 Token 长度配块的组（如 `CrossAttentionManager` 按编码器长度 `num_encoder_tokens` 静态配块），协调器在容量估算与按组分发分配指令时完成参数替换，避免编码器特判泄漏到 `KVCacheManager`。
 
 ### 2. `HybridKVCacheCoordinator` 读—写协同闭环
 
@@ -804,7 +804,7 @@ Attention 与 Mamba / 线性注意力混合架构（如 Qwen3-Next、Kimi-Linear
 
 ## 五、分布式并行下的 KV 块映射与对齐 {#kv-distributed}
 
-在多卡分布式部署中，核心设计目标是**让 EngineCore 调度侧始终面对单一、统一的逻辑块号空间，将切分与重排细节封装在规划期与 Worker 侧**。
+在多卡分布式部署中，核心设计目标是**让 EngineCore 调度侧始终面对单一、统一的逻辑块号空间，将切分与重排细节封装在规划期与 Worker 侧**。本章聚焦控制面契约与块映射规则；单引擎内 TP、PP、PCP 与 DCP 的数据面计算与集合通信闭环见[单引擎分布式并行篇]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-cp-kv)，多引擎 DP 各自维护独立 KV 池的跨引擎协同机制见[大规模 MoE 分布式并行篇]({% link _drafts/vllm_v1_distributed_moe.md %}#moe-dp-lockstep)。
 
 ### 1. TP 与 PP 的全局组统一与容量对齐
 
@@ -882,5 +882,7 @@ vLLM V1 的 KV Cache 控制面由四层抽象协同管理异构缓存，各层�
 - [启动与模型抽象]({% link _drafts/vllm_v1_startup.md %})：上游静态规划过程，完成 51 份 `KVCacheSpec` 收集、分组、Page Size 对齐、物理显存张量绑定并交付 `scheduler_kv_cache_config`。
 - [调度器与单步执行闭环]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：下游控制面消费方，围绕 `Scheduler.schedule()` / `update_from_output()` 追踪执行预算、队列状态机、DeepSeek-V4.1 Flash 运行切片、异步调度与抢占。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：数据面执行闭环，追踪 V2 `GPUModelRunner` 如何通过 `BlockTables` 同步增量块号、屏蔽滑窗前缀、计算物理槽位并执行块清零与 CoW 物理拷贝。
+- [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，承接本章第五章的全局组编号、TP 副本数与 DCP 虚拟块契约，展开单 `EngineCore` 内的通信底座、Executor 指令下发与 TP/PP/PCP/DCP 数据面执行。
+- [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开多个各自持有独立 `KVCacheManager` 与块池的 DP `EngineCore` 如何通过 Wave 协议与 Wide-EP 协同执行。
 - [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：横向扩展篇，深入 KV Cache 超出单实例 GPU 显存边界后的 Connector 协议、NIXL PD 分离与多级分层卸载。
 - [请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})：串联 Frontend、EngineCore、Scheduler 与 Worker 的端到端流式生成主线。
