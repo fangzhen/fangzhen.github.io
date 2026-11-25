@@ -32,14 +32,14 @@ class MermaidValidator:
         html_content = """<!DOCTYPE html>
 <html>
 <head>
-    <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 </head>
 <body>
-    <script>
+    <script type="module">
+        import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@12.3.0/dist/mermaid.esm.min.mjs';
+        mermaid.initialize({ startOnLoad: false });
         window.parseMermaid = async function(text) {
             try {
-                window.mermaid.initialize({ startOnLoad: false });
-                await window.mermaid.parse(text);
+                await mermaid.parse(text);
                 return { success: true };
             } catch (err) {
                 return { success: false, error: err.str || err.message || String(err) };
@@ -53,9 +53,9 @@ class MermaidValidator:
             self.tmp_path = tmp.name
 
         subprocess.run(["agent-browser", "open", f"file://{self.tmp_path}"], check=True, stdout=subprocess.DEVNULL)
-        # Wait for mermaid to load
-        subprocess.run(["agent-browser", "wait", "1000"], check=True, stdout=subprocess.DEVNULL)
         self.started = True
+        subprocess.run(["agent-browser", "wait", "--fn", "typeof window.parseMermaid === 'function'"],
+                       check=True, stdout=subprocess.DEVNULL)
 
     def validate(self, diagram_code):
         if not self.started:

@@ -21,41 +21,68 @@ featured: false
 2. **多 `EngineCore` 锁步协同（[大规模 MoE 分布式并行篇]({% link _drafts/vllm_v1_distributed_moe.md %})）**：多个独立 `EngineCore` 各自调度不同请求并维护独立 KV 状态，但在共享 MoE 专家池的层上通过跨 DP 的专家并行（Wide-EP）与步调同步（`DPCoordinator`、Dummy Forward、DBO 与 EPLB）保持集合通信次序一致。
 3. **跨实例松耦合数据面（[外部 KV 传输篇]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})）**：Prefill 池、Decode 池与外部缓存池之间各自独立前向，通过 `KVConnector`（如 NIXL、分层 Offload）按请求与传输协议交接 KV 状态（分层卸载也可在单实例内部跨内存层级发生）。
 
-```mermaid
-flowchart TB
-    subgraph Control["单 EngineCore 控制面"]
-        Sched["Scheduler / AsyncScheduler<br/>统一逻辑块号与令牌预算"]
-        BQ["batch_queue<br/>深度 max_concurrent_batches"]
-        Exec["Executor<br/>Multiproc / RayExecutorV2"]
-        Sched --> BQ --> Exec
-    end
+```d2
+direction: down
 
-    subgraph Broadcast["控制面广播下发与输出回传"]
-        MQ["rpc_broadcast_mq<br/>SHM 环形队列 / ZMQ XPUB"]
-        Resp["worker_response_mq<br/>默认仅 output_rank 回传"]
-    end
+control: "单 EngineCore 控制面" {
+  near: top-center
+  class: group
+  grid-columns: 3
+  horizontal-gap: 28
+  sched: "Scheduler /\nAsyncScheduler\n统一逻辑块号与令牌预算" {class: endpoint}
+  queue: "batch_queue\n深度 max_concurrent_batches" {class: endpoint}
+  exec: "Executor\nMultiproc / RayExecutorV2" {class: endpoint}
+  sched -> queue -> exec
+}
 
-    subgraph Mesh["单引擎 Worker 网格（8 卡例：PP=2, PCP=1, TP=4）"]
-        subgraph Stage0["PP Stage 0（前序层）"]
-            S0R0["Rank 0 (TP 0)"]
-            S0R1["Rank 1 (TP 1)"]
-            S0R2["Rank 2 (TP 2)"]
-            S0R3["Rank 3 (TP 3)"]
-        end
-        subgraph Stage1["PP Stage 1（末级层 + 采样）"]
-            S1R4["Rank 4 (TP 0) ★output_rank"]
-            S1R5["Rank 5 (TP 1)"]
-            S1R6["Rank 6 (TP 2)"]
-            S1R7["Rank 7 (TP 3)"]
-        end
-    end
+broadcast: "广播下发与输出回传" {
+  label.near: top-right
+  class: group
+  grid-columns: 2
+  horizontal-gap: 40
+  mq: "rpc_broadcast_mq\nSHM 环形队列 / ZMQ XPUB" {class: endpoint}
+  resp: "worker_response_mq\n默认仅 output_rank 回传" {class: endpoint}
+}
 
-    Exec -->|"enqueue RPC"| MQ
-    MQ --> Stage0
-    MQ --> Stage1
-    Stage0 -->|"IntermediateTensors (P2P + TP 切片)"| Stage1
-    Stage1 -.->|"PPHandler 侧流广播 sampled / draft tokens"| Stage0
-    S1R4 -->|"ModelRunnerOutput"| Resp --> Exec
+mesh: "单引擎 Worker 网格（8 卡：PP=2，PCP=1，TP=4）" {
+  near: bottom-center
+  class: group
+  grid-columns: 3
+  horizontal-gap: 24
+
+  stage0: "PP Stage 0（前序层）" {
+    label.near: bottom-center
+    class: stage
+    grid-columns: 1
+    vertical-gap: 8
+    r0: Rank 0 (TP 0) {class: rank}
+    r1: Rank 1 (TP 1) {class: rank}
+    r2: Rank 2 (TP 2) {class: rank}
+    r3: Rank 3 (TP 3) {class: rank}
+  }
+  spacer: "" {width: 247; height: 1; style.opacity: 0}
+
+  stage1: "PP Stage 1（末级层）" {
+    label.near: bottom-center
+    class: stage
+    grid-columns: 1
+    vertical-gap: 8
+    r4: Rank 4 (TP 0) {class: rank}
+    r5: Rank 5 (TP 1) {class: rank}
+    r6: Rank 6 (TP 2) {class: rank}
+    r7: Rank 7 (TP 3) {class: rank}
+  }
+
+  stage0 <-> stage1: "→ IntermediateTensors\n    P2P + TP 切片\n← PPHandler 侧流广播\n    sampled / draft tokens" {
+    class: edge-label
+    label.near: top-center
+  }
+}
+
+control.exec -> broadcast.mq: enqueue RPC {class: edge-label}
+broadcast.mq -> mesh: RPC 广播至全部 Rank {class: edge-label}
+mesh.stage1.r4 -> broadcast.resp: ModelRunnerOutput {class: edge-label; label.near: center-right}
+broadcast.resp -> control.exec
 ```
 
 进入通信底座与源码实现前，先将本文覆盖的五种单引擎并行机制放入同一坐标系：它们分别切分 Transformer 推理中的不同维度，对应解决不同的显存、算力或访存带宽瓶颈。
@@ -243,36 +270,36 @@ sequenceDiagram
     participant EC as EngineCore
     participant EX as MultiprocExecutor
     participant MQ as rpc_broadcast_mq
-    participant W0 as 其他 Worker (非 output_rank)
-    participant WO as output_rank (末 PP, PCP 0, TP 0)
-    participant AT as WorkerAsyncOutputCopy 线程
+    participant W0 as 其他 Worker<br/>(非 output_rank)
+    participant WO as output_rank<br/>(末 PP, PCP 0, TP 0)
+    participant AT as WorkerAsync<br/>OutputCopy 线程
 
-    EC->>EX: execute_model(scheduler_output, non_block=True)
-    EX->>MQ: enqueue(("execute_model", ..., output_rank))
-    EX-->>EC: exec_future (入队 futures_queue)
+    EC->>EX: execute_model(<br/>scheduler_output,<br/>non_block=True)
+    EX->>MQ: enqueue(("execute_model",<br/>..., output_rank))
+    EX-->>EC: exec_future<br/>(入队 futures_queue)
 
     par 全员并行执行前向
-        MQ->>W0: dequeue() → execute_model() (跳过回传)
+        MQ->>W0: dequeue()<br/>→ execute_model()<br/>(跳过回传)
     and
-        MQ->>WO: dequeue() → execute_model()
-        WO->>EX: enqueue response (若需中间占位回复)
+        MQ->>WO: dequeue()<br/>→ execute_model()
+        WO->>EX: enqueue response<br/>(若需中间占位回复)
     end
 
-    EC->>EX: sample_tokens(grammar_output, non_block=True)
-    EX->>MQ: enqueue(("sample_tokens", ..., output_rank))
-    EX-->>EC: sample_future (入队 futures_queue)
+    EC->>EX: sample_tokens(<br/>grammar_output,<br/>non_block=True)
+    EX->>MQ: enqueue(("sample_tokens",<br/>..., output_rank))
+    EX-->>EC: sample_future<br/>(入队 futures_queue)
 
     par 全员并行执行采样步
-        MQ->>W0: dequeue() → sample_tokens() (跳过回传)
+        MQ->>W0: dequeue()<br/>→ sample_tokens()<br/>(跳过回传)
     and
-        MQ->>WO: dequeue() → sample_tokens()
-        WO->>AT: handle_output(AsyncModelRunnerOutput)
-        Note over WO: 主线程立即去消费下一条 RPC
-        AT->>AT: get_output() 等待 GPU→CPU 拷贝事件
-        AT->>EX: enqueue worker_response_mq[output_rank]
+        MQ->>WO: dequeue()<br/>→ sample_tokens()
+        WO->>AT: handle_output(<br/>AsyncModelRunnerOutput)
+        Note over WO: 主线程立即消费<br/>下一条 RPC
+        AT->>AT: get_output()<br/>等待 GPU→CPU<br/>拷贝事件
+        AT->>EX: enqueue<br/>worker_response_mq[output_rank]
     end
 
-    EC->>EX: sample_future.result() (按 FIFO 先排空更早 future)
+    EC->>EX: sample_future.result()<br/>(按 FIFO 排空更早 future)
     EX-->>EC: ModelRunnerOutput
 ```
 

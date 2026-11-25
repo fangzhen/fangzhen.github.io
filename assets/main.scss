@@ -349,6 +349,41 @@ pre:has(.language-mermaid) {
   }
 }
 
+.d2-placeholder {
+  display: none;
+}
+
+@media (scripting: enabled) {
+  .post-content pre.d2-pending {
+    display: grid;
+    place-items: center;
+    min-height: 8rem;
+    margin: 1.5em 0;
+    white-space: normal;
+    font: inherit;
+    font-size: 0.9em;
+
+    > .language-d2 {
+      display: none;
+    }
+
+    > .d2-placeholder {
+      display: block;
+    }
+  }
+}
+
+.d2-diagram {
+  margin: 1.5em 0;
+
+  img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+}
+
 .mermaid-preview {
   position: relative;
 }

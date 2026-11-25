@@ -116,6 +116,12 @@ Jekyll 的 Markdown 解析器（kramdown）先于客户端 MathJax 执行，行�
 - **表格分隔符（`|`）**：行内公式中的绝对值、范数或条件记号（如 `|a-b|`）会被解析为 Markdown 表格，导致该行被切碎为 `<td>` 单元格。行内公式一律使用 `\vert`、`\lvert ... \rvert`、`\mid`、`\Vert` 代替裸竖线 `|`（独立公式块 `$$...$$` 不受影响）。
 - **校验生成产物**：构建成功不代表公式已正确渲染。检查生成 HTML 中是否存在行内公式被切入 `<em>`、`<strong>` 或 `<td>` 标签，并验证 Mermaid 语法。
 
+## 图表选型
+
+- **Mermaid**：适合时序图、常规流程图和状态图。重点是交互顺序或流程逻辑时，优先用 Mermaid，便于随正文更新。
+- **D2**：适合系统架构图、组件关系图和分布式拓扑图。需要分组嵌套、网格排列或更细的布局与样式控制时，优先用 D2。
+- **静态 SVG**：适合已有的矢量图、需要精确控制位置和外观的示意图，以及无需浏览器脚本渲染的场景。将文件放在 `assets/static/` 下，在正文中用 Markdown 图片语法引用并填写替代文本。
+
 ## Mermaid 图表开发与校验指南
 
 站点通过 `mermaid.js` 客户端渲染 ```` ```mermaid ```` 代码块。
@@ -129,6 +135,7 @@ Jekyll 的 Markdown 解析器（kramdown）先于客户端 MathJax 执行，行�
    未加引号的括号会被解析器识别为节点类型声明并报错 `Syntax error in text`。
 2. **布局与字体大小建议**：
    - 正文中的 Mermaid 图表默认静态居中，小图保持自然尺寸、宽图等比缩小，长图完整展开；点击“调整图表”后原地拖拽、双击或通过按钮缩放，Ctrl/⌘ + 滚轮缩放，普通滚轮仍滚动文章。调整状态可拖动右上角手柄等比例改变显示区域及内部图形，允许超出正文宽度，放大后可覆盖右侧目录，但仍保持在窗口内，后文随高度自动下移；手柄支持方向键调整（Shift 加大步幅）及 Home 恢复正文宽度。工具栏支持完整显示、原始大小、恢复正文宽度与完成。完成或 Esc 停用交互但保留区域大小与当前视图，再次激活继续调整，各图状态独立，页面滚动不复位（不跨刷新保存）。渲染入口在 `_includes/header.html`，查看器逻辑在 `assets/mermaid-viewer.js`，样式在 `assets/main.scss`。
+   - 站点在 `_includes/header.html` 统一设置 Mermaid 默认值：时序图使用 `actorMargin: 16`、`diagramMarginX: 2`，流程图使用 `padding: 2`、`nodeSpacing: 4`。单张图有特殊布局需求时再覆盖。
    - 编写大型时序图或流程图时，建议适当分行（`<br/>`）控制单行消息长度，配合缩放交互可获得最佳阅读体验。
 
 ### 本地校验基础设施 (`tools/validate_mermaid.py`)
@@ -143,3 +150,16 @@ tools/validate_mermaid.py _notes/ _drafts/
 ```
 脚本利用 `agent-browser` 唤起无头浏览器环境并调用官方 `mermaid.parse()` 进行零误差语法检查。
 
+## D2 图表
+
+在文章中直接使用 `d2` 围栏代码块。`assets/d2-renderer.js` 仅在页面有 D2 图时加载 D2.js，在浏览器中编译并显示 SVG。加载期间显示占位，渲染失败或禁用脚本时显示源码。Jekyll 构建无需安装 D2。
+
+````markdown
+```d2
+文档 -> 发布
+```
+````
+
+网页和离线脚本共用 `assets/d2-defaults.d2` 中的主题、布局引擎、留白和样式。单张图按需覆盖默认设置，并在图内指定 `direction` 等布局属性。
+
+独立 `.d2` 文件可用 `tools/render_d2.sh path/to/diagram.d2` 离线生成同名 SVG（需要 PATH 上有 D2 CLI）。
