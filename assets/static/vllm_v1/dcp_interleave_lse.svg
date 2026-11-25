@@ -1,0 +1,212 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="510" viewBox="0 0 840 510">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .sec-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .sub-title { font-size: 12px; font-weight: 700; fill: #1e293b; }
+      .lbl { font-size: 11px; fill: #334155; }
+      .lbl-bold { font-size: 11px; font-weight: 700; }
+      .tiny { font-size: 10px; fill: #475569; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="509" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Decode Context Parallel（DCP）：虚拟块交错布局与在线 LSE 合并</text>
+  <text x="24" y="49" class="font subtitle">示例：单卡物理块长 B = 4、N_dcp = 2（虚拟块跨度 B_virt = 8）；下：各卡仅读本地 KV 分片，经 LSE 精确还原全局 Softmax</text>
+
+  <!-- ==================== TOP PANEL: Virtual Block -> Physical Interleaved Layout ==================== -->
+  <g transform="translate(20, 62)">
+    <rect x="0" y="0" width="800" height="220" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font sec-title">一、逻辑虚拟块映射到物理 KV 页的两种交错粒度（1 个逻辑块 = 8 个 Token）</text>
+
+    <!-- Unified Logical Virtual Block bar -->
+    <g transform="translate(16, 34)">
+      <text x="0" y="15" class="font tiny" font-weight="700" fill="#334155">Scheduler 逻辑虚拟块 0（所有 DCP rank 共享同一逻辑块号）:</text>
+      <g transform="translate(330, 0)">
+        <rect x="0" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="26" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t0</text>
+        <rect x="55" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="81" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t1</text>
+        <rect x="110" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="136" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t2</text>
+        <rect x="165" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="191" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t3</text>
+        <rect x="220" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="246" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t4</text>
+        <rect x="275" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="301" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t5</text>
+        <rect x="330" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="356" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t6</text>
+        <rect x="385" y="0" width="52" height="22" rx="3" fill="#f1f5f9" stroke="#64748b"/>
+        <text x="411" y="15" class="mono tiny" font-weight="700" fill="#0f172a" text-anchor="middle">t7</text>
+      </g>
+    </g>
+
+    <!-- Left sub-card: I = 1 (Token-level interleave) -->
+    <g transform="translate(16, 68)">
+      <rect x="0" y="0" width="376" height="138" rx="7" fill="#ffffff" stroke="#cbd5e1"/>
+      <text x="12" y="20" class="font sub-title">A. I = 1（默认，Token 级交错）</text>
+
+      <!-- Colored pattern preview -->
+      <g transform="translate(12, 30)">
+        <rect x="0" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="21" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t0</text>
+        <rect x="44" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="65" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t1</text>
+        <rect x="88" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="109" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t2</text>
+        <rect x="132" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="153" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t3</text>
+        <rect x="176" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="197" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t4</text>
+        <rect x="220" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="241" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t5</text>
+        <rect x="264" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="285" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t6</text>
+        <rect x="308" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="329" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t7</text>
+      </g>
+
+      <!-- Physical blocks -->
+      <text x="12" y="75" class="mono tiny" font-weight="700" fill="#1e40af">DCP R0 物理块 0:</text>
+      <g transform="translate(122, 61)">
+        <rect x="0" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="28" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t0</text>
+        <rect x="60" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="88" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t2</text>
+        <rect x="120" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="148" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t4</text>
+        <rect x="180" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="208" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t6</text>
+      </g>
+
+      <text x="12" y="103" class="mono tiny" font-weight="700" fill="#065f46">DCP R1 物理块 0:</text>
+      <g transform="translate(122, 89)">
+        <rect x="0" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="28" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t1</text>
+        <rect x="60" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="88" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t3</text>
+        <rect x="120" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="148" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t5</text>
+        <rect x="180" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="208" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t7</text>
+      </g>
+
+      <text x="12" y="128" class="font tiny">任意长度序列下，两卡本地 KV 长度差 ≤ 1，Decode 访存最均衡。</text>
+    </g>
+
+    <!-- Right sub-card: I = B = 4 (Block-level align) -->
+    <g transform="translate(408, 68)">
+      <rect x="0" y="0" width="376" height="138" rx="7" fill="#ffffff" stroke="#cbd5e1"/>
+      <text x="12" y="20" class="font sub-title">B. I = B = 4（块级对齐，NIXL 默认解析）</text>
+
+      <!-- Colored pattern preview -->
+      <g transform="translate(12, 30)">
+        <rect x="0" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="21" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t0</text>
+        <rect x="44" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="65" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t1</text>
+        <rect x="88" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="109" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t2</text>
+        <rect x="132" y="0" width="42" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="153" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t3</text>
+        <rect x="176" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="197" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t4</text>
+        <rect x="220" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="241" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t5</text>
+        <rect x="264" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="285" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t6</text>
+        <rect x="308" y="0" width="42" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="329" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t7</text>
+      </g>
+
+      <!-- Physical blocks -->
+      <text x="12" y="75" class="mono tiny" font-weight="700" fill="#1e40af">DCP R0 物理块 0:</text>
+      <g transform="translate(122, 61)">
+        <rect x="0" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="28" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t0</text>
+        <rect x="60" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="88" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t1</text>
+        <rect x="120" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="148" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t2</text>
+        <rect x="180" y="0" width="56" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="208" y="14" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">t3</text>
+      </g>
+
+      <text x="12" y="103" class="mono tiny" font-weight="700" fill="#065f46">DCP R1 物理块 0:</text>
+      <g transform="translate(122, 89)">
+        <rect x="0" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="28" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t4</text>
+        <rect x="60" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="88" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t5</text>
+        <rect x="120" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="148" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t6</text>
+        <rect x="180" y="0" width="56" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+        <text x="208" y="14" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">t7</text>
+      </g>
+
+      <text x="12" y="128" class="font tiny">单卡物理页内 token 连续，可直接对接 NixlConnector 块级传输。</text>
+    </g>
+  </g>
+
+  <!-- ==================== BOTTOM PANEL: Split Decode Attention + LSE Merge ==================== -->
+  <g transform="translate(20, 296)">
+    <rect x="0" y="0" width="800" height="198" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font sec-title">二、Decode 阶段分片注意力与 LogSumExp（LSE）精确合并</text>
+
+    <!-- Query Input -->
+    <rect x="16" y="66" width="86" height="68" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+    <text x="59" y="92" class="mono lbl-bold" fill="#0f172a" text-anchor="middle">Query q</text>
+    <text x="59" y="109" class="font tiny" text-anchor="middle">全组 Q 头</text>
+    <text x="59" y="123" class="font tiny" text-anchor="middle">(AG 或复制)</text>
+
+    <!-- Arrows to R0 and R1 -->
+    <path d="M 102 86 L 118 86 L 118 65 L 134 65" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+    <path d="M 102 114 L 118 114 L 118 135 L 134 135" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- DCP Rank 0 local attention -->
+    <rect x="138" y="38" width="234" height="54" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+    <text x="148" y="56" class="mono lbl-bold" fill="#1e40af">DCP Rank 0 局部注意力（仅读分片 S_0）</text>
+    <text x="148" y="74" class="mono tiny" fill="#1e40af">输出 O_0 | m_0 = log Σ_{j∈S_0} exp(s_j)</text>
+    <text x="148" y="86" class="font tiny" fill="#1d4ed8">（m_0 记录本地 Softmax 分母对数）</text>
+
+    <!-- DCP Rank 1 local attention -->
+    <rect x="138" y="108" width="234" height="54" rx="6" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="148" y="126" class="mono lbl-bold" fill="#065f46">DCP Rank 1 局部注意力（仅读分片 S_1）</text>
+    <text x="148" y="144" class="mono tiny" fill="#065f46">输出 O_1 | m_1 = log Σ_{j∈S_1} exp(s_j)</text>
+    <text x="148" y="156" class="font tiny" fill="#047857">（m_1 记录本地 Softmax 分母对数）</text>
+
+    <!-- Arrows to LSE merge box -->
+    <path d="M 372 65 L 392 65 L 392 88 L 406 88" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+    <path d="M 372 135 L 392 135 L 392 112 L 406 112" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- LSE Combine Box -->
+    <rect x="410" y="42" width="238" height="116" rx="7" fill="#e0e7ff" stroke="#4f46e5" stroke-width="1.6"/>
+    <text x="529" y="62" class="font lbl-bold" fill="#312e81" text-anchor="middle">在线 LSE 重标定与归约</text>
+    <line x1="424" y1="70" x2="634" y2="70" stroke="#a5b4fc"/>
+    <text x="424" y="89" class="mono tiny" font-weight="700" fill="#312e81">1. 全局对数分母: m = log(e^m_0 + e^m_1)</text>
+    <text x="424" y="109" class="mono tiny" font-weight="700" fill="#312e81">2. 真实占比权重: w_r = exp(m_r - m)</text>
+    <text x="424" y="129" class="mono tiny" font-weight="700" fill="#312e81">3. 精确合并输出: O = w_0·O_0 + w_1·O_1</text>
+    <text x="424" y="148" class="font tiny" fill="#4338ca">（自动满足 w_0 + w_1 = 1，数值稳定）</text>
+
+    <!-- Arrow to Final Output -->
+    <line x1="648" y1="100" x2="672" y2="100" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <!-- Final Output -->
+    <rect x="676" y="64" width="108" height="72" rx="6" fill="#ffffff" stroke="#0f172a" stroke-width="1.5"/>
+    <text x="730" y="88" class="mono lbl-bold" fill="#0f172a" text-anchor="middle">全局输出 O</text>
+    <text x="730" y="106" class="font tiny" text-anchor="middle">与单卡全量 KV</text>
+    <text x="730" y="122" class="font tiny" fill="#047857" font-weight="700" text-anchor="middle">数学完全等价</text>
+
+    <!-- Intuition takeaway -->
+    <text x="16" y="185" class="font tiny">直觉：各卡本地 Softmax 分母规模不同（e^m0 与 e^m1 随历史关键 token 分布差异很大），因此用 LSE 传递分母规模，按真实全局占比加权汇总。</text>
+  </g>
+</svg>

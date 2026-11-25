@@ -58,9 +58,19 @@ flowchart TB
     S1R4 -->|"ModelRunnerOutput"| Resp --> Exec
 ```
 
+进入通信底座与源码实现前，先将本文覆盖的五种单引擎并行机制放入同一坐标系：它们分别切分 Transformer 推理中的不同维度，对应解决不同的显存、算力或访存带宽瓶颈。
+
+| 并行机制 | 切分维度 | 主要缓解的瓶颈 | 核心通信代价 | 详述章节 |
+| --- | --- | --- | --- | --- |
+| **TP（张量并行）** | 层内权重宽度与注意力头 | 单卡权重显存与单步计算延迟 | 每层 2 次 `AllReduce`（低延迟高频） | 第三章 1 节 |
+| **SP（序列并行）** | 层间激活的 token 维（第 0 维） | Norm 与 MoE 路由入口的 $\text{TP}$ 倍冗余计算 | 用 `ReduceScatter + AllGather` 替代 `AllReduce` | 第三章 2 节 |
+| **PP（流水线并行）** | 模型层深（连续层分组） | 跨机低带宽与单机显存上限 | 段边界 P2P 传输 + 侧流广播采样结果 | 第三章 3 节 |
+| **PCP（Prefill 上下文并行）** | 超长 Prompt 的查询序列维 | 长上下文 Prefill 算力瓶颈（TTFT） | 每层 `AllGather` 汇总 latent KV，末段还原 hidden | 第四章 2 节 |
+| **DCP（Decode 上下文并行）** | 历史 KV Cache 的序列维 | 长上下文 Decode 显存容量与 HBM 访存带宽 | 每层 1–3 次集合通信（LSE 加权合并注意力） | 第四章 3 节 |
+
 全文使用两组具体拓扑建立直觉：
 - **主案例（8 卡模型并行）**：$\text{TP}=4, \text{PP}=2, \text{PCP}=1, \text{DCP}=1$，用于贯穿五维网格编号、Executor 指令下发、TP 算子切分以及 PP 异步流水线。
-- **上下文并行案例（4 卡）**：$\text{TP}=4, \text{PCP}=1, \text{DCP}=4$ 与 $\text{TP}=2, \text{PCP}=2, \text{DCP} \in \{1, 2, 4\}$，在第四章专门用于拆解 PCP 双块负载均衡、DCP 虚拟块交错存储与注意力结果合并（具体可用模型与后端约束在第四章逐一列出）。
+- **上下文并行案例（4 卡）**：$\text{TP}=4, \text{PCP}=1, \text{DCP}=4$ 与 $\text{TP}=2, \text{PCP}=2, \text{DCP} \in \lbrace 1, 2, 4 \rbrace$，在第四章专门用于拆解 PCP 双块负载均衡、DCP 虚拟块交错存储与注意力结果合并（具体可用模型与后端约束在第四章逐一列出）。
 
 ---
 
@@ -79,6 +89,8 @@ flowchart TB
   - **ReduceScatter**：先像 AllReduce 一样对所有卡的张量求和，再把结果均匀切成多份，每张卡只保留属于自己的那一份（等价于 AllReduce 后切片，但通信量与显存占用更低）；
   - **All-to-All**：每张卡把自己的数据按目标 rank 拆成若干块，与其他卡一对一互换，常用于转置并行维度（例如把“按词表切分”转为“按请求切分”，或把“按 KV 序列切分”转为“按注意力头切分”）。
 - **逻辑通信组与物理硬件拓扑解耦**：下文的五维网格决定的是**软件通信组的成员划分顺序**；逻辑编号相邻的 rank 是否真的落在同一台物理机的 NVLink 域内，仍取决于进程拉起方式、GPU 绑定顺序以及多机编排（如 Ray Placement Group 或节点内 rank 分配）。通信组轴序的意义在于：当按常规顺序逐节点填满 GPU 时，最内层轴自然优先落入同一节点内部。
+
+![四类核心集合通信原语]({{ '/assets/static/vllm_v1/collective_ops.svg' | relative_url }})
 
 ### 2. 五维 Rank 网格与通信组切片
 
@@ -119,6 +131,8 @@ all_ranks = torch.arange(world_size).reshape(
   - $\text{DCP}=2$ 时切出 `[0, 2]` 与 `[1, 3]`（与 `_PCP` 组一致）；
   - $\text{DCP}=4$ 时切出 `[0, 2, 1, 3]`，组内顺序依次遍历 `PCP`、再遍历 `TP`。
 
+![五维 Rank 网格与通信组切片示例]({{ '/assets/static/vllm_v1/rank_mesh_groups.svg' | relative_url }})
+
 ### 3. `GroupCoordinator` 双进程组与 `torch.compile` 自定义算子
 
 每个通信组在运行期封装为 `GroupCoordinator`（`vllm/distributed/parallel_state.py`），承担两项核心职责：
@@ -136,7 +150,7 @@ all_ranks = torch.arange(world_size).reshape(
 解码阶段单步激活张量往往只有数十 KiB 到数 MiB，处于延迟敏感区。`CudaCommunicator`（`vllm/distributed/device_communicators/cuda_communicator.py`）仅对 **`unique_name` 前缀精确为 `"tp"` 的组**开启低延迟 AllReduce 快速路径，按平台、互联条件与张量尺寸依次尝试：专用/对称内存路径（如 NCCL Symmetric Memory、FlashInfer AllReduce 或 ROCm 专用后端）→ vLLM 内置 `CustomAllreduce` → PyTorch `SymmMemCommunicator` → `PyNcclCommunicator`（经 `ctypes` 直接向当前 CUDA stream 投递 `ncclAllReduce`）→ `torch.distributed.all_reduce` 兜底。
 
 其中单机 NVLink 场景下的主力路径是 **`CustomAllreduce`**（`vllm/distributed/device_communicators/custom_all_reduce.py`），它通过 CUDA IPC 让各卡直接读写对端显存完成一步或两步归约：
-- **启用门槛**：运行期 `all_reduce` 支持 $\text{world\_size} \in \{2, 4, 6, 8\}$（16 卡路径仅限多节点 Blackwell MNNVL 的 `all_gather`/`reduce_scatter`）；超过 2 卡时要求节点内全互联（`is_fully_connected`），启动期通过真实子进程 IPC 读写测试（`gpu_p2p_access_check`）校验驱动可用性；张量需为 `fp32/fp16/bf16`、字节数 16 对齐、弱连续且不超过 `max_size`（默认 8 MiB）。
+- **启用门槛**：运行期 `all_reduce` 支持 $\text{world\_size} \in \lbrace 2, 4, 6, 8 \rbrace$（16 卡路径仅限多节点 Blackwell MNNVL 的 `all_gather`/`reduce_scatter`）；超过 2 卡时要求节点内全互联（`is_fully_connected`），启动期通过真实子进程 IPC 读写测试（`gpu_p2p_access_check`）校验驱动可用性；张量需为 `fp32/fp16/bf16`、字节数 16 对齐、弱连续且不超过 `max_size`（默认 8 MiB）。
 - **CUDA Graph 捕获与缓冲区注册闭环**：
   1. 捕获前 `parallel_state.graph_capture(device, stream)` 依次进入 `_TP`、`_PP`、`_DP` 上下文，`CustomAllreduce.capture()` 置位 `_IS_CAPTURING = True`；
   2. 捕获期间调用 `custom_all_reduce(input)` 时，直接登记 `input` 显存地址（默认 `registered=True`，跳过拷贝至临时中转区；启用 `use_cumem_cudagraph_pool=True` 时因 cuMem 内存池不支持 IPC 导出而退回中转区）；
@@ -280,86 +294,196 @@ sequenceDiagram
 
 ### 1. Tensor Parallel（TP）：层内切分、KV 头复制与分片采样
 
-#### （1）列并行与行并行配对
+#### 直观原理
 
-用一个 2 卡 MLP 线性投影对直观理解 TP 为何采用“列并行接行并行”：设输入激活 $X \in \mathbb{R}^{T \times d}$ 在两张卡上完整复制，第一层权重 $W_1 \in \mathbb{R}^{d \times 4d}$ 沿输出列切成两半 $[W_{1,0}, W_{1,1}]$（各为 $d \times 2d$），第二层权重 $W_2 \in \mathbb{R}^{4d \times d}$ 沿输入行切成上下两半 $[W_{2,0}; W_{2,1}]$（各为 $2d \times d$）：
-1. **列并行（无通信）**：Rank 0 计算 $Y_0 = \sigma(X W_{1,0}) \in \mathbb{R}^{T \times 2d}$，Rank 1 计算 $Y_1 = \sigma(X W_{1,1}) \in \mathbb{R}^{T \times 2d}$；逐元素激活函数 $\sigma$ 可直接在各自半宽切片上独立执行。
-2. **行并行（1 次 AllReduce）**：Rank 0 计算部分和 $Z_0 = Y_0 W_{2,0} \in \mathbb{R}^{T \times d}$，Rank 1 计算 $Z_1 = Y_1 W_{2,1} \in \mathbb{R}^{T \times d}$；末尾执行一次 `all_reduce` 得到 $Z = Z_0 + Z_1 = [Y_0, Y_1] W_2$，两张卡重新持有相同的完整输出，无缝衔接下一层。
+TP 将单个 Transformer 层内部的权重矩阵与注意力头按宽度均分到多张 GPU 上，各卡并行完成同一层前向计算，将单步权重显存与矩阵乘算力按卡数分摊以直接压低单步延迟。为将层内同步压到最低，TP 把相邻的两个线性变换设计为**“列并行接行并行”**：前一层按输出列竖切、各卡在半宽中间结果上独立执行逐元素激活函数或局部注意力；后一层按输入行横切、各自算出部分和，末尾仅通过 **1 次 `AllReduce`** 即可汇总出与单卡完全一致的完整输出。在 GQA 架构中，当 TP 卡数超过 KV 头总数时，相邻 TP 卡共享同一份 KV 头权重与物理 KV Cache 副本。
 
-在典型的稠密 Transformer 块（1 个 Attention + 1 个列/行配对 MLP）中，这种配对把每层 TP 集合通信控制在 **2 次 `all_reduce`**（`vllm/model_executor/layers/linear.py`）：
-- **Attention 子块**：`QKVParallelLinear`（`ColumnParallelLinear` 子类）按注意力头切分输出维度，各 rank 独立执行局部 Attention；随后的 `RowParallelLinear`（`o_proj`）按输入维度切分并在末尾触发第 1 次 `tensor_model_parallel_all_reduce`。
-- **MLP 子块**：`MergedColumnParallelLinear`（`gate_up_proj`）按中间隐藏维切分并局部执行门控激活；随后的 `RowParallelLinear`（`down_proj`）触发第 2 次 `all_reduce`。
-- **Bias 防重复累加**：`RowParallelLinear` 仅在 `tp_rank == 0` 时将偏置并入 GEMM，其余 rank 跳过偏置，避免 AllReduce 后偏置被重复相加 $\text{TP}$ 次。
+![Tensor Parallel 层内列/行切分与 GQA KV 头复制]({{ '/assets/static/vllm_v1/tp_column_row_gqa.svg' | relative_url }})
 
-#### （2）GQA / MQA 下的 KV 头复制边界
+#### 数学原理
 
-在分组查询注意力（GQA）中，查询头数 $H_q$ 通常大于键值头数 $H_{\text{kv}}$：
-- 当 $\text{TP} \le H_{\text{kv}}$ 时，每张卡分得 $H_{\text{kv}} / \text{TP}$ 个互不重复的 KV 头（当 $\text{TP} = H_{\text{kv}}$ 时每卡恰好 1 个头，复制倍数为 1）；
-- 当 **$\text{TP} > H_{\text{kv}}$** 时，`QKVParallelLinear` 将每卡设为 `num_kv_heads = 1`，并设定复制倍数 `num_kv_head_replicas = TP // total_num_kv_heads`（$> 1$）。权重加载期按 `shard_rank = tp_rank // num_kv_head_replicas` 映射，每组相邻的 `num_kv_head_replicas` 张 TP 卡持有相同的 KV 投影权重与物理 KV Cache 副本。
-- 该复制倍数经 `kv_cache_groups_tp_replicas()`（详见[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)）透传给外部 KV Connector，以便 PD 分离在支持的兼容布局下避免对同一副本做冗余传输。
+设层输入激活 $X \in \mathbb{R}^{T \times d}$ 在 $P$ 张卡上完整复制，第一层权重 $W_1 \in \mathbb{R}^{d \times D}$ 沿输出列切分为 $[W_{1,0}, \dots, W_{1,P-1}]$（每片 $d \times (D/P)$），第二层权重 $W_2 \in \mathbb{R}^{D \times d}$ 沿输入行切分为 $[W_{2,0}; \dots; W_{2,P-1}]$（每片 $(D/P) \times d$），偏置为 $b \in \mathbb{R}^d$。
 
-#### （3）词表并行与分片采样（Batch-Sharded Sampling）
+**列并行与逐元素激活可交换**：逐元素激活函数 $\sigma$ 独立作用于各列，各 rank 无须通信即可并行算出各自切片 $Y_r = \sigma(X W_{1,r})$：
 
-- **词表嵌入与 LM Head**（`vllm/model_executor/layers/vocab_parallel_embedding.py`）：`VocabParallelEmbedding` 将基础词表与 LoRA 扩展词表各自按 64 对齐后沿词表行切分，查表时对越界 token ID 掩码清零，再经一次 `all_reduce` 汇总。`ParallelLMHead` 沿词表列切分输出；常规路径下，`LogitsProcessor._get_logits()` 局部算出 `[num_logits, vocab_shard]` 后通过 `all_gather` 拼出完整词表 logits，再由各 TP rank 重复执行相同的采样逻辑。
-- **可选分片采样（`enable_batch_sharded_sampling`）**：面对超大词表、高并发批次或开销较大的语法掩码/logprobs 计算时，V2 `GPUModelRunner` 对实现了 `compute_logits_local` 的模型（如 Llama、Qwen3.5、GPT-OSS）支持按请求分摊采样（`vllm/v1/worker/gpu/sample/batch_shard.py`）：
-  1. **零通信归属规划**：`BatchSharder` 按持久槽位号 `owner = req_state_idx % tp_size` 确定每个请求的唯一归属 rank，Triton 核 `_build_shard_plan_kernel` 在本地生成按归属排序的索引；
-  2. **All-to-All 转置并行维度**：各 rank 局部计算 `compute_logits_local` 得到 `[total_logits, vocab_shard]`，再通过一次 `torch.distributed.all_to_all_single` 转置，使每个 rank 仅拿到己方负责请求的完整词表 `[num_local_logits, full_vocab]`；
-  3. **分摊采样与结果回拼**：各 rank 只对归属请求执行掩码与采样，最后经 `tensor_model_parallel_all_gather` 还原全局批次顺序。
+$$
+Y = \sigma(X W_1) = \bigl[\sigma(X W_{1,0}),\, \dots,\, \sigma(X W_{1,P-1})\bigr] = [Y_0,\, \dots,\, Y_{P-1}].
+$$
+
+**行并行部分和与偏置单点累加**：按分块矩阵乘法展开内积维度 $D$，并将偏置 $b$ 仅并入 rank $0$ 的局部求和，末尾执行 1 次 `AllReduce(SUM)` 即得精确输出：
+
+$$
+Z = Y W_2 + b = \underbrace{(Y_0 W_{2,0} + b)}_{Z_0} + \sum_{r=1}^{P-1} \underbrace{Y_r W_{2,r}}_{Z_r}.
+$$
+
+**多头注意力头间独立与 GQA 复制关系**：注意力各查询头 $h \in \lbrace 0, \dots, H_q - 1 \rbrace$ 独立计算各自输出，各卡分配 $H_q / P$ 个查询头并在输出投影 $W^O = [W_0^O; \dots; W_{P-1}^O]$ 处经 1 次 `AllReduce` 汇总：
+
+$$
+\mathrm{head}_h = \operatorname{Attn}\!\bigl(X W_h^Q,\; X W_{g(h)}^K,\; X W_{g(h)}^V\bigr), \qquad
+O = \sum_{r=0}^{P-1} \mathrm{Head}_r W_r^O.
+$$
+
+当 GQA 的 KV 头数满足 $P > H_{\mathrm{kv}}$ 时，复制倍数为 $R = P / H_{\mathrm{kv}}$，rank $r$ 加载第 $\lfloor r / R \rfloor$ 组 KV 投影权重与缓存副本。
+
+<details markdown="1">
+<summary>算例：2 卡 TP 下的分块矩阵乘与 Bias 防重复累加</summary>
+
+取 $T=1, d=2, D=4, P=2$，激活函数 $\sigma = \mathrm{ReLU}$，输入 $X = [1,\; 2]$，偏置 $b = [0.5,\; -0.5]$，完整权重与按列/按行切分结果如下（Rank 0 负责偏置 $b$，Rank 1 跳过偏置）：
+
+$$
+W_1 = \begin{bmatrix} 1 & -1 & 2 & 0 \\ 0 & 1 & -1 & 1 \end{bmatrix} = [W_{1,0},\; W_{1,1}], \qquad
+W_2 = \begin{bmatrix} 1 & 0 \\ 2 & 1 \\ -1 & 3 \\ 1 & 2 \end{bmatrix} = \begin{bmatrix} W_{2,0} \\ W_{2,1} \end{bmatrix},
+$$
+
+$$
+W_{1,0} = \begin{bmatrix} 1 & -1 \\ 0 & 1 \end{bmatrix},\;
+W_{2,0} = \begin{bmatrix} 1 & 0 \\ 2 & 1 \end{bmatrix} \quad (\text{Rank 0}); \qquad
+W_{1,1} = \begin{bmatrix} 2 & 0 \\ -1 & 1 \end{bmatrix},\;
+W_{2,1} = \begin{bmatrix} -1 & 3 \\ 1 & 2 \end{bmatrix} \quad (\text{Rank 1}).
+$$
+
+1. **列并行与局部激活（零通信）**：
+   - Rank 0：$X W_{1,0} = [1,\; 1] \xrightarrow{\mathrm{ReLU}} Y_0 = [1,\; 1]$；
+   - Rank 1：$X W_{1,1} = [0,\; 2] \xrightarrow{\mathrm{ReLU}} Y_1 = [0,\; 2]$；
+   - 拼接结果 $[Y_0,\; Y_1] = [1,\; 1,\; 0,\; 2]$ 与单卡 $\mathrm{ReLU}(X W_1)$ 完全一致。
+2. **行并行部分和与 `AllReduce` 汇总**：
+   - Rank 0：$Z_0 = Y_0 W_{2,0} + b = [3,\; 1] + [0.5,\; -0.5] = [3.5,\; 0.5]$；
+   - Rank 1：$Z_1 = Y_1 W_{2,1} = [2,\; 4]$；
+   - 执行 1 次 `AllReduce(SUM)` 得到 $Z = Z_0 + Z_1 = [5.5,\; 4.5]$。
+3. **单卡基准核对**：$Y W_2 + b = [1,\; 1,\; 0,\; 2] W_2 + [0.5,\; -0.5] = [5,\; 5] + [0.5,\; -0.5] = [5.5,\; 4.5]$，两卡输出与单卡完全等价；若 Rank 1 也叠加 $b$，规约结果将多计一次偏置变为 $[6.0,\; 4.0]$。
+
+</details>
+
+#### vLLM V1 工程实现
+
+- **列并行与行并行配对（每层 2 次 `all_reduce`）**：在典型稠密 Transformer 块中，`vllm/model_executor/layers/linear.py` 将通信控制在每层 2 次：
+  - **Attention 子块**：`QKVParallelLinear`（`ColumnParallelLinear` 子类）按注意力头切分输出维度，各 rank 独立执行局部 Attention；随后的 `RowParallelLinear`（`o_proj`）按输入维度切分并在末尾触发第 1 次 `tensor_model_parallel_all_reduce`。
+  - **MLP 子块**：`MergedColumnParallelLinear`（`gate_up_proj`）按中间隐藏维切分并局部执行门控激活；随后的 `RowParallelLinear`（`down_proj`）触发第 2 次 `all_reduce`。
+  - **Bias 单点累加**：`RowParallelLinear` 仅在 `tp_rank == 0` 时将偏置并入 GEMM，其余 rank 跳过偏置。
+- **GQA / MQA 下的 KV 头复制边界**：
+  - 当 $\text{TP} \le H_{\mathrm{kv}}$ 时，每张卡分得 $H_{\mathrm{kv}} / \text{TP}$ 个互不重复的 KV 头（当 $\text{TP} = H_{\mathrm{kv}}$ 时每卡恰好 1 个头，复制倍数为 1）；
+  - 当 $\text{TP} > H_{\mathrm{kv}}$ 时，`QKVParallelLinear` 将每卡设为 `num_kv_heads = 1`，并设定复制倍数 `num_kv_head_replicas = TP // total_num_kv_heads`（$> 1$）。权重加载期按 `shard_rank = tp_rank // num_kv_head_replicas` 映射，每组相邻的 `num_kv_head_replicas` 张 TP 卡持有相同的 KV 投影权重与物理 KV Cache 副本；
+  - 该复制倍数经 `kv_cache_groups_tp_replicas()`（详见[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)）透传给外部 KV Connector，以便 PD 分离在兼容布局下跳过同一副本的冗余传输。
+- **词表并行与分片采样（Batch-Sharded Sampling）**：
+  - **词表嵌入与 LM Head**（`vllm/model_executor/layers/vocab_parallel_embedding.py`）：`VocabParallelEmbedding` 将基础词表与 LoRA 扩展词表各自按 64 对齐后沿词表行切分，查表时对越界 token ID 掩码清零，再经一次 `all_reduce` 汇总。`ParallelLMHead` 沿词表列切分输出；常规路径下，`LogitsProcessor._get_logits()` 局部算出 `[num_logits, vocab_shard]` 后通过 `all_gather` 拼出完整词表 logits，再由各 TP rank 执行采样逻辑。
+  - **可选分片采样（`enable_batch_sharded_sampling`）**：面对超大词表、高并发批次或开销较大的语法掩码/logprobs 计算时，V2 `GPUModelRunner` 对实现了 `compute_logits_local` 的模型（如 Llama、Qwen3.5、GPT-OSS）支持按请求分摊采样（`vllm/v1/worker/gpu/sample/batch_shard.py`）：
+    1. **零通信归属规划**：`BatchSharder` 按持久槽位号 `owner = req_state_idx % tp_size` 确定每个请求的唯一归属 rank，Triton 核 `_build_shard_plan_kernel` 在本地生成按归属排序的索引；
+    2. **All-to-All 转置并行维度**：各 rank 局部计算 `compute_logits_local` 得到 `[total_logits, vocab_shard]`，再通过一次 `torch.distributed.all_to_all_single` 转置，使每个 rank 仅拿到己方负责请求的完整词表 `[num_local_logits, full_vocab]`；
+    3. **分摊采样与结果回拼**：各 rank 只对归属请求执行掩码与采样，最后经 `tensor_model_parallel_all_gather` 还原全局批次顺序。
 
 ### 2. Sequence Parallel（SP）：token 维分片与 MoE 桥接接口
 
-所谓 **Sequence Parallel（SP）**，是在原本各 TP rank 持有完全相同 `[T, d]` 激活的位置（如 LayerNorm、残差连接或跨引擎专家路由入口），把激活沿 **token 维（第 0 维）** 均分给各个 TP rank，每张卡只保存和处理 `[T / TP, d]` 切片，避免多张 TP 卡重复计算或重复路由相同的 token。
+#### 直观原理
 
-在基线 `0c81a0371` 中，`vllm/compilation/passes/` 针对 TP 的编译期优化是 `AllReduceFusionPass`（将 `all_reduce` 与随后的 `RMSNorm` 融合以减少显存往返），尚未提供通用编译期 SP Pass。当前 SP 以**模型显式接入原语**形式服务两类场景：
+纯 TP 在每次 `AllReduce` 结束后，所有 TP rank 都会持有一份完全相同的 `[T, d]` 激活。紧随其后的 LayerNorm、残差连接或跨引擎 MoE 路由入口因此在 $\text{TP}$ 张卡上重复执行 $\text{TP}$ 次，甚至将同一批 token 重复发送到专家网络。**Sequence Parallel（SP）** 在这些区间沿 **token 维（第 0 维）** 均分激活：用 `ReduceScatter` 替代 `AllReduce`，使每张卡只保留 `[T / TP, d]` 互不重复的 token 切片并局部完成 Norm 与 MoE 路由，在进入下一层 Attention 前再经 `AllGather` 拼回完整 `[T, d]`。由于 `ReduceScatter + AllGather` 的总通信量与单次 `AllReduce` 持平，SP 在保持通信总量不变的前提下省去了 $1 - 1/\text{TP}$ 的冗余计算与重复路由开销。
 
-1. **TP 到 MoE EP 的接口桥接（`ParallelConfig.use_sequence_parallel_moe`）**：在同时启用 `enable_expert_parallel`、$\text{TP}>1$、$\text{DP}>1$，且模型实现与 All-to-All 后端均支持该路径时激活。以 `DeepseekV2DecoderLayer` 为例：
-   - Attention 层设 `reduce_results=False`，跳过末尾 `all_reduce`，改为 `tensor_model_parallel_reduce_scatter(..., dim=0)`（残差流经 `sequence_parallel_chunk` 切片），把激活按 token 维切分到各 TP rank；
-   - 各 rank 局部执行 `post_attention_layernorm` 与 `mlp(..., already_sequence_parallel=True)`，向 EP 专家网络送入互不重复的 token 切片；
-   - MoE 结束后在进入下一层 Attention 前通过 `tensor_model_parallel_all_gather(..., dim=0)` 恢复全量 token。其端到端路由收益与 4 卡张量追踪见[大规模 MoE 篇第二章]({% link _drafts/vllm_v1_distributed_moe.md %}#moe-ep-sp)。
-2. **模型专用 HyperConnection SP（`enable_hc_sp`）**：针对具备高开销残差流变换的特定架构（如 Qwen4Exp，要求 $\text{TP}>1, \text{PP}=1$）沿序列维分摊 HyperConnection 计算。
+![Sequence Parallel 与纯 TP 激活张量形态对照]({{ '/assets/static/vllm_v1/sp_vs_tp_activations.svg' | relative_url }})
 
-### 3. Pipeline Parallel（PP）：层切分与中间张量 P2P 传输
+#### 数学原理
 
-当单机显存不足以存放完整权重，或跨机互联带宽不足以承载跨机 TP 时，Pipeline Parallel 将模型按层纵向切分到多个 stage。
+**逐 token 算子的切分等价性**：LayerNorm、RMSNorm、残差加法及 MoE 门控路由均沿序列维逐 token 独立运算。将激活矩阵沿第 $0$ 维均分为 $P$ 份 $X = [X_0; \dots; X_{P-1}]$（每份 $X_r \in \mathbb{R}^{(T/P) \times d}$）后，每张卡在该区间承担的计算量与激活显存均降至纯 TP 的 $1/P$：
 
-#### （1）层分配策略与 `PPMissingLayer` 占位
+$$
+f\bigl([X_0;\, \dots;\, X_{P-1}]\bigr) = \bigl[f(X_0);\, \dots;\, f(X_{P-1})\bigr].
+$$
 
-- **`get_pp_indices(num_hidden_layers, pp_rank, pp_size)`**（`vllm/distributed/utils.py`）：支持通过环境变量 `VLLM_PP_LAYER_PARTITION` 自定义各 stage 层数；默认策略为均分并将余数 $r = L \bmod \text{PP}$ 从倒数第二段往前分配（`partitions[-2], partitions[-3], ...`，在 $\text{PP} \ge 2$ 时优先避开承载 `LM Head` 的末级与承载 `Embedding` 的首级），平衡各段显存占用。
-- **`make_layers()` 与 `PPMissingLayer`**（`vllm/model_executor/models/utils.py`）：每个 stage 构造完整长度的 `nn.ModuleList`，非本级 `[start_layer, end_layer)` 区间填入轻量级占位模块 `PPMissingLayer`（继承自 `nn.Identity`）。这样所有实际层的权重路径编号与原始检查点保持一致，权重加载器直接跳过缺失槽位，前向循环仅迭代 `islice(self.layers, start_layer, end_layer)`。
+**通信量等价分解**：对字节量为 $M$ 的张量，Ring `AllReduce` 在通信量上等价于一次 `ReduceScatter` 与一次 `AllGather` 之和：
 
-#### （2）`IntermediateTensors` 异步懒等待与 TP 切片优化
+$$
+V_{\mathrm{AR}}(M) = 2\frac{P - 1}{P} M = \underbrace{\frac{P - 1}{P} M}_{V_{\mathrm{RS}}(M)} + \underbrace{\frac{P - 1}{P} M}_{V_{\mathrm{AG}}(M)}.
+$$
 
-相邻 stage 之间通过 `IntermediateTensors` 字典（常规含 `hidden_states` 与 `residual`，特定投机解码如 EAGLE3 时附带辅助隐藏状态）接力，Worker 侧（`vllm/v1/worker/gpu_worker.py`）包含三项核心优化：
+SP 将 `AllReduce` 拆分为首尾两次通信，把逐 token 区间嵌入中间，实现通信总量守恒的同时将冗余算力与重复 MoE 路由流压缩为 $1/P$。
 
-1. **固定地址缓冲支持 CUDA Graph**：非首级 rank 在 `load_model()` 阶段按 `max_num_tokens` 预分配持久化 `self.intermediate_tensors`；运行期将收到的张量拷入该固定地址，使各 PP stage 能够稳定捕获与回放 CUDA Graph。
-2. **异步收发与懒等待（`AsyncIntermediateTensors`）**：`Worker.execute_model()` 在进入 `model_runner` 前先调用 `get_pp_group().irecv_tensor_dict(all_gather_group=get_tp_group())` 发起非阻塞接收并包装为 `AsyncIntermediateTensors`，直到 `model_runner` 完成本步输入元数据准备、首次访问 `.tensors` 时才触发 `wait_for_comm()`，让跨级 P2P 传输与主机准备阶段重叠；发送端调用 `isend_tensor_dict`，在下一步 `execute_model()` 入口等待前一步 `_pp_send_work` 完成以保护发送缓冲。
-3. **TP 切片传输优化**：在同组 TP rank 持有相同激活的前提下，传入 `all_gather_group=get_tp_group()` 后，凡满足 `tensor.numel() % tp_size == 0`（且未被 `all_gather_tensors` 关闭）的张量，发送端每个 TP rank 仅发送 `reshape(tp_size, -1)[tp_rank]` 这 $1/\text{TP}$ 切片，将跨级 P2P 流量压降为 $1/\text{TP}$；接收端收到切片后再在节点内经 `tp_group.all_gather` 拼回完整张量。不满足整除条件的张量则自动回退为完整发送。
+<details markdown="1">
+<summary>算例：4 卡 SP 下的张量形状演变与通信量核算</summary>
 
-### 4. V1 流水线重叠：`step_with_batch_queue()` 与 `PPHandler`
+设 $P = 4$，批次含 $T = 8$ 个 token、隐藏维 $d = 4$、精度 `fp16`（单元素 2 B），则完整激活体积 $M = 8 \times 4 \times 2 = 64\text{ B}$：
 
-自回归解码中，单条请求需要拿到第 $t$ 步采样结果才能启动第 $t+1$ 步。若 `EngineCore` 每步都同步等末级 stage 返回后再调度下一步，同一时刻只有 1 个 stage 在计算，其余 $\text{PP}-1$ 个 stage 全部空转。vLLM V1 通过**控制面多批次在途队列（`batch_queue`）**与**数据面 GPU 侧令牌回传（`PPHandler`）**大幅压缩流水线气泡。
+1. **Attention 行并行末尾（`reduce_results=False`）**：4 张卡各持有完整形状 `[8, 4]` 的局部部分和 $Z_0, Z_1, Z_2, Z_3$。
+2. **`ReduceScatter(dim=0)` 切分**：4 卡求和并沿第 0 维均分，Rank $r$ 仅保留第 $[2r,\; 2r+1]$ 号 token 的精确结果，形状变为 **`[2, 4]`**；单卡通信量为 $\frac{4 - 1}{4} \times 64 = 48\text{ B}$。
+3. **局部 Norm / 残差 / MoE 路由**：残差流同步按 token 切片为 `[2, 4]`，每卡仅对己方 2 个 token 执行 RMSNorm 与 MoE 分发。全组累计执行 $4 \times 2 = 8$ 次 token 路由（纯 TP 为 $4 \times 8 = 32$ 次），省去 $75\%$ 冗余计算与重复专家分发流量。
+4. **`AllGather(dim=0)` 复原**：进入下一层 Attention 前，4 卡收集各自的 `[2, 4]` 输出拼回完整的 **`[8, 4]`** 激活；单卡通信量为 $\frac{4 - 1}{4} \times 64 = 48\text{ B}$。
+5. **总通信量核对**：SP 单卡总通信量为 $48 + 48 = 96\text{ B}$，与纯 TP 执行 1 次 `AllReduce`（$2 \times \frac{3}{4} \times 64 = 96\text{ B}$）完全相等。
 
-#### （1）控制面：`step_with_batch_queue()` 与防重调度错拍
+</details>
 
-`vllm_config.max_concurrent_batches` 决定允许同时在途的调度批次数：
-- 同步 PP（`async_scheduling=False`）：`batch_queue_size = pp_size`；
-- 异步 PP（`async_scheduling=True`，仅 V2 `GPUModelRunner` 支持）：`batch_queue_size = pp_size + 1`（额外 1 槽用于掩盖 CPU 调度与 GPU 执行的异步重叠）。
+#### vLLM V1 工程实现
 
-当 `batch_queue_size > 1` 时，`EngineCore` 切入 `step_with_batch_queue()`（`vllm/v1/engine/core.py`）：
-1. **填满在途队列**：队列未满且存在可调度请求时，连续调用 `scheduler.schedule()`，以 `non_block=True` 发出 `execute_model` 与 `sample_tokens`（若结构化输出语法依赖前步采样结果，则延迟到弹出最老批次后再发 `sample_tokens`），将 `(future, scheduler_output, exec_future)` 压入 `batch_queue` 左侧；队列尚未填满时直接返回 `(None, model_executed)`，继续塞入下一批。
-2. **满队定稿最老批次**：队列达到 `batch_queue_size`（或暂无新批可调）时，从右侧弹出最老批次，等待 `future.result()` 并执行 `scheduler.update_from_output()`。
+在基线 `0c81a0371` 中，`vllm/compilation/passes/` 针对 TP 的编译期优化是 `AllReduceFusionPass`（将 `all_reduce` 与随后的 `RMSNorm` 融合以减少显存往返）；通用编译期 SP Pass 尚未引入，当前 SP 以**模型显式接入原语**形式服务两类场景：
 
-为防止**同一请求在采样完成前被重复塞进相邻在途批次**，`Scheduler` 在同步与异步模式下采取不同约束：
-- **同步 PP**：`_update_after_schedule()` 推进 `num_computed_tokens` 与 `num_in_flight_tokens`，而 `num_output_placeholders == 0`。对 Decode 或 Prefill 末块，在 `update_from_output()` 追回新 token 前，剩余待算 token 为 0，调度器自然跳过该请求，挑选其他请求填充剩余 $\text{PP}-1$ 个微批；Prefill 中间块仍有剩余 prompt token，可连续流水进入后续批次。
-- **异步 PP（`AsyncScheduler`）**：因为异步调度预先递增 `num_output_placeholders`，调度器显式写入错拍步号：
-  ```python
-  request.next_decode_eligible_step = self.current_step + pp_size
-  ```
-  后续调度检查 `current_step < request.next_decode_eligible_step` 即跳过该请求，保证同一 Decode 请求每隔 $\text{PP}$ 步才再次入队，与数据面 `PPHandler` 的环形接收深度严格对齐。
+- **TP 到 MoE EP 的接口桥接（`ParallelConfig.use_sequence_parallel_moe`）**：在同时启用 `enable_expert_parallel`、$\text{TP}>1$、$\text{DP}>1$，且模型实现与 All-to-All 后端均支持该路径时激活。以 `DeepseekV2DecoderLayer` 为例：
+  1. Attention 层设 `reduce_results=False`，跳过末尾 `all_reduce`，改为 `tensor_model_parallel_reduce_scatter(..., dim=0)`（残差流经 `sequence_parallel_chunk` 切片），把激活按 token 维切分到各 TP rank；
+  2. 各 rank 局部执行 `post_attention_layernorm` 与 `mlp(..., already_sequence_parallel=True)`，向 EP 专家网络送入互不重复的 token 切片；
+  3. MoE 结束后在进入下一层 Attention 前通过 `tensor_model_parallel_all_gather(..., dim=0)` 恢复全量 token。其端到端路由收益与 4 卡张量追踪见[大规模 MoE 篇第二章]({% link _drafts/vllm_v1_distributed_moe.md %}#moe-ep-sp)。
+- **模型专用 HyperConnection SP（`enable_hc_sp`）**：针对具备高开销残差流变换的特定架构（如 Qwen4Exp，要求 $\text{TP}>1, \text{PP}=1$）沿序列维分摊 HyperConnection 计算。
 
-#### （2）数据面：`PPHandler` 侧流异步回传采样与草稿
+### 3. Pipeline Parallel（PP）：层切分与异步流水线
 
-异步 PP 下，第 $T+\text{PP}$ 步的 `SchedulerOutput` 下发时，CPU 尚未从末级 stage 取回第 $T$ 步的真实采样结果。`PPHandler`（`vllm/v1/worker/gpu/pp_utils.py`）直接在 GPU 侧完成“末级采样 → 回传前序 stage → 写回占位符”闭环：
+#### 直观原理
+
+当单机显存容纳不下完整权重，或跨机互联带宽不足以承载每层高频 TP 集合通信时，Pipeline Parallel 沿网络深度将连续的 Transformer 层纵向切分到 $P$ 个 stage。前序 stage 算完本段所有层后，仅需在段边界经一次点对点（P2P）传输把中间激活交给下一段，大幅降低对跨节点带宽的依赖。
+
+然而自回归解码存在严格的步间依赖——单条请求必须拿到第 $t$ 步的采样结果，才能启动第 $t+1$ 步的前向计算。若 `EngineCore` 每步同步等待末级返回后再调度下一步，同一时刻仅有 1 个 stage 在计算，其余 $P - 1$ 个 stage 全部空转。vLLM V1 通过**多批交错流水**化解气泡：控制面用 `batch_queue` 维持多个互不依赖的在途微批使所有 stage 持续满载，数据面由 `PPHandler` 在独立侧流上把末级采出的 token 异步广播回前序 stage，使同一请求每隔 $P$ 步重入 Stage 0 时恰好就绪最新采样结果。
+
+![Pipeline Parallel 单批气泡与 V1 多批流水线甘特图]({{ '/assets/static/vllm_v1/pp_pipeline_gantt.svg' | relative_url }})
+
+#### 数学原理
+
+设模型层均匀切分到 $P$ 个 stage，单批在每段的执行时长近似相等。
+
+**流水线气泡率与稳态并发度**：当流水线中保持 $M$ 个互不依赖的在途微批（$1 \le M \le P$）时，稳态下各 stage 的空闲气泡占比为：
+
+$$
+\rho_{\mathrm{bubble}}(M, P) = 1 - \frac{M}{P}.
+$$
+
+单批串行（$M = 1$）时气泡率为 $1 - 1/P$（$P = 2$ 时达 $50\%$，$P = 4$ 时达 $75\%$）；当并发批次数达到 $M \ge P$ 时，稳态气泡率归零。
+
+**异步调度缓冲与自回归重入步距**：同步 PP 取 $M = P$；开启异步调度（`async_scheduling=True`）时为掩盖 CPU 调度与 GPU 执行延迟，在途上限增至 $M = P + 1$。单条 Decode 请求在第 $t$ 步从 Stage 0 发出后需穿过全部 $P$ 段并完成末级采样，因此下一轮合法重入步号与侧流待收环形队列深度严格满足：
+
+$$
+t_{\mathrm{next}} = t + P \quad (\Delta\mathrm{step} = P), \qquad D_{\mathrm{ring}} = P.
+$$
+
+**跨级 P2P 的 TP 切片降流**：对总元素数可被 $\text{TP}$ 整除的段边界激活张量（字节量 $S_{\mathrm{act}}$），借助节点内同组 TP 激活对称性按 rank 发送 $1/\text{TP}$ 切片并在接收端本地 `AllGather`，跨级单链路 P2P 流量从 $S_{\mathrm{act}}$ 压降至 $S_{\mathrm{act}} / \text{TP}$。
+
+<details markdown="1">
+<summary>算例：PP=2 异步流水线在 Step 0–3 的微批交错与状态对齐</summary>
+
+取 $P = 2$、开启 `async_scheduling=True`，则 `batch_queue_size` $= P + 1 = 3$，Stage 0 侧流 `PendingRecv` 环形深度 $D_{\mathrm{ring}} = P = 2$。假设有两组独立的 Decode 请求批次 A 与 B，前 4 个调度步的协同轨迹如下：
+
+| 调度步 | `AsyncScheduler` 调度与错拍 | `batch_queue`（左入右出，上限 3） | Stage 0（前序 + `PPHandler`） | Stage 1（末级 + 侧流广播） |
+| --- | --- | --- | --- | --- |
+| **Step 0** | 调度 **A**，设 `A.next = 0 + 2 = 2` | 入队 → `[A]`（未满，直接返回） | 前向 A → P2P 发往 S1；侧流挂起 `recv(A)`，环形队列 `[A]` | 收 A → 前向并采样 `A_tok` → 侧流广播 `A_tok` |
+| **Step 1** | 跳过 A（`1 < 2`）；调度 **B**，设 `B.next = 1 + 2 = 3` | 入队 → `[B, A]`（未满，直接返回） | 前向 B（与 `A_tok` 广播并行）→ P2P 发往 S1；挂起 `recv(B)`，环形队列 `[A, B]` | 收 B → 前向并采样 `B_tok` → 侧流广播 `B_tok` |
+| **Step 2** | `2 >= 2`，调度 **A'**（第 2 轮），设 `A.next = 4` | 入队 `[A', B, A]` 满队 → 弹出 **A**，CPU 侧回收 `A.future` 并更新状态，余 `[A', B]` | 入口弹出队头 `A`，校验代际号，`wait_event(A)` 写入真实 `A_tok` → 前向 A'；挂起 `recv(A')`，环形队列 `[B, A']` | 收 A' → 前向并采样 `A'_tok` → 侧流广播 `A'_tok` |
+| **Step 3** | `3 >= 3`，调度 **B'**（第 2 轮），设 `B.next = 5` | 入队 `[B', A', B]` 满队 → 弹出 **B**，CPU 侧回收 `B.future` 并更新状态，余 `[B', A']` | 入口弹出队头 `B`，写入真实 `B_tok` → 前向 B'；挂起 `recv(B')`，环形队列 `[A', B']` | 收 B' → 前向并采样 `B'_tok` → 侧流广播 `B'_tok` |
+
+Step 2 下发 A' 时，CPU 尚未完成 Step 0 批次 A 的 `update_from_output()`，但 GPU 侧 Stage 0 在 Step 2 入口恰好从深度为 2 的环形队列弹出 `A` 并通过 CUDA Event 完成 `A_tok` 写回；两个微批即可让 `PP = 2` 异步流水线持续满载且不产生数据冒险。
+
+</details>
+
+#### vLLM V1 工程实现
+
+**层分配策略与 `PPMissingLayer` 占位**
+
+- `get_pp_indices(num_hidden_layers, pp_rank, pp_size)`（`vllm/distributed/utils.py`）支持通过环境变量 `VLLM_PP_LAYER_PARTITION` 自定义各 stage 层数；默认策略为均分并将余数 $r = L \bmod \text{PP}$ 从倒数第二段往前分配（`partitions[-2], partitions[-3], ...`，在 $\text{PP} \ge 2$ 时避开承载 `LM Head` 的末级与承载 `Embedding` 的首级），平衡各段显存占用。
+- `make_layers()`（`vllm/model_executor/models/utils.py`）为每个 stage 构造完整长度的 `nn.ModuleList`，非本级 `[start_layer, end_layer)` 区间填入轻量级占位模块 `PPMissingLayer`（继承自 `nn.Identity`）。所有实际层的权重路径编号与原始检查点保持一致，权重加载器直接跳过缺失槽位，前向循环仅迭代 `islice(self.layers, start_layer, end_layer)`。
+
+**`IntermediateTensors` 异步懒等待与 TP 切片优化**（`vllm/v1/worker/gpu_worker.py`）
+
+- **固定地址缓冲支持 CUDA Graph**：相邻 stage 通过 `IntermediateTensors` 字典（常规含 `hidden_states` 与 `residual`，特定投机解码如 EAGLE3 时附带辅助隐藏状态）接力；非首级 rank 在 `load_model()` 阶段按 `max_num_tokens` 预分配持久化 `self.intermediate_tensors`，运行期将收到张量拷入该固定地址以支持稳定捕获与回放 CUDA Graph。
+- **异步收发与懒等待（`AsyncIntermediateTensors`）**：`Worker.execute_model()` 在进入 `model_runner` 前先调用 `get_pp_group().irecv_tensor_dict(all_gather_group=get_tp_group())` 发起非阻塞接收并包装为 `AsyncIntermediateTensors`，直到 `model_runner` 完成本步输入元数据准备、首次访问 `.tensors` 时才触发 `wait_for_comm()`，让跨级 P2P 传输与主机准备阶段重叠；发送端调用 `isend_tensor_dict`，在下一步 `execute_model()` 入口等待前一步 `_pp_send_work` 完成以保护发送缓冲。
+- **TP 切片传输优化**：在同组 TP rank 持有相同激活的前提下，传入 `all_gather_group=get_tp_group()` 后，凡满足 `tensor.numel() % tp_size == 0`（且未被 `all_gather_tensors` 关闭）的张量，发送端每个 TP rank 仅发送 `reshape(tp_size, -1)[tp_rank]` 这 $1/\text{TP}$ 切片；接收端收到后再在节点内经 `tp_group.all_gather` 拼回完整张量。不满足整除条件的张量自动回退为完整发送。
+
+**控制面：`step_with_batch_queue()` 与防重调度错拍**（`vllm/v1/engine/core.py`）
+
+- `vllm_config.max_concurrent_batches` 决定允许同时在途的调度批次数：同步 PP（`async_scheduling=False`）下 `batch_queue_size = pp_size`；异步 PP（`async_scheduling=True`，仅 V2 `GPUModelRunner` 支持）下 `batch_queue_size = pp_size + 1`。
+- 当 `batch_queue_size > 1` 时，`EngineCore` 切入 `step_with_batch_queue()`：队列未满且存在可调度请求时，连续调用 `scheduler.schedule()` 并以 `non_block=True` 发出 `execute_model` 与 `sample_tokens`（若结构化输出语法依赖前步采样结果，则延迟到弹出最老批次后再发 `sample_tokens`），将 `(future, scheduler_output, exec_future)` 压入 `batch_queue` 左侧；达到 `batch_queue_size`（或暂无新批可调）时，从右侧弹出最老批次，等待 `future.result()` 并执行 `scheduler.update_from_output()`。
+- **防重调度错拍**：同步 PP 依靠 `_update_after_schedule()` 推进 `num_computed_tokens` 与 `num_in_flight_tokens` 且 `num_output_placeholders == 0`，使 Decode 或 Prefill 末块在回收新 token 前剩余待算 token 为 0 而被自动跳过（Prefill 中间块仍可连续流水）；异步 PP（`AsyncScheduler`）预先递增 `num_output_placeholders`，并显式写入 `request.next_decode_eligible_step = self.current_step + pp_size`，在 `current_step < request.next_decode_eligible_step` 时跳过该请求，与数据面环形接收深度严格对齐。
+
+**数据面：`PPHandler` 侧流异步回传采样与草稿**（`vllm/v1/worker/gpu/pp_utils.py`）
 
 ```mermaid
 sequenceDiagram
@@ -385,10 +509,11 @@ sequenceDiagram
     end
 ```
 
-`PPHandler` 的四项设计确保回传稳定且与前向计算重叠：
-1. **兄弟通信组与独立侧流**：经 `get_pp_group().make_sibling_device_group("pp_broadcast")` 建立独立 NCCL 通信器，并在专用 `broadcast_stream` 上收发，避免反向广播与前向 `IntermediateTensors` P2P 通信互相阻塞。
+`PPHandler` 通过四项设计保障侧流回传稳定且与前向计算重叠：
+
+1. **兄弟通信组与独立侧流**：经 `get_pp_group().make_sibling_device_group("pp_broadcast")` 建立独立 NCCL 通信器，并在专用 `broadcast_stream` 上收发，隔离反向广播与前向 `IntermediateTensors` P2P 通信。
 2. **深度 `pp_size` 的 `PendingRecv` 环形队列**：非末级 rank 在第 $T$ 步 `sample_tokens()` 中，仅为需要采样的批次（`compute_need_sampled_mask` 过滤掉非末段 Prefill）在侧流挂起 `torch.distributed.broadcast` 并记录 CUDA Event 至队尾；$\text{PP}$ 步后，在第 $T+\text{PP}$ 步 `execute_model()` 入口从队头弹出，通过 `main_stream.wait_event(slot.event)` 完成 GPU 侧同步，由 `postprocess_sampled()` 将真实采样 token、拒绝统计修正后的 `num_computed_tokens` 与投机草稿写回 `req_states`。
-3. **代际计数器防槽位复用污染（`req_idx_gen_np`）**：在 $T$ 到 $T+\text{PP}$ 步之间，请求可能已中止、抢占或完成，其 `req_idx` 槽位可能已被新请求复用。`PPHandler` 挂起接收时快照 `gen_at_receive_np`，释放槽位时递增 `req_idx_gen_np[req_idx]`；消费时一旦代际号不匹配，直接将对应行置 `idx_mapping = -1` 跳过写回。
+3. **代际计数器防槽位复用污染（`req_idx_gen_np`）**：在 $T$ 到 $T+\text{PP}$ 步之间，请求可能中止、抢占或完成并导致 `req_idx` 槽位被新请求复用。`PPHandler` 挂起接收时快照 `gen_at_receive_np`，释放槽位时递增 `req_idx_gen_np[req_idx]`；消费时若代际号不匹配，则将对应行置 `idx_mapping = -1` 跳过写回。
 4. **中间 stage 辅助隐藏状态中继（`relay_aux_hidden_states`）**：启用 EAGLE3 等需要浅层特征的投机解码时，中间 PP stage 自动将上游收到的辅助隐藏状态键合并进本级输出字典，沿前向 P2P 链路传递到末级 stage 供 speculator 消费。
 
 ---
@@ -413,27 +538,60 @@ vLLM V1 针对这两个阶段分别设计了 **PCP（Prefill Context Parallel）
 
 `ParallelConfig._validate_parallel_config()` 规定三轴配置的合法拓扑约束：
 - 当 $\text{PCP} = 1$ 时，要求 $\text{TP} \bmod \text{DCP} = 0$（DCP 复用 TP 组内相邻卡）；
-- 当 $\text{PCP} > 1$ 时，要求 $\text{DCP} \in \{1, \text{PCP}, \text{TP} \times \text{PCP}\}$。
+- 当 $\text{PCP} > 1$ 时，要求 $\text{DCP} \in \lbrace 1, \text{PCP}, \text{TP} \times \text{PCP} \rbrace$。
 
 需要强调的是，拓扑配置公式通过并不代表任意模型都能开启 PCP 或 PCP+DCP；实际可用组合由 `PCPManager.validate_config()` 在启动期按模型类型、稀疏 MLA 属性、投机解码类型与 CUDA Graph 模式（PCP 仅支持 decode-only 全图或分段图）逐项把关。
 
 ### 2. PCP（Prefill Context Parallel）：双块交错切分与全收集写缓存
 
+#### 直观原理
+
+在因果掩码下，第 $q$ 个查询 token 仅关注 $k \le q$ 的前序键，注意力计算区域呈下三角形态。若将长度 $L$ 的超长 Prompt 顺序均匀切成 $P$ 份发给 $P$ 张卡（以 $P = 4$ 为例），四张卡承担的有效计算面积之比为 $1 : 3 : 5 : 7$——末号卡承担了 $44\%$ 的计算量，前序卡算完后只能同步等待。将序列改切为 $2P$ 块并首尾对称配对（DualChunkSwap）后，小三角与大梯形互补，每张卡的因果注意力计算面积严格对齐为 $1 : 1 : 1 : 1$。同时，针对推理期 MLA 压缩后的极小 latent KV，各 rank 局部投影后经一次 `AllGather` 补齐缓存即可独立算完本卡查询段，跳过复杂的 Ring Attention 流水接力。
+
+![PCP 因果注意力负载不均与 DualChunkSwap 均衡]({{ '/assets/static/vllm_v1/pcp_dual_chunk_swap.svg' | relative_url }})
+
+#### 数学原理
+
+设 Prompt 长度为 $L$，均匀划分为 $K$ 个长度为 $c = L / K$ 的连续块（实际按 $c = \lceil L / K \rceil$ 向上取整）。第 $i$ 块（$i \in \lbrace 0, \dots, K - 1 \rbrace$）包含位置 $q \in [ic,\; (i+1)c - 1]$，其因果注意力查询-键计算对数满足：
+
+$$
+W_i = \sum_{q=ic}^{(i+1)c - 1} (q + 1) = c^2 i + \frac{c(c + 1)}{2} \approx \frac{c^2}{2}(2i + 1).
+$$
+
+- **顺序切分（$K = P$）**：rank $r$ 仅承担块 $r$，最重卡（$r = P - 1$）与最轻卡（$r = 0$）的计算量之比趋近 $(2P - 1) : 1$。
+- **DualChunkSwap 对称切分（$K = 2P$）**：rank $r \in \lbrace 0, \dots, P - 1 \rbrace$ 领取首尾配对的块 $(r,\; 2P - 1 - r)$，其总计算对数为：
+
+$$
+W_r + W_{2P - 1 - r} = c^2(2P - 1) + c(c + 1) = 2 P c^2 + c = \frac{L(L + 1)}{2P}.
+$$
+
+右端与卡号 $r$ 无关，所有 $P$ 张卡严格均分总工作量，且 $P$ 卡求和精确守恒为单卡总对数 $\frac{L(L + 1)}{2}$。
+
+<details markdown="1">
+<summary>算例：L=8000、P=4 下 DualChunkSwap 的分片、计算量与还原链路</summary>
+
+取 $L = 8000, P = 4$，DualChunkSwap 将序列切成 $2P = 8$ 块 $C_0 \dots C_7$，每块长 $c = 1000$：
+
+| PCP Rank | 分配块对与 token 区间 | 两块因果注意力对数 $W_r + W_{7-r}$ | 单卡合计 |
+| --- | --- | --- | --- |
+| Rank 0 | $C_0\;[0, 1000) + C_7\;[7000, 8000)$ | $500{,}500 + 7{,}500{,}500$ | $8{,}001{,}000$ |
+| Rank 1 | $C_1\;[1000, 2000) + C_6\;[6000, 7000)$ | $1{,}500{,}500 + 6{,}500{,}500$ | $8{,}001{,}000$ |
+| Rank 2 | $C_2\;[2000, 3000) + C_5\;[5000, 6000)$ | $2{,}500{,}500 + 5{,}500{,}500$ | $8{,}001{,}000$ |
+| Rank 3 | $C_3\;[3000, 4000) + C_4\;[4000, 5000)$ | $3{,}500{,}500 + 4{,}500{,}500$ | $8{,}001{,}000$ |
+
+四张卡各自精确承担 $8{,}001{,}000$ 对（总和 $32{,}004{,}000 = \frac{8000 \times 8001}{2}$）；对比 $K = 4$ 顺序切分（每块 $2000$ token），Rank 0 仅需 $2{,}001{,}000$ 对而 Rank 3 高达 $14{,}001{,}000$ 对，倾斜近 $7$ 倍。
+
+在单次 Prefill 前向中，该算例按四步完成切分与聚合：
+1. **分片**：`partition_batch()` 将 8000 个 token 均分给 4 卡，每卡仅输入 2000 个 token（如 Rank 0 为 $[C_0,\; C_7]$）。
+2. **局部投影与 `AllGather` 写缓存**：每卡仅对己方 2000 个 token 做 Q 与 latent KV 投影，再经 `pcp_group.all_gather` 拼出全部 8000 个 latent KV（排列为 $[C_0, C_7, C_1, C_6, C_2, C_5, C_3, C_4]$），按 `gathered_kv_slot_mappings` 写回逻辑位置 $0 \dots 7999$ 的 KV Cache。
+3. **局部因果注意力**：各卡基于完整缓存独立计算己方两块（例如 Rank 0 分别以 `num_computed=0` 计算 $C_0$、以 `num_computed=7000` 计算 $C_7$）。
+4. **顺序还原**：所有层结束后，`restore_for_sampling()` 经 `pcp_group.all_gather(hidden)` 收集 4 卡输出，并按 `_hidden_restore_idx` 重排回精确的 $[C_0, C_1, \dots, C_7]$ 顺序进入 LM Head 与采样。
+
+</details>
+
+#### vLLM V1 工程实现
+
 PCP 的切分、映射与还原逻辑全部收口在 Worker 侧的 `PCPManager`（`vllm/v1/worker/gpu/pcp_manager.py`），向上对 `Scheduler` 与 `KVCacheManager` 保持透明。
-
-#### （1）因果注意力负载均衡：双块交错切分（DualChunkSwap）
-
-在因果掩码下，位置靠后的 token 需关注全部前序 token，计算量随位置线性增加。若将长度 $L$ 的 Prefill 序列顺序切成 $P$ 份发给 $P$ 个 rank，末号 rank 的算力开销会远大于首号 rank。
-
-`PCPManager._iter_rank_chunks()` 采用对称双块配对：
-- 将查询长度 $L$ 切分为 $2P$ 个块，块长 `chunk_size = ceil(L / (2 * P))`；
-- 每个 rank $r \in [0, P - 1]$ 领取首尾对称的两块 `(r, 2P - 1 - r)`。
-
-以 $P = 4$（8 块 $C_0 \dots C_7$）为例，Rank 0 至 Rank 3 依次负责 $(C_0, C_7)$、$(C_1, C_6)$、$(C_2, C_5)$ 与 $(C_3, C_4)$，每卡承担的块索引之和均为 $7$，有效均衡各卡的因果注意力计算量。开启 DCP 时，若短 Prefill 导致末尾块为空（`(2P - 1) * chunk_size >= L`），则退化为全员复制处理该短请求（`replicated_requests`）。
-
-#### （2）全链路协同与 AllGather 写缓存
-
-面向推理期 MLA（压缩后的 latent KV 维度远小于标准 MHA 的完整 K/V），vLLM V1 的 PCP 跳过复杂的 Ring Attention，采用**切分计算 + 全收集 latent 写缓存**路径：
 
 ```mermaid
 flowchart LR
@@ -445,44 +603,85 @@ flowchart LR
     Restore --> Sample["还原全局批次<br/>进入 LM Head 与采样"]
 ```
 
-关键协同点如下：
-1. **局部批次重构与索引缓存**：`partition_batch()` 按“Decode 在前、Prefill 在后”重排局部 token 并填充至各 rank 最大 token 数 `padded_num_tokens`，同时生成三个索引张量：`_padded_gather_idx`（全收集空间到全局 token 映射）、`_hidden_restore_idx`（采样前还原全局顺序）与 `_gathered_kv_write_mask`（标记有效写槽；复制请求仅 rank 0 为 `True`，防止重复写入）。
-2. **AllGather 写入与复用分块上下文注意力**：进入 MLA 注意力前，`maybe_gather_mla_latent_cache_inputs()`（`vllm/v1/attention/ops/pcp.py`）沿 `pcp_group` 对 `kv_c_normed` 和 `k_pe` 执行 `all_gather`，各 rank 按 `gathered_kv_slot_mappings`（非归属槽位填 `PAD_SLOT_ID = -1`）写入本地 KV Cache。随后每个局部段只需以自身起始位置作为 `num_computed_tokens_np`，即可直接复用现有的分块上下文注意力路径完成计算。
-3. **Decode 阶段的行为分叉**：
-   - **纯 PCP（$\text{PCP} > 1, \text{DCP} = 1$）**：`pcp_shard_decode_requests = True`。由于每个 PCP rank 都持有完整 KV 副本，Decode 请求按紧凑序号 `decode_ordinal % P` 轮询分摊给单个归属 rank 计算，再在 `update_kv_cache` 中将所有 token（Decode + Prefill）一并 AllGather 写入，维持各卡 KV 副本一致。
-   - **PCP + DCP（$\text{PCP} > 1, \text{DCP} > 1$）**：`pcp_shard_decode_requests = False`。此时 KV Cache 按 DCP 切分，所有参与 rank 共同执行 Decode 请求；`update_kv_cache` 仅对 Prefill 段执行 `pcp_group.all_gather`，Decode 段留在本地按 DCP 归属槽位写入。
+- **双块切分与短请求退化**：`PCPManager._iter_rank_chunks()` 按 `chunk_size = ceil(L / (2 * P))` 为 rank $r$ 分配对称块对 `(r, 2P - 1 - r)`。开启 DCP 时，若短 Prefill 导致末尾块为空（`(2P - 1) * chunk_size >= L`），则退化为全员复制处理该短请求（`replicated_requests`）。
+- **局部批次重构与索引缓存**：`partition_batch()` 按“Decode 在前、Prefill 在后”重排局部 token 并填充至各 rank 最大 token 数 `padded_num_tokens`，同时生成三个索引张量：`_padded_gather_idx`（全收集空间到全局 token 映射）、`_hidden_restore_idx`（采样前还原全局顺序）与 `_gathered_kv_write_mask`（标记有效写槽；复制请求仅 rank 0 为 `True`，防止重复写入）。
+- **AllGather 写入与复用分块上下文注意力**：进入 MLA 注意力前，`maybe_gather_mla_latent_cache_inputs()`（`vllm/v1/attention/ops/pcp.py`）沿 `pcp_group` 对 `kv_c_normed` 和 `k_pe` 执行 `all_gather`，各 rank 按 `gathered_kv_slot_mappings`（非归属槽位填 `PAD_SLOT_ID = -1`）写入本地 KV Cache。随后每个局部段只需以自身起始位置作为 `num_computed_tokens_np`，即可直接复用现有的分块上下文注意力路径完成计算。
+- **Decode 阶段的行为分叉**：
+  - **纯 PCP（$\text{PCP} > 1, \text{DCP} = 1$）**：`pcp_shard_decode_requests = True`。由于每个 PCP rank 都持有完整 KV 副本，Decode 请求按紧凑序号 `decode_ordinal % P` 轮询分摊给单个归属 rank 计算，再在 `update_kv_cache` 中将所有 token（Decode + Prefill）一并 AllGather 写入，维持各卡 KV 副本一致。
+  - **PCP + DCP（$\text{PCP} > 1, \text{DCP} > 1$）**：`pcp_shard_decode_requests = False`。此时 KV Cache 按 DCP 切分，所有参与 rank 共同执行 Decode 请求；`update_kv_cache` 仅对 Prefill 段执行 `pcp_group.all_gather`，Decode 段留在本地按 DCP 归属槽位写入。
 
 ### 3. DCP（Decode Context Parallel）：虚拟块映射与低集合通信合并
 
-#### （1）控制面虚拟块扩张、交错槽位与 NIXL 本地配置对齐
+#### 直观原理
 
-[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)已以 $B=16, N_{\mathrm{dcp}}=2, I=4$ 的数值例说明了控制面块跨度与交错排布。将控制面与 Worker 数据面合起来看，整条映射链路的职责清晰分层：
+超长上下文 Decode 每步都要读取全部历史 KV Cache，单卡显存容量与 HBM 带宽会迅速饱和。DCP 将同一序列的历史 KV 沿序列维交错分散到 $N_{\mathrm{dcp}}$ 张卡上，同时解决两个核心问题：
+1. **统一编址（虚拟块交错）**：控制面把每张卡上的物理块打包成跨度扩大 $N_{\mathrm{dcp}}$ 倍的逻辑虚拟块，让 `Scheduler` 继续维护单一块表；数据面再按交错粒度 $I$ 把 token 映射到归属卡的物理页（$I = 1$ 逐 token 交错以极致均衡访存，$I = B$ 按块连续以对齐外部块级传输）。
+2. **精确合并（在线 LSE 归约）**：每张卡仅读取本地 KV 分片 $S_r$，算出局部注意力输出 $O_r$；因为各卡本地 Softmax 的分母规模 $e^{m_r}$ 随关键 token 分布差异很大，合并时随输出一并传递局部对数和指数 $m_r = \mathrm{LSE}_r$，按真实分母占比 $\exp(m_r - m)$ 加权求和，得到与单卡全量 KV 数学完全等价的结果。
 
-- **控制面（统一逻辑块号）**：对 `dcp_sharded=True` 的缓存组，`resolve_dcp_kv_block_size()` 将每个逻辑块号在 `Scheduler` 与 `KVCacheManager` 中的逻辑跨度扩大为 $B_{\mathrm{virt}} = B \cdot N_{\mathrm{dcp}}$（$B$ 为单卡物理 `block_size`，$N_{\mathrm{dcp}}$ 为 `dcp_world_size`）。所有 DCP rank 共享同一份块表编号，单卡物理页仍按 $B$ 分配。
-- **Worker 数据面（交错归属与本地长度）**：给定交错粒度 $I = \text{cp\_kv\_cache\_interleave\_size}$（满足 $I \le B$ 且 $B \bmod I = 0$），全局位置 $p$ 在 `_COMPUTE_SLOT_MAPPING_KERNEL`（`vllm/v1/worker/gpu/block_table.py`）中按如下规则映射：
-  - 虚拟块下标 $k = \lfloor p / (B \cdot N_{\mathrm{dcp}}) \rfloor$，块内虚拟偏移 $v = p \bmod (B \cdot N_{\mathrm{dcp}})$；
-  - 归属 rank 为 $\lfloor v / I \rfloor \bmod N_{\mathrm{dcp}}$；归属本 rank 时写入物理偏移 $\lfloor v / (I \cdot N_{\mathrm{dcp}}) \rfloor \cdot I + (v \bmod I)$，非归属 rank 置 `PAD_SLOT_ID = -1` 跳过；
-  - 长度 $L$ 的序列在 `dcp_rank` $r$ 上实际持有的本地 KV 长度由 `_dcp_local_seq_lens_kernel`（`vllm/v1/worker/gpu/cp_utils.py`）算出：
+![DCP 虚拟块交错布局与在线 LSE 合并]({{ '/assets/static/vllm_v1/dcp_interleave_lse.svg' | relative_url }})
+
+#### 数学原理
+
+**虚拟块交错映射与本地长度闭式**：设单卡物理块大小为 $B$、DCP 组大小为 $N_{\mathrm{dcp}}$、交错粒度为 $I$（满足 $I \le B$ 且 $B \bmod I = 0$）。控制面逻辑虚拟块跨度为 $B_{\mathrm{virt}} = B \cdot N_{\mathrm{dcp}}$。对全局位置 $p$，记虚拟块下标 $k = \lfloor p / B_{\mathrm{virt}} \rfloor$、块内虚拟偏移 $v = p \bmod B_{\mathrm{virt}}$，其归属 rank $r(p)$、本地物理块内偏移 $u(p)$，以及长度为 $L$ 的序列在 rank $r$ 上的本地 KV 长度满足：
 
 $$
-L_{\mathrm{local}}(r) = \left\lfloor \frac{L}{N_{\mathrm{dcp}} \cdot I} \right\rfloor \cdot I + \operatorname{clip}\!\left(\left(L \bmod (N_{\mathrm{dcp}} \cdot I)\right) - r \cdot I,\; 0,\; I\right).
+r(p) = \left\lfloor \frac{v}{I} \right\rfloor \bmod N_{\mathrm{dcp}}, \qquad
+u(p) = \left\lfloor \frac{v}{I \cdot N_{\mathrm{dcp}}} \right\rfloor \cdot I + (v \bmod I),
 $$
 
-- **两种典型交错粒度与 NIXL 自动配置解析**：
-  - **$I = 1$（默认，Token 级交错）**：第 $i$ 个 token 归属 rank $i \bmod N_{\mathrm{dcp}}$，任意两张卡的本地 KV 长度差不超过 $1$，Decode 访存最均衡；
-  - **$I = B$（块级对齐）**：先写满 `(rank 0, block j)` 再写 `(rank 1, block j)`。当实例启用 `NixlConnector` 且用户未显式指定 `--cp-kv-cache-interleave-size` 时，`VllmConfig.adjust_dcp_kv_cache_interleave_size()`（`vllm/config/vllm.py`）会在本实例 Profiling 前自动把 $I$ 解析为各缓存组物理 `block_size` 的最小值，使 DCP 物理页与 NIXL 块级传输直接对齐。该逻辑属于满足条件时的**单实例本地配置解析**，而非 P/D 池之间的在线协商。
+$$
+L_{\mathrm{local}}(r) = \left\lfloor \frac{L}{N_{\mathrm{dcp}} \cdot I} \right\rfloor \cdot I + \operatorname{clip}\!\left(\bigl(L \bmod (N_{\mathrm{dcp}} \cdot I)\bigr) - r \cdot I,\; 0,\; I\right).
+$$
 
-#### （2）在线 LogSumExp 合并原理与 MLA 通信路径
-
-Decode 阶段，每个 DCP rank $r$ 只持有序列的部分历史 KV，无法直接对局部输出做简单平均。设 rank $r$ 针对完整查询头集合在本地 KV 分片 $S_r$ 上算出的局部注意力输出为 $O_r$、局部对数和指数为 $m_r$（空分片取 $-\infty$），则全局对数和指数 $m$ 与精确全局输出 $O$ 满足：
+**在线 LogSumExp（LSE）精确归约推导**：将历史键全集 $S$ 按 DCP 划分为互不相交的分片 $S_0, \dots, S_{N_{\mathrm{dcp}}-1}$，记缩放点积打分为 $s_j = q^\top k_j / \sqrt{d_k}$。rank $r$ 在本地分片 $S_r$ 上算出局部对数和指数 $m_r$（空分片取 $-\infty$）与局部输出 $O_r$：
 
 $$
 m_r = \mathrm{LSE}_r = \log \sum_{j \in S_r} e^{s_j}, \qquad
-m = \log \sum_{r=0}^{N_{\mathrm{dcp}}-1} e^{m_r}, \qquad
-O = \sum_{r=0}^{N_{\mathrm{dcp}}-1} \exp(m_r - m)\, O_r.
+O_r = \frac{\sum_{j \in S_r} e^{s_j} v_j}{\sum_{j \in S_r} e^{s_j}} = e^{-m_r} \sum_{j \in S_r} e^{s_j} v_j
+\implies \sum_{j \in S_r} e^{s_j} v_j = e^{m_r} O_r.
 $$
 
-以 **代表性 MLA 模型、`PCP = 1`** 的 Decode 路径（`vllm/v1/attention/ops/dcp.py` 与 `vllm/model_executor/layers/attention/mla_attention.py`）为例，围绕上述公式有两条核心通信后端及一项权重复制优化，每层集合通信次数可从 **3 次压减至 1 次**：
+记全局对数和指数 $m = \log \sum_{j \in S} e^{s_j} = \log \sum_{r=0}^{N_{\mathrm{dcp}}-1} e^{m_r}$，对各分片未归一化分子求和并除以全局分母 $e^m$，即得精确全局注意力输出：
+
+$$
+O = e^{-m} \sum_{r=0}^{N_{\mathrm{dcp}}-1} \sum_{j \in S_r} e^{s_j} v_j = \sum_{r=0}^{N_{\mathrm{dcp}}-1} \exp(m_r - m)\, O_r.
+$$
+
+由于恒有 $m_r \le m$，指数差 $m_r - m \le 0$ 保证所有重标定权重 $\exp(m_r - m) \in (0, 1]$ 且和为 $1$，规避数值上溢。
+
+<details markdown="1">
+<summary>算例：2 卡 DCP 下的局部 Softmax 分母差异与 LSE 精确合并</summary>
+
+设 $N_{\mathrm{dcp}} = 2$、交错粒度 $I = 1$、历史序列长度 $L = 4$，4 个历史键的注意力打分 $s_j$ 与值向量 $v_j$ 如下：
+
+- $j = 0$（偶数位，归属 Rank 0）：$s_0 = 0\; (e^{s_0} = 1)$，$v_0 = [4,\; 0]$；
+- $j = 1$（奇数位，归属 Rank 1）：$s_1 = \ln 3\; (e^{s_1} = 3)$，$v_1 = [0,\; 4]$；
+- $j = 2$（偶数位，归属 Rank 0）：$s_2 = 0\; (e^{s_2} = 1)$，$v_2 = [8,\; 0]$；
+- $j = 3$（奇数位，归属 Rank 1）：$s_3 = \ln 5\; (e^{s_3} = 5)$，$v_3 = [0,\; 12]$。
+
+1. **各卡局部注意力计算**：
+   - **Rank 0**（$S_0 = \lbrace 0, 2 \rbrace$，$L_{\mathrm{local}}(0) = 2$）：局部分母 $e^{s_0} + e^{s_2} = 2$，得 $m_0 = \ln 2 \approx 0.693$，局部输出 $O_0 = \frac{1 \cdot [4, 0] + 1 \cdot [8, 0]}{2} = [6,\; 0]$。
+   - **Rank 1**（$S_1 = \lbrace 1, 3 \rbrace$，$L_{\mathrm{local}}(1) = 2$）：局部分母 $e^{s_1} + e^{s_3} = 8$，得 $m_1 = \ln 8 \approx 2.079$，局部输出 $O_1 = \frac{3 \cdot [0, 4] + 5 \cdot [0, 12]}{8} = [0,\; 9]$。
+   - 若直接平均 $\frac{1}{2}(O_0 + O_1) = [3.0,\; 4.5]$，会忽略 Rank 1 实际承载了 $80\%$ 的全局注意力权重。
+2. **在线 LSE 加权合并**：
+   - 全局 LSE：$m = \ln(e^{m_0} + e^{m_1}) = \ln(2 + 8) = \ln 10 \approx 2.303$；
+   - 重标定权重：$\exp(m_0 - m) = \frac{2}{10} = 0.2$，$\exp(m_1 - m) = \frac{8}{10} = 0.8$；
+   - 合并输出：$O = 0.2 \cdot [6,\; 0] + 0.8 \cdot [0,\; 9] = [1.2,\; 7.2]$。
+3. **单卡全局 Softmax 核对**：全局分母为 $1 + 3 + 1 + 5 = 10$，全局输出 $O_{\mathrm{global}} = \frac{1 \cdot [4, 0] + 3 \cdot [0, 4] + 1 \cdot [8, 0] + 5 \cdot [0, 12]}{10} = \frac{[12,\; 72]}{10} = [1.2,\; 7.2]$，与 LSE 合并结果完全一致。
+
+</details>
+
+#### vLLM V1 工程实现
+
+**控制面虚拟块扩张、交错槽位与 NIXL 本地配置对齐**（[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)已以 $B=16, N_{\mathrm{dcp}}=2, I=4$ 数值例展开控制面块跨度）
+
+- **控制面（统一逻辑块号）**：对 `dcp_sharded=True` 的缓存组，`resolve_dcp_kv_block_size()` 将每个逻辑块号在 `Scheduler` 与 `KVCacheManager` 中的逻辑跨度扩大为 $B_{\mathrm{virt}} = B \cdot N_{\mathrm{dcp}}$；所有 DCP rank 共享同一份块表编号，单卡物理页仍按 $B$ 分配。
+- **Worker 数据面（交错槽位与本地长度内核）**：`_COMPUTE_SLOT_MAPPING_KERNEL`（`vllm/v1/worker/gpu/block_table.py`）按上述 $(r(p), u(p))$ 映射写入归属 rank 的物理槽位，非归属 rank 置 `PAD_SLOT_ID = -1` 跳过；`_dcp_local_seq_lens_kernel`（`vllm/v1/worker/gpu/cp_utils.py`）计算每张卡的 $L_{\mathrm{local}}(r)$。
+- **两种典型交错粒度与 NIXL 本地配置解析**：$I = 1$（默认，Token 级交错）使任意两卡的本地 KV 长度差不超过 $1$、Decode 访存最均衡；$I = B$（块级对齐）先写满 `(rank 0, block j)` 再写 `(rank 1, block j)`。当实例启用 `NixlConnector` 且用户未显式指定 `--cp-kv-cache-interleave-size` 时，`VllmConfig.adjust_dcp_kv_cache_interleave_size()`（`vllm/config/vllm.py`）会在本实例 Profiling 前自动把 $I$ 解析为各缓存组物理 `block_size` 的最小值，使 DCP 物理页与 NIXL 块级传输直接对齐；该逻辑属于满足条件时的单实例本地配置解析。
+
+**MLA Decode 通信路径与 `dcp_q_replicate` 优化**
+
+以 **代表性 MLA 模型、`PCP = 1`** 的 Decode 路径（`vllm/v1/attention/ops/dcp.py` 与 `vllm/model_executor/layers/attention/mla_attention.py`）为例，围绕在线 LSE 公式有两条核心通信后端及一项权重复制优化，每层集合通信次数可从 **3 次压减至 1 次**：
 
 ```mermaid
 flowchart TB
@@ -510,20 +709,15 @@ flowchart TB
 | `a2a` | `dcp_group.all_gather` | Triton 打包 `(O, LSE)` + `all_to_all_single` + Triton 合并 | **2** | 将 LSE 与输出合并为单次 All-to-All |
 | `a2a` + `dcp_q_replicate` | 组内复制 Q 投影权重，本地生成 | 同上（支持对称内存 `DirectDCPA2AWorkspace` 快速核） | **1** | 每层通信次数最少（部分支持模型如 `GlmMoeDsaForCausalLM` 可采用该组合） |
 
-其中 **`dcp_q_replicate=True`**（限 $\text{DCP}>1, \text{PCP}=1$）的权衡尤为典型：MLA 的查询投影权重体积相对较小，加载期改用 `DCPGroupColumnParallelLinear`（按 `tp_rank = rank // dcp_size` 在 DCP 组内复制权重）并在权重后处理阶段把 `W_UK_T` 沿组内 AllGather 备好；Decode 时各卡直接本地算出组内全部 $N_h \cdot N_{\mathrm{dcp}}$ 个查询头，省去每层的 Query AllGather（Prefill 时仍经 `_local_view(q)` 只取本卡 TP 头分片）。
+- **`dcp_q_replicate=True` 权衡**（限 $\text{DCP}>1, \text{PCP}=1$）：MLA 的查询投影权重体积相对较小，加载期改用 `DCPGroupColumnParallelLinear`（按 `tp_rank = rank // dcp_size` 在 DCP 组内复制权重）并在权重后处理阶段把 `W_UK_T` 沿组内 AllGather 备好；Decode 时各卡直接本地算出组内全部 $N_h \cdot N_{\mathrm{dcp}}$ 个查询头，省去每层的 Query AllGather（Prefill 时仍经 `_local_view(q)` 只取本卡 TP 头分片）。
+- **PCP + DCP 组合下的差异路径**：当 $\text{PCP} > 1$ 且 $\text{DCP} > 1$（要求稀疏 MLA 与 `ag_rs`）时，Decode 路径在 Query 对齐与输出收尾上与 `PCP = 1` 不同：若 $\text{DCP} > \text{PCP}$（即 $\text{DCP} = \text{TP} \times \text{PCP}$），先沿 `tp_group` 执行 `all_gather` 补齐 Query 头；若 $\text{DCP} = \text{PCP}$，各 rank 本地已持有对应 TP 头，跳过 Query AllGather。局部 MQA 完成后先经 `dcp_manager.combine()`（`ag_rs` 归约），再由 `finalize_mla_pcp_decode()`（`vllm/v1/attention/ops/pcp.py`）按输出头数与本卡 `num_heads` 的关系对齐——不足时沿 `pcp_group.all_gather`，超出时按 `tp_rank` 切片回本地头数。
 
-- **PCP + DCP 组合下的差异路径（不套用上表计数）**：当 $\text{PCP} > 1$ 且 $\text{DCP} > 1$（要求稀疏 MLA 与 `ag_rs`）时，Decode 路径在 Query 对齐与输出收尾上与 `PCP = 1` 不同：
-  1. 若 $\text{DCP} > \text{PCP}$（即 $\text{DCP} = \text{TP} \times \text{PCP}$），先沿 `tp_group` 执行 `all_gather` 补齐 Query 头；若 $\text{DCP} = \text{PCP}$，各 rank 本地已持有对应 TP 头，跳过 Query AllGather；
-  2. 局部 MQA 完成后先经 `dcp_manager.combine()`（`ag_rs` 归约），再由 `finalize_mla_pcp_decode()`（`vllm/v1/attention/ops/pcp.py`）按输出头数与本卡 `num_heads` 的关系做对齐——不足时沿 `pcp_group.all_gather`，超出时按 `tp_rank` 切片回本地头数。
+**MLA 带缓存 Prefill 与标准 GQA 注意力后端的 DCP 路径**
 
-#### （3）MLA 带缓存 Prefill 与标准 GQA 注意力后端的 DCP 路径
-
-- **MLA Prefill 命中历史前缀**：当 Prefill 存在已缓存上下文时，`_context_parallel_compute_prefill_context()` 先经 `ops.cp_gather_cache` 收集本地分片，调用 `dcp_manager.kv_gather` 拼回完整上下文 KV 并按 `reorg_kvcache` 还原顺序，完成历史上下文注意力后再与当前新增 suffix 注意力经 `merge_attn_states` 合并。
-- **标准 GQA 注意力（`FlashAttentionImpl` 与 `FlashInferImpl` 分开处理）**：两个后端均声明 `supports_dcp=True`，但实现拆分粒度有所不同：
+- **MLA Prefill 命中历史前缀**：存在已缓存上下文时，`_context_parallel_compute_prefill_context()` 先经 `ops.cp_gather_cache` 收集本地分片，调用 `dcp_manager.kv_gather` 拼回完整上下文 KV 并按 `reorg_kvcache` 还原顺序，完成历史上下文注意力后再与当前新增 suffix 注意力经 `merge_attn_states` 合并。
+- **标准 GQA 注意力（`FlashAttentionImpl` 与 `FlashInferImpl` 分开处理）**：两个后端均声明 `supports_dcp=True`，实现拆分粒度如下：
   - **`FlashAttentionImpl`**（`vllm/v1/attention/backends/flash_attn.py`）：Prefill 与 Decode 统一经 `_forward_with_dcp()` 执行**两段式拆分**：先在 `max_dcp_context_kv_len > 0` 时沿 `dcp_group` 收集 `query`，对本地分页历史 KV 执行非因果注意力（`seqused_k = dcp_context_kv_lens`）并用 `dcp_combine`（`dcp_a2a_lse_reduce` 或 `cp_lse_ag_out_rs`）归约；再在本地对当前步新增的 `query, key, value` 执行因果注意力；最后由 `merge_attn_states` 合并两段输出。
-  - **`FlashInferImpl`**（`vllm/v1/attention/backends/flashinfer.py`）：Prefill 与 Decode 走两条独立路径：
-    1. **Prefill 路径**（原生 FlashInfer Wrapper）：由 `BatchDCPPrefillWrapper` 执行两段式——历史上下文非因果 Pass（`dcp_group.all_gather(query)` + 本地分页 KV + `dcp_combine`）与新 token 因果 Pass，再经 `merge_attn_states` 合并（其中通过 `log2_lse_to_ln` 将 FlashInfer 的以 2 为底的 LSE 统一转换为自然对数底）；
-    2. **Decode 路径**（原生 `FIDecode` Wrapper；TRT-LLM XQA 因不返回 LSE 而不支持 DCP，自动回退原生路径）：直接在 `decode_query` 上执行 `dcp_group.all_gather`，调用 `decode_wrapper.run(..., return_lse=True)` 一次性算完含最新写入 token 的本地分页 KV，再通过 `self.dcp_combine(..., is_lse_base_on_e=False)` 归约，无需拆出独立的新 token 因果 Pass。
+  - **`FlashInferImpl`**（`vllm/v1/attention/backends/flashinfer.py`）：Prefill 与 Decode 走两条独立路径：（1）**Prefill 路径**（原生 FlashInfer Wrapper）由 `BatchDCPPrefillWrapper` 执行两段式——历史上下文非因果 Pass（`dcp_group.all_gather(query)` + 本地分页 KV + `dcp_combine`）与新 token 因果 Pass，再经 `merge_attn_states` 合并（其中通过 `log2_lse_to_ln` 将 FlashInfer 以 2 为底的 LSE 转换为自然对数底）；（2）**Decode 路径**（原生 `FIDecode` Wrapper；TRT-LLM XQA 因不返回 LSE 而不支持 DCP，自动回退原生路径）直接在 `decode_query` 上执行 `dcp_group.all_gather`，调用 `decode_wrapper.run(..., return_lse=True)` 一次性算完含最新写入 token 的本地分页 KV，再通过 `self.dcp_combine(..., is_lse_base_on_e=False)` 归约，无需拆出独立的新 token 因果 Pass。
 
 ---
 

@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="440" viewBox="0 0 840 440">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .sec-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .lane-lbl { font-size: 11.2px; font-weight: 700; fill: #334155; }
+      .lane-sub { font-size: 9.8px; fill: #64748b; }
+      .tick { font-size: 10.5px; font-weight: 600; fill: #64748b; }
+      .blk-txt { font-size: 10.5px; font-weight: 700; }
+      .blk-sub { font-size: 9.2px; }
+      .note { font-size: 10.6px; fill: #475569; }
+    </style>
+    <pattern id="hatch-idle" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#fda4af" stroke-width="2"/>
+    </pattern>
+    <marker id="arr-green-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="439" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">DBO（Dual-Batch Overlap）：单步串行等待 vs 双微批计算通信重叠时序</text>
+  <text x="24" y="49" class="font subtitle">设单层整批 Attn=1.0ms、Dispatch=0.8ms、GEMM=1.2ms、Combine=0.8ms；拆分为 U0 / U1 两个等长微批</text>
+
+  <!-- Scale: x=136 is t=0.0ms, 1.0ms = 160px (0.1ms = 16px), t=3.8ms -> x=744 -->
+
+  <!-- ==================== TOP TRACK: Serial Single Batch ==================== -->
+  <g transform="translate(20, 64)">
+    <rect x="0" y="0" width="800" height="152" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font sec-title">一、无 DBO（单批串行）：计算流在 Dispatch 与 Combine 期间完全停顿（单层 3.8 ms）</text>
+
+    <!-- Time ticks -->
+    <g class="mono tick" text-anchor="middle">
+      <text x="136" y="42">0.0</text>
+      <text x="216" y="42">0.5</text>
+      <text x="296" y="42">1.0</text>
+      <text x="376" y="42">1.5</text>
+      <text x="456" y="42">2.0</text>
+      <text x="536" y="42">2.5</text>
+      <text x="616" y="42">3.0</text>
+      <text x="696" y="42">3.5</text>
+      <text x="744" y="42" fill="#be123c">3.8 ms</text>
+    </g>
+    <g stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3">
+      <line x1="136" y1="48" x2="136" y2="128"/>
+      <line x1="296" y1="48" x2="296" y2="128"/>
+      <line x1="456" y1="48" x2="456" y2="128"/>
+      <line x1="616" y1="48" x2="616" y2="128"/>
+      <line x1="744" y1="48" x2="744" y2="128" stroke="#fb7185"/>
+    </g>
+
+    <!-- Lane labels -->
+    <text x="16" y="68" class="font lane-lbl">Compute 流</text>
+    <text x="16" y="81" class="font lane-sub">Attn / Router / GEMM</text>
+    <text x="16" y="109" class="font lane-lbl">Comm / A2A</text>
+    <text x="16" y="122" class="font lane-sub">Dispatch / Combine</text>
+
+    <!-- Compute stream: 0.0-1.0 Attn (160px), 1.0-1.8 idle (128px), 1.8-3.0 GEMM (192px), 3.0-3.8 idle (128px) -->
+    <rect x="136" y="52" width="160" height="32" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="216" y="67" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Attn + Router</text>
+    <text x="216" y="79" class="mono blk-sub" fill="#1e40af" text-anchor="middle">1.0 ms</text>
+
+    <rect x="296" y="52" width="128" height="32" rx="5" fill="url(#hatch-idle)" stroke="#fda4af"/>
+    <text x="360" y="72" class="font blk-txt" fill="#be123c" text-anchor="middle">等待 Dispatch</text>
+
+    <rect x="424" y="52" width="192" height="32" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="520" y="67" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Expert GEMM + Shared</text>
+    <text x="520" y="79" class="mono blk-sub" fill="#1e40af" text-anchor="middle">1.2 ms</text>
+
+    <rect x="616" y="52" width="128" height="32" rx="5" fill="url(#hatch-idle)" stroke="#fda4af"/>
+    <text x="680" y="72" class="font blk-txt" fill="#be123c" text-anchor="middle">等待 Combine</text>
+
+    <!-- Comm stream: 1.0-1.8 Disp (128px), 3.0-3.8 Comb (128px) -->
+    <rect x="296" y="92" width="128" height="32" rx="5" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="360" y="107" class="mono blk-txt" fill="#5b21b6" text-anchor="middle">A2A Dispatch</text>
+    <text x="360" y="119" class="mono blk-sub" fill="#5b21b6" text-anchor="middle">0.8 ms</text>
+
+    <rect x="616" y="92" width="128" height="32" rx="5" fill="#fef3c7" stroke="#d97706"/>
+    <text x="680" y="107" class="mono blk-txt" fill="#92400e" text-anchor="middle">A2A Combine</text>
+    <text x="680" y="119" class="mono blk-sub" fill="#92400e" text-anchor="middle">0.8 ms</text>
+
+    <text x="16" y="143" class="font note">计算占比 = 2.2 / 3.8 = 57.9%；网络通信 1.6 ms 全部暴露在关键路径上。</text>
+  </g>
+
+  <!-- ==================== BOTTOM TRACK: DBO Dual Microbatch ==================== -->
+  <g transform="translate(20, 230)">
+    <rect x="0" y="0" width="800" height="192" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font sec-title">二、开启 DBO（U0 蓝色 / U1 绿色）：微批交替掩盖 A2A（单层 2.6 ms，稳态跨层周期 2.2 ms）</text>
+
+    <!-- Time ticks -->
+    <g class="mono tick" text-anchor="middle">
+      <text x="136" y="42">0.0</text>
+      <text x="216" y="42">0.5</text>
+      <text x="296" y="42">1.0</text>
+      <text x="392" y="42">1.6</text>
+      <text x="488" y="42" fill="#047857">2.2</text>
+      <text x="552" y="42" fill="#047857">2.6 ms</text>
+      <text x="744" y="42" fill="#94a3b8">3.8 ms</text>
+    </g>
+    <g stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3">
+      <line x1="136" y1="48" x2="136" y2="128"/>
+      <line x1="216" y1="48" x2="216" y2="128"/>
+      <line x1="296" y1="48" x2="296" y2="128"/>
+      <line x1="392" y1="48" x2="392" y2="128"/>
+      <line x1="488" y1="48" x2="488" y2="128" stroke="#10b981"/>
+      <line x1="552" y1="48" x2="552" y2="128" stroke="#059669"/>
+      <line x1="744" y1="48" x2="744" y2="128" stroke="#cbd5e1"/>
+    </g>
+
+    <!-- Lane labels -->
+    <text x="16" y="68" class="font lane-lbl">Compute 流</text>
+    <text x="16" y="81" class="font lane-sub">无停顿连续计算</text>
+    <text x="16" y="109" class="font lane-lbl">Comm / A2A</text>
+    <text x="16" y="122" class="font lane-sub">异步与对端重叠</text>
+
+    <!-- Compute stream:
+         0.0-0.5 U0 Attn: x=136..216 (80px)
+         0.5-1.0 U1 Attn: x=216..296 (80px)
+         1.0-1.6 U0 GEMM: x=296..392 (96px)
+         1.6-2.2 U1 GEMM: x=392..488 (96px)
+         2.2-2.7 Next Layer U0 Attn (dashed preview): x=488..568 (80px)
+    -->
+    <rect x="136" y="52" width="80" height="32" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="176" y="67" class="mono blk-txt" fill="#1e40af" text-anchor="middle">U0 Attn</text>
+    <text x="176" y="79" class="mono blk-sub" fill="#1e40af" text-anchor="middle">0.5 ms</text>
+
+    <rect x="216" y="52" width="80" height="32" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="256" y="67" class="mono blk-txt" fill="#065f46" text-anchor="middle">U1 Attn</text>
+    <text x="256" y="79" class="mono blk-sub" fill="#065f46" text-anchor="middle">0.5 ms</text>
+
+    <rect x="296" y="52" width="96" height="32" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="344" y="67" class="mono blk-txt" fill="#1e40af" text-anchor="middle">U0 GEMM</text>
+    <text x="344" y="79" class="mono blk-sub" fill="#1e40af" text-anchor="middle">0.6 ms</text>
+
+    <rect x="392" y="52" width="96" height="32" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="440" y="67" class="mono blk-txt" fill="#065f46" text-anchor="middle">U1 GEMM</text>
+    <text x="440" y="79" class="mono blk-sub" fill="#065f46" text-anchor="middle">0.6 ms</text>
+
+    <rect x="488" y="52" width="80" height="32" rx="5" fill="#eff6ff" stroke="#60a5fa" stroke-dasharray="4,3"/>
+    <text x="528" y="67" class="mono blk-sub" font-weight="700" fill="#2563eb" text-anchor="middle">下层 U0</text>
+    <text x="528" y="79" class="mono blk-sub" fill="#3b82f6" text-anchor="middle">Attn 重叠</text>
+
+    <!-- Comm stream:
+         0.5-0.9 U0 Disp: x=216..280 (64px)
+         1.0-1.4 U1 Disp: x=296..360 (64px)
+         1.6-2.0 U0 Comb: x=392..456 (64px)
+         2.2-2.6 U1 Comb: x=488..552 (64px)
+    -->
+    <rect x="216" y="92" width="64" height="32" rx="5" fill="#ede9fe" stroke="#2563eb" stroke-width="1.4"/>
+    <text x="248" y="107" class="mono blk-txt" fill="#1e40af" text-anchor="middle">U0 Disp</text>
+    <text x="248" y="119" class="mono blk-sub" fill="#1e40af" text-anchor="middle">0.4 ms</text>
+
+    <rect x="296" y="92" width="64" height="32" rx="5" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+    <text x="328" y="107" class="mono blk-txt" fill="#065f46" text-anchor="middle">U1 Disp</text>
+    <text x="328" y="119" class="mono blk-sub" fill="#065f46" text-anchor="middle">0.4 ms</text>
+
+    <rect x="392" y="92" width="64" height="32" rx="5" fill="#fef3c7" stroke="#2563eb" stroke-width="1.4"/>
+    <text x="424" y="107" class="mono blk-txt" fill="#1e40af" text-anchor="middle">U0 Comb</text>
+    <text x="424" y="119" class="mono blk-sub" fill="#1e40af" text-anchor="middle">0.4 ms</text>
+
+    <rect x="488" y="92" width="64" height="32" rx="5" fill="#fef3c7" stroke="#059669" stroke-width="1.4"/>
+    <text x="520" y="107" class="mono blk-txt" fill="#065f46" text-anchor="middle">U1 Comb</text>
+    <text x="520" y="119" class="mono blk-sub" fill="#065f46" text-anchor="middle">0.4 ms</text>
+
+    <!-- Saved time callout box -->
+    <rect x="576" y="54" width="206" height="68" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.3"/>
+    <text x="679" y="73" class="font blk-txt" fill="#047857" text-anchor="middle">节省时间（对比 3.8 ms）</text>
+    <text x="679" y="91" class="mono blk-sub" fill="#065f46" text-anchor="middle">单层独立：2.6 ms（-31.6%）</text>
+    <text x="679" y="107" class="mono blk-sub" font-weight="700" fill="#047857" text-anchor="middle">多层稳态：2.2 ms（-42.1%）</text>
+
+    <!-- Bottom summary box -->
+    <rect x="16" y="140" width="768" height="40" rx="5" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="26" y="157" class="font note">• 关键重叠点：<tspan font-weight="700" fill="#1e40af">U0 Disp ∥ U1 Attn</tspan>、<tspan font-weight="700" fill="#065f46">U1 Disp ∥ U0 GEMM</tspan>、<tspan font-weight="700" fill="#1e40af">U0 Comb ∥ U1 GEMM</tspan>、<tspan font-weight="700" fill="#065f46">U1 Comb ∥ 下层 U0 Attn</tspan>。</text>
+    <text x="26" y="173" class="font note">• CPU 侧由双线程单发射（<tspan class="mono">dbo_yield</tspan> + 对端 <tspan class="mono">recv_hook</tspan>）驱动，避免竞争 PyTorch 发射队列。</text>
+  </g>
+</svg>

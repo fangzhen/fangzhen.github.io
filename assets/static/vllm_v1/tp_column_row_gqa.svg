@@ -1,0 +1,173 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="474" viewBox="0 0 840 474">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .sec-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .lbl { font-size: 11px; fill: #334155; }
+      .lbl-bold { font-size: 11px; font-weight: 700; }
+      .tiny { font-size: 10px; fill: #475569; }
+      .op { font-size: 13px; font-weight: 700; fill: #475569; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="473" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Tensor Parallel（TP）：层内列/行并行配对与 GQA KV 头复制</text>
+  <text x="24" y="49" class="font subtitle">上：2 卡 MLP 经“列并行 → 局部激活 → 行并行”将通信收敛为 1 次 AllReduce；下：TP &gt; H_kv 时的 KV 头复制</text>
+
+  <!-- ==================== TOP PANEL: 2-GPU Column + Row Parallel ==================== -->
+  <g transform="translate(20, 62)">
+    <rect x="0" y="0" width="800" height="236" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="23" class="font sec-title">一、列并行（ColumnParallel）接行并行（RowParallel）— 2 卡 MLP 示意</text>
+
+    <!-- Stage headers -->
+    <text x="52" y="43" class="font tiny" font-weight="700" text-anchor="middle">输入（复制）</text>
+    <text x="218" y="43" class="font tiny" font-weight="700" text-anchor="middle">① 列并行（W1 按输出列竖切，无通信）</text>
+    <text x="442" y="43" class="font tiny" font-weight="700" text-anchor="middle">② 行并行（W2 按输入行横切）</text>
+    <text x="630" y="43" class="font tiny" font-weight="700" text-anchor="middle">③ 汇总部分和</text>
+    <text x="744" y="43" class="font tiny" font-weight="700" text-anchor="middle">输出（一致）</text>
+
+    <!-- Input X block -->
+    <rect x="16" y="100" width="72" height="58" rx="6" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5"/>
+    <text x="52" y="124" class="mono lbl-bold" fill="#0f172a" text-anchor="middle">X</text>
+    <text x="52" y="142" class="mono tiny" text-anchor="middle">[T × d]</text>
+
+    <!-- Split arrows from X to GPU0 / GPU1 -->
+    <path d="M 88 116 L 104 116 L 104 91 L 118 91" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+    <path d="M 88 142 L 104 142 L 104 169 L 118 169" fill="none" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- GPU 0 Lane (Blue) -->
+    <rect x="122" y="54" width="446" height="74" rx="7" fill="#eff6ff" stroke="#93c5fd" stroke-dasharray="4,3"/>
+    <text x="130" y="69" class="mono lbl-bold" fill="#1d4ed8">GPU 0 (tp_rank = 0)</text>
+
+    <!-- W1,0 -->
+    <rect x="130" y="76" width="66" height="42" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="163" y="94" class="mono lbl-bold" fill="#1e40af" text-anchor="middle">W1,0</text>
+    <text x="163" y="109" class="mono tiny" fill="#1e40af" text-anchor="middle">[d × 2d]</text>
+
+    <line x1="196" y1="97" x2="214" y2="97" stroke="#2563eb" stroke-width="1.4" marker-end="url(#arr)"/>
+    <!-- Activation Y0 -->
+    <rect x="218" y="76" width="102" height="42" rx="5" fill="#ffffff" stroke="#2563eb"/>
+    <text x="269" y="94" class="mono lbl-bold" fill="#1e40af" text-anchor="middle">Y0 = σ(XW1,0)</text>
+    <text x="269" y="109" class="mono tiny" fill="#1e40af" text-anchor="middle">[T × 2d]</text>
+
+    <text x="331" y="101" class="op" text-anchor="middle">×</text>
+    <!-- W2,0 -->
+    <rect x="342" y="76" width="66" height="42" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="375" y="94" class="mono lbl-bold" fill="#1e40af" text-anchor="middle">W2,0</text>
+    <text x="375" y="109" class="mono tiny" fill="#1e40af" text-anchor="middle">[2d × d]</text>
+
+    <line x1="408" y1="97" x2="426" y2="97" stroke="#2563eb" stroke-width="1.4" marker-end="url(#arr)"/>
+    <!-- Partial sum Z0 -->
+    <rect x="430" y="76" width="128" height="42" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.5"/>
+    <text x="494" y="94" class="mono lbl-bold" fill="#1e40af" text-anchor="middle">Z0 = Y0W2,0 + b</text>
+    <text x="494" y="109" class="font tiny" fill="#1e40af" text-anchor="middle">部分和（仅 R0 加偏置）</text>
+
+    <!-- GPU 1 Lane (Green) -->
+    <rect x="122" y="138" width="446" height="74" rx="7" fill="#ecfdf5" stroke="#6ee7b7" stroke-dasharray="4,3"/>
+    <text x="130" y="153" class="mono lbl-bold" fill="#047857">GPU 1 (tp_rank = 1)</text>
+
+    <!-- W1,1 -->
+    <rect x="130" y="160" width="66" height="42" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="163" y="178" class="mono lbl-bold" fill="#065f46" text-anchor="middle">W1,1</text>
+    <text x="163" y="193" class="mono tiny" fill="#065f46" text-anchor="middle">[d × 2d]</text>
+
+    <line x1="196" y1="181" x2="214" y2="181" stroke="#059669" stroke-width="1.4" marker-end="url(#arr)"/>
+    <!-- Activation Y1 -->
+    <rect x="218" y="160" width="102" height="42" rx="5" fill="#ffffff" stroke="#059669"/>
+    <text x="269" y="178" class="mono lbl-bold" fill="#065f46" text-anchor="middle">Y1 = σ(XW1,1)</text>
+    <text x="269" y="193" class="mono tiny" fill="#065f46" text-anchor="middle">[T × 2d]</text>
+
+    <text x="331" y="185" class="op" text-anchor="middle">×</text>
+    <!-- W2,1 -->
+    <rect x="342" y="160" width="66" height="42" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="375" y="178" class="mono lbl-bold" fill="#065f46" text-anchor="middle">W2,1</text>
+    <text x="375" y="193" class="mono tiny" fill="#065f46" text-anchor="middle">[2d × d]</text>
+
+    <line x1="408" y1="181" x2="426" y2="181" stroke="#059669" stroke-width="1.4" marker-end="url(#arr)"/>
+    <!-- Partial sum Z1 -->
+    <rect x="430" y="160" width="128" height="42" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.5"/>
+    <text x="494" y="178" class="mono lbl-bold" fill="#065f46" text-anchor="middle">Z1 = Y1W2,1</text>
+    <text x="494" y="193" class="font tiny" fill="#065f46" text-anchor="middle">部分和（跳过偏置）</text>
+
+    <!-- Arrows into AllReduce -->
+    <path d="M 558 97 L 576 97 L 576 124 L 588 124" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+    <path d="M 558 181 L 576 181 L 576 148 L 588 148" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <!-- AllReduce pill -->
+    <rect x="592" y="106" width="80" height="58" rx="8" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.6"/>
+    <text x="632" y="131" class="mono lbl-bold" fill="#9f1239" text-anchor="middle">AllReduce</text>
+    <text x="632" y="148" class="font tiny" fill="#9f1239" text-anchor="middle">仅 1 次通信</text>
+
+    <!-- Arrow to Output Z -->
+    <line x1="672" y1="135" x2="692" y2="135" stroke="#475569" stroke-width="1.6" marker-end="url(#arr)"/>
+
+    <!-- Output Z -->
+    <rect x="696" y="100" width="90" height="68" rx="6" fill="#e0e7ff" stroke="#4f46e5" stroke-width="1.6"/>
+    <text x="741" y="122" class="mono lbl-bold" fill="#312e81" text-anchor="middle">Z = Z0 + Z1</text>
+    <text x="741" y="139" class="mono tiny" fill="#312e81" text-anchor="middle">[T × d]</text>
+    <text x="741" y="156" class="font tiny" fill="#312e81" text-anchor="middle">直连下一层</text>
+
+    <!-- Footnote -->
+    <text x="16" y="227" class="font tiny">Attention 子块同构：QKVParallelLinear（按头列切）→ 局部 Attention → o_proj（RowParallel）→ 第 1 次 AllReduce；MLP 触发第 2 次。</text>
+  </g>
+
+  <!-- ==================== BOTTOM PANEL: GQA KV Head Replication ==================== -->
+  <g transform="translate(20, 312)">
+    <rect x="0" y="0" width="800" height="146" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="23" class="font sec-title">二、GQA 下 TP &gt; H_kv 的 KV 头复制（示例：H_q = 8, H_kv = 2, TP = 4 → 复制倍数 = 2）</text>
+
+    <!-- Replica Group 0 bracket -->
+    <rect x="16" y="34" width="376" height="86" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-dasharray="4,3"/>
+    <text x="204" y="49" class="font tiny" font-weight="700" fill="#1d4ed8" text-anchor="middle">shard_rank = 0（共享同一份 KV 0 投影权重与物理 KV Cache 副本）</text>
+
+    <!-- GPU 0 -->
+    <rect x="28" y="56" width="168" height="54" rx="5" fill="#ffffff" stroke="#2563eb"/>
+    <text x="38" y="72" class="mono lbl-bold" fill="#1e40af">GPU 0</text>
+    <rect x="86" y="61" width="46" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="109" y="75" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">Q0, Q1</text>
+    <rect x="138" y="61" width="48" height="20" rx="3" fill="#bfdbfe" stroke="#1d4ed8" stroke-width="1.4"/>
+    <text x="162" y="75" class="mono tiny" font-weight="700" fill="#1e3a8a" text-anchor="middle">KV 0</text>
+    <text x="38" y="99" class="font tiny">本地 Q 独立切分，KV 0 副本</text>
+
+    <!-- GPU 1 -->
+    <rect x="212" y="56" width="168" height="54" rx="5" fill="#ffffff" stroke="#059669"/>
+    <text x="222" y="72" class="mono lbl-bold" fill="#065f46">GPU 1</text>
+    <rect x="270" y="61" width="46" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+    <text x="293" y="75" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">Q2, Q3</text>
+    <rect x="322" y="61" width="48" height="20" rx="3" fill="#bfdbfe" stroke="#1d4ed8" stroke-width="1.4"/>
+    <text x="346" y="75" class="mono tiny" font-weight="700" fill="#1e3a8a" text-anchor="middle">KV 0</text>
+    <text x="222" y="99" class="font tiny">与 GPU 0 持相同 KV 0 副本</text>
+
+    <!-- Replica Group 1 bracket -->
+    <rect x="408" y="34" width="376" height="86" rx="7" fill="#fefce8" stroke="#d97706" stroke-dasharray="4,3"/>
+    <text x="596" y="49" class="font tiny" font-weight="700" fill="#b45309" text-anchor="middle">shard_rank = 1（共享同一份 KV 1 投影权重与物理 KV Cache 副本）</text>
+
+    <!-- GPU 2 -->
+    <rect x="420" y="56" width="168" height="54" rx="5" fill="#ffffff" stroke="#d97706"/>
+    <text x="430" y="72" class="mono lbl-bold" fill="#92400e">GPU 2</text>
+    <rect x="478" y="61" width="46" height="20" rx="3" fill="#fef3c7" stroke="#d97706"/>
+    <text x="501" y="75" class="mono tiny" font-weight="700" fill="#92400e" text-anchor="middle">Q4, Q5</text>
+    <rect x="530" y="61" width="48" height="20" rx="3" fill="#fde68a" stroke="#b45309" stroke-width="1.4"/>
+    <text x="554" y="75" class="mono tiny" font-weight="700" fill="#78350f" text-anchor="middle">KV 1</text>
+    <text x="430" y="99" class="font tiny">本地 Q 独立切分，KV 1 副本</text>
+
+    <!-- GPU 3 -->
+    <rect x="604" y="56" width="168" height="54" rx="5" fill="#ffffff" stroke="#7c3aed"/>
+    <text x="614" y="72" class="mono lbl-bold" fill="#5b21b6">GPU 3</text>
+    <rect x="662" y="61" width="46" height="20" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="685" y="75" class="mono tiny" font-weight="700" fill="#5b21b6" text-anchor="middle">Q6, Q7</text>
+    <rect x="714" y="61" width="48" height="20" rx="3" fill="#fde68a" stroke="#b45309" stroke-width="1.4"/>
+    <text x="738" y="75" class="mono tiny" font-weight="700" fill="#78350f" text-anchor="middle">KV 1</text>
+    <text x="614" y="99" class="font tiny">与 GPU 2 持相同 KV 1 副本</text>
+
+    <text x="16" y="137" class="font tiny">当 TP ≤ H_kv 时每卡分得 H_kv / TP 个互异 KV 头（无复制）；超出时每卡置 num_kv_heads = 1 并透传复制倍数给外部 KV Connector。</text>
+  </g>
+</svg>

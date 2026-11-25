@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="448" viewBox="0 0 840 448">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .panel-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .label { font-size: 11px; fill: #334155; }
+      .small { font-size: 10.3px; fill: #475569; }
+      .badge { font-size: 10.5px; font-weight: 700; }
+      .tiny { font-size: 9.5px; }
+    </style>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e11d48"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="447" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Elastic EP 计划内非对称扩缩容 vs Fault Tolerance 同成员恢复边界</text>
+  <text x="24" y="49" class="font subtitle">两套独立机制：Elastic EP 要求成员全活、依赖 EPLB 重排专家；Fault Tolerance 仅面向外部触发的原成员集 retry</text>
+
+  <!-- ==================== TOP PANEL: Elastic EP Asymmetric Scale-Up vs Scale-Down ==================== -->
+  <g transform="translate(20, 64)">
+    <rect x="0" y="0" width="800" height="202" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font panel-title">一、Elastic EP（计划内变更成员）：固定本地 _TP 组 + 动态 StatelessGroupCoordinator（_WORLD/_DP/_EP/_EPLB）</text>
+
+    <!-- Row 1: Scale Up -->
+    <rect x="16" y="34" width="768" height="72" rx="6" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="28" y="51" class="font badge" fill="#1d4ed8">扩容（DP 2 → DP 3）：先切新组，再在新 EP 组重排专家</text>
+
+    <!-- 4 steps in scale-up -->
+    <rect x="28" y="59" width="166" height="38" rx="5" fill="#ffffff" stroke="#93c5fd"/>
+    <text x="111" y="74" class="font tiny" font-weight="700" fill="#1e40af" text-anchor="middle">1. Prepare 备用组</text>
+    <text x="111" y="89" class="font tiny" fill="#475569" text-anchor="middle">传非路由权重 + 对齐 KV 上限</text>
+
+    <line x1="194" y1="78" x2="212" y2="78" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-b)"/>
+
+    <rect x="214" y="59" width="150" height="38" rx="5" fill="#ffffff" stroke="#93c5fd"/>
+    <text x="289" y="74" class="font tiny" font-weight="700" fill="#1e40af" text-anchor="middle">2. Pause 共识</text>
+    <text x="289" y="89" class="font tiny" fill="#475569" text-anchor="middle">排空/中止在途，暂停调度</text>
+
+    <line x1="364" y1="78" x2="382" y2="78" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-b)"/>
+
+    <rect x="384" y="59" width="214" height="38" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+    <text x="491" y="74" class="font tiny" font-weight="700" fill="#1e40af" text-anchor="middle">3. Commit：先切新组 → 新组重排</text>
+    <text x="491" y="89" class="mono tiny" fill="#1d4ed8" text-anchor="middle">EP=[0,1,2] 将专家迁入新 Rank 2</text>
+
+    <line x1="598" y1="78" x2="616" y2="78" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-b)"/>
+
+    <rect x="618" y="59" width="154" height="38" rx="5" fill="#ffffff" stroke="#93c5fd"/>
+    <text x="695" y="74" class="font tiny" font-weight="700" fill="#1e40af" text-anchor="middle">4. Resume 恢复</text>
+    <text x="695" y="89" class="font tiny" fill="#475569" text-anchor="middle">nixl_ep 可复用核，余需重建</text>
+
+    <!-- Row 2: Scale Down -->
+    <rect x="16" y="116" width="768" height="74" rx="6" fill="#fffbeb" stroke="#d97706"/>
+    <text x="28" y="133" class="font badge" fill="#b45309">缩容（DP 3 → DP 2）：次序反转！须在旧组含退出 Rank 迁回独有专家，再切新组</text>
+
+    <rect x="28" y="141" width="166" height="40" rx="5" fill="#ffffff" stroke="#fcd34d"/>
+    <text x="111" y="156" class="font tiny" font-weight="700" fill="#92400e" text-anchor="middle">1. Prepare 校验槽位</text>
+    <text x="111" y="172" class="mono tiny" fill="#b45309" text-anchor="middle">需 E_phys_new ≥ E_logic</text>
+
+    <line x1="194" y1="161" x2="212" y2="161" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
+
+    <rect x="214" y="141" width="150" height="40" rx="5" fill="#ffffff" stroke="#fcd34d"/>
+    <text x="289" y="156" class="font tiny" font-weight="700" fill="#92400e" text-anchor="middle">2. Pause 全员存活</text>
+    <text x="289" y="172" class="font tiny" fill="#475569" text-anchor="middle">退出 Rank 2 须参与共识</text>
+
+    <line x1="364" y1="161" x2="382" y2="161" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
+
+    <rect x="384" y="141" width="214" height="40" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="491" y="156" class="font tiny" font-weight="700" fill="#92400e" text-anchor="middle">3. Commit：旧组重排 → 再切新组</text>
+    <text x="491" y="172" class="mono tiny" fill="#b45309" text-anchor="middle">Rank 2 映射置 -1 并迁回独有权重</text>
+
+    <line x1="598" y1="161" x2="616" y2="161" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
+
+    <rect x="618" y="141" width="154" height="40" rx="5" fill="#ffffff" stroke="#fcd34d"/>
+    <text x="695" y="156" class="font tiny" font-weight="700" fill="#92400e" text-anchor="middle">4. 退出与恢复</text>
+    <text x="695" y="172" class="font tiny" fill="#475569" text-anchor="middle">Rank 2 销毁；[0,1] 恢复服务</text>
+  </g>
+
+  <!-- ==================== BOTTOM PANEL: Fault Tolerance State Machine & Boundaries ==================== -->
+  <g transform="translate(20, 278)">
+    <rect x="0" y="0" width="800" height="154" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font panel-title">二、Fault Tolerance（仅 External LB + 单 API + deepep_low_latency / nixl_ep）：同成员 retry 恢复</text>
+
+    <!-- State flow -->
+    <rect x="16" y="38" width="136" height="58" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.3"/>
+    <text x="84" y="57" class="font badge" fill="#047857" text-anchor="middle">正常运行</text>
+    <text x="84" y="73" class="font tiny" fill="#065f46" text-anchor="middle">异步拷贝路径轮询</text>
+    <text x="84" y="87" class="mono tiny" fill="#047857" text-anchor="middle">query_fault()</text>
+
+    <line x1="152" y1="67" x2="180" y2="67" stroke="#e11d48" stroke-width="1.6" marker-end="url(#arr-r)"/>
+
+    <rect x="182" y="38" width="168" height="58" rx="6" fill="#fff1f2" stroke="#e11d48" stroke-width="1.3"/>
+    <text x="266" y="56" class="mono badge" fill="#be123c" text-anchor="middle">EngineCoreSentinel</text>
+    <text x="266" y="72" class="font tiny" fill="#9f1239" text-anchor="middle">截获 RuntimeError</text>
+    <text x="266" y="87" class="font tiny" fill="#9f1239" text-anchor="middle">中止当前全部在途请求</text>
+
+    <!-- Split to UNHEALTHY and DEAD -->
+    <line x1="350" y1="54" x2="386" y2="48" stroke="#d97706" stroke-width="1.6" marker-end="url(#arr-a)"/>
+    <line x1="350" y1="80" x2="386" y2="86" stroke="#e11d48" stroke-width="1.6" marker-end="url(#arr-r)"/>
+
+    <!-- UNHEALTHY -->
+    <rect x="388" y="32" width="174" height="36" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+    <text x="475" y="47" class="mono badge" fill="#b45309" text-anchor="middle">UNHEALTHY（Executor 活）</text>
+    <text x="475" y="61" class="font tiny" fill="#92400e" text-anchor="middle">挂起等待外部 retry（默认 120s）</text>
+
+    <!-- DEAD -->
+    <rect x="388" y="74" width="174" height="32" rx="5" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.3"/>
+    <text x="475" y="88" class="mono badge" fill="#be123c" text-anchor="middle">DEAD（Executor 已死）</text>
+    <text x="475" y="101" class="font tiny" fill="#9f1239" text-anchor="middle">不可 retry，须由外部重建</text>
+
+    <!-- Arrow from UNHEALTHY to Retry -->
+    <line x1="562" y1="50" x2="594" y2="50" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-g)"/>
+
+    <rect x="596" y="32" width="188" height="74" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+    <text x="690" y="49" class="font badge" fill="#047857" text-anchor="middle">外部下发 retry 恢复</text>
+    <text x="690" y="65" class="mono tiny" fill="#065f46" text-anchor="middle">WorkerSentinel.clean_buffers()</text>
+    <text x="690" y="80" class="font tiny" fill="#065f46" text-anchor="middle">按原 dp_rank / dp_size 成员</text>
+    <text x="690" y="95" class="font tiny" fill="#047857" font-weight="700" text-anchor="middle">重建 CPU DP 组并恢复主循环</text>
+
+    <!-- Bottom boundary summary bar -->
+    <rect x="16" y="114" width="768" height="30" rx="5" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="26" y="133" class="font small"><tspan font-weight="700" fill="#be123c">核心边界</tspan>：Elastic EP 无法摘除崩溃失联节点；基线 FT 仅支持原成员集清理恢复，不含自动缩容、拉起替代 Worker 或重放在途请求。</text>
+  </g>
+</svg>

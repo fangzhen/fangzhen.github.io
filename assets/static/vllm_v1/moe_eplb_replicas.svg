@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="444" viewBox="0 0 840 444">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .panel-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .label { font-size: 11px; fill: #334155; }
+      .small { font-size: 10.3px; fill: #475569; }
+      .badge { font-size: 10.5px; font-weight: 700; }
+      .tiny { font-size: 9.4px; }
+    </style>
+    <marker id="arr-eplb" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="443" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">EPLB 热门专家冗余副本重排与三张映射表（4 卡 · 6 逻辑专家 + 2 冗余槽）</text>
+  <text x="24" y="49" class="font subtitle">窗口负载 w = [90, 20, 10, 10, 10, 10]（总计 150，均值 37.5）：左右统一等比例尺（2.0 px/单位），峰值 110 → 40</text>
+
+  <!-- Unified bar scale: x0 = 72, 1 load unit = 2.0 px. Avg 37.5 -> +75px -> x = 147 -->
+
+  <!-- ==================== LEFT PANEL: Before EPLB ==================== -->
+  <g transform="translate(20, 66)">
+    <rect x="0" y="0" width="370" height="248" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="24" class="font panel-title">重排前：静态线性放置（无冗余副本）</text>
+    <text x="16" y="40" class="font small" fill="#be123c">GPU 0 承接热门 E0(90) + E1(20) = 110，成为全步长尾木桶</text>
+
+    <!-- Ideal avg dashed line at 72 + 37.5 * 2 = 147 -->
+    <line x1="147" y1="54" x2="147" y2="206" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <text x="147" y="218" class="mono tiny" fill="#64748b" text-anchor="middle">均值 37.5</text>
+
+    <!-- GPU 0: E0(90)=180px, E1(20)=40px -> total 220px (x=72..294) -->
+    <text x="16" y="79" class="mono label" font-weight="700">GPU 0</text>
+    <rect x="72" y="60" width="180" height="28" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.5"/>
+    <text x="162" y="78" class="mono badge" fill="#9f1239" text-anchor="middle">E0 (90) ★热门</text>
+    <rect x="254" y="60" width="40" height="28" rx="4" fill="#fef3c7" stroke="#d97706"/>
+    <text x="274" y="78" class="mono tiny" font-weight="700" fill="#92400e" text-anchor="middle">E1</text>
+    <text x="302" y="78" class="mono badge" fill="#be123c">110</text>
+
+    <!-- GPU 1: E2(10)=20px, E3(10)=20px -> x=72..114 -->
+    <text x="16" y="117" class="mono label" font-weight="700">GPU 1</text>
+    <rect x="72" y="98" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="82" y="116" class="mono tiny" fill="#1e40af" text-anchor="middle">E2</text>
+    <rect x="94" y="98" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="104" y="116" class="mono tiny" fill="#1e40af" text-anchor="middle">E3</text>
+    <text x="122" y="116" class="mono small">20</text>
+    <text x="155" y="116" class="font tiny" fill="#64748b">（长期空等）</text>
+
+    <!-- GPU 2: E4(10)=20px -> x=72..92 -->
+    <text x="16" y="155" class="mono label" font-weight="700">GPU 2</text>
+    <rect x="72" y="136" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="82" y="154" class="mono tiny" fill="#1e40af" text-anchor="middle">E4</text>
+    <text x="100" y="154" class="mono small">10</text>
+    <text x="155" y="154" class="font tiny" fill="#64748b">（长期空等）</text>
+
+    <!-- GPU 3: E5(10)=20px -> x=72..92 -->
+    <text x="16" y="193" class="mono label" font-weight="700">GPU 3</text>
+    <rect x="72" y="174" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="82" y="192" class="mono tiny" fill="#1e40af" text-anchor="middle">E5</text>
+    <text x="100" y="192" class="mono small">10</text>
+    <text x="155" y="192" class="font tiny" fill="#64748b">（长期空等）</text>
+
+    <rect x="16" y="224" width="338" height="18" rx="4" fill="#fff1f2"/>
+    <text x="185" y="236.5" class="font tiny" font-weight="700" fill="#be123c" text-anchor="middle">即使单独放置 E0 仍达 90；max/avg = 2.93×</text>
+  </g>
+
+  <!-- Center Arrow -->
+  <g transform="translate(396, 162)">
+    <line x1="0" y1="24" x2="40" y2="24" stroke="#059669" stroke-width="2.4" marker-end="url(#arr-eplb)"/>
+    <rect x="-4" y="0" width="52" height="18" rx="9" fill="#ecfdf5" stroke="#059669"/>
+    <text x="22" y="12.5" class="mono tiny" font-weight="700" fill="#047857" text-anchor="middle">EPLB</text>
+    <text x="22" y="42" class="font tiny" fill="#047857" text-anchor="middle">+2 冗余</text>
+  </g>
+
+  <!-- ==================== RIGHT PANEL: After EPLB (STRICT SAME SCALE: 2.0px/unit) ==================== -->
+  <g transform="translate(450, 66)">
+    <rect x="0" y="0" width="370" height="248" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="24" class="font panel-title">重排后：E0 拆为 3 副本（各 30），8 槽均分</text>
+    <text x="16" y="40" class="font small" fill="#047857">贪心两步均选 E0（90/1→45→90/2→30），峰值 110 → 40</text>
+
+    <!-- Ideal avg dashed line at 72 + 37.5 * 2 = 147 (EXACT SAME X!) -->
+    <line x1="147" y1="54" x2="147" y2="206" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4,3"/>
+    <text x="147" y="218" class="mono tiny" fill="#64748b" text-anchor="middle">均值 37.5</text>
+
+    <!-- Ghost reference line of old max 110 (72 + 220 = 292) -->
+    <line x1="292" y1="54" x2="292" y2="206" stroke="#fda4af" stroke-width="1.1" stroke-dasharray="3,3"/>
+    <text x="292" y="218" class="mono tiny" fill="#e11d48" text-anchor="middle">原峰值 110</text>
+
+    <!-- GPU 0: E0a(30)=60px + E2(10)=20px -> x=72..154 (just past 147!) -->
+    <text x="16" y="79" class="mono label" font-weight="700">GPU 0</text>
+    <rect x="72" y="60" width="60" height="28" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="102" y="78" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">E0a(30)</text>
+    <rect x="134" y="60" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="144" y="78" class="mono tiny" fill="#1e40af" text-anchor="middle">E2</text>
+    <text x="162" y="78" class="mono badge" fill="#047857">40</text>
+    <text x="184" y="78" class="mono tiny" fill="#475569">s0:E0a + s1:E2</text>
+
+    <!-- GPU 1: E0b(30)=60px + E3(10)=20px -->
+    <text x="16" y="117" class="mono label" font-weight="700">GPU 1</text>
+    <rect x="72" y="98" width="60" height="28" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="102" y="116" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">E0b(30)</text>
+    <rect x="134" y="98" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="144" y="116" class="mono tiny" fill="#1e40af" text-anchor="middle">E3</text>
+    <text x="162" y="116" class="mono badge" fill="#047857">40</text>
+    <text x="184" y="116" class="mono tiny" fill="#475569">s2:E0b + s3:E3</text>
+
+    <!-- GPU 2: E0c(30)=60px + E4(10)=20px -->
+    <text x="16" y="155" class="mono label" font-weight="700">GPU 2</text>
+    <rect x="72" y="136" width="60" height="28" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="102" y="154" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">E0c(30)</text>
+    <rect x="134" y="136" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="144" y="154" class="mono tiny" fill="#1e40af" text-anchor="middle">E4</text>
+    <text x="162" y="154" class="mono badge" fill="#047857">40</text>
+    <text x="184" y="154" class="mono tiny" fill="#475569">s4:E0c + s5:E4</text>
+
+    <!-- GPU 3: E1(20)=40px + E5(10)=20px -> x=72..134 (just left of 147!) -->
+    <text x="16" y="193" class="mono label" font-weight="700">GPU 3</text>
+    <rect x="72" y="174" width="40" height="28" rx="4" fill="#fef3c7" stroke="#d97706"/>
+    <text x="92" y="192" class="mono tiny" font-weight="700" fill="#92400e" text-anchor="middle">E1</text>
+    <rect x="114" y="174" width="20" height="28" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="124" y="192" class="mono tiny" fill="#1e40af" text-anchor="middle">E5</text>
+    <text x="162" y="192" class="mono badge" fill="#047857">30</text>
+    <text x="184" y="192" class="mono tiny" fill="#475569">s6:E1 + s7:E5</text>
+
+    <rect x="16" y="224" width="338" height="18" rx="4" fill="#ecfdf5"/>
+    <text x="185" y="236.5" class="font tiny" font-weight="700" fill="#047857" text-anchor="middle">长尾峰值降 2.75×；max/avg = 1.07×，数学完全等价</text>
+  </g>
+
+  <!-- ==================== BOTTOM PANEL: Three Mapping Tables + Async Comm ==================== -->
+  <g transform="translate(20, 326)">
+    <rect x="0" y="0" width="800" height="102" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="21" class="font panel-title">EplbState 三张映射表（每层独立维护）与独立 _EPLB 后台热迁移</text>
+
+    <!-- Table 1 -->
+    <rect x="16" y="31" width="246" height="58" rx="6" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="26" y="47" class="mono badge" fill="#1d4ed8">physical_to_logical_map</text>
+    <text x="26" y="64" class="mono tiny" fill="#1e40af">槽位 0..7 → [0, 2, 0, 3, 0, 4, 1, 5]</text>
+    <text x="26" y="80" class="font tiny" fill="#475569">每个物理槽位当前存放哪个逻辑专家</text>
+
+    <!-- Table 2 -->
+    <rect x="276" y="31" width="256" height="58" rx="6" fill="#ecfdf5" stroke="#059669"/>
+    <text x="286" y="47" class="mono badge" fill="#047857">logical_to_physical_map</text>
+    <text x="286" y="64" class="mono tiny" fill="#065f46">E0→[0,2,4], E1→[6,-1,-1], E2→[1,-1,-1]…</text>
+    <text x="286" y="80" class="font tiny" fill="#475569">前向路由时将逻辑 ID 分散到可用物理槽</text>
+
+    <!-- Table 3 + Async -->
+    <rect x="546" y="31" width="238" height="58" rx="6" fill="#f5f3ff" stroke="#7c3aed"/>
+    <text x="556" y="47" class="mono badge" fill="#5b21b6">logical_replica_count &amp; _EPLB</text>
+    <text x="556" y="64" class="mono tiny" fill="#5b21b6">c = [3, 1, 1, 1, 1, 1]（E0 3 副本）</text>
+    <text x="556" y="80" class="font tiny" fill="#475569">权重经独立 _EPLB 组搬入 staging 后原子切换</text>
+  </g>
+</svg>

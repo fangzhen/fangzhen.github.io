@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="430" viewBox="0 0 840 430">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .panel-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .label { font-size: 11.5px; fill: #334155; }
+      .small { font-size: 10.8px; fill: #475569; }
+      .rank-num { font-size: 12px; font-weight: 700; }
+      .rank-sub { font-size: 9.8px; }
+      .badge { font-size: 10.5px; font-weight: 700; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-purple-bi" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="429" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Attention DP × Wide-EP 并行分叉与四卡教学拓扑（DP=2, TP=2, EP=4）</text>
+  <text x="24" y="49" class="font subtitle">Attention 与 KV Cache 在小域本地 TP 间隔离扩展吞吐，MoE 路由专家跨全部 DP × TP 构成统一 Wide-EP 专家池</text>
+
+  <!-- ==================== LEFT PANEL: Why Split Attention vs MoE ==================== -->
+  <g transform="translate(20, 66)">
+    <rect x="0" y="0" width="290" height="344" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="25" class="font panel-title">两种朴素方案的瓶颈对比</text>
+
+    <!-- Option A: Full TP -->
+    <rect x="14" y="42" width="262" height="114" rx="7" fill="#fff1f2" stroke="#fda4af"/>
+    <text x="26" y="61" class="font badge" fill="#be123c">方案 A：全集群大 TP（例 TP=32）</text>
+    <rect x="26" y="70" width="238" height="24" rx="4" fill="#ffffff" stroke="#fecdd3"/>
+    <text x="145" y="86" class="font small" fill="#9f1239" text-anchor="middle">每卡 KV 头过少 / 被迫复制 KV Cache</text>
+    <rect x="26" y="100" width="238" height="24" rx="4" fill="#ffffff" stroke="#fecdd3"/>
+    <text x="145" y="116" class="font small" fill="#9f1239" text-anchor="middle">每层 Attention 均需跨节点 AllReduce</text>
+    <text x="26" y="144" class="font small" fill="#be123c">结论：通信域过大，单引擎并发吞吐受限</text>
+
+    <!-- Option B: Replicated DP -->
+    <rect x="14" y="170" width="262" height="114" rx="7" fill="#fffbeb" stroke="#fcd34d"/>
+    <text x="26" y="189" class="font badge" fill="#b45309">方案 B：多副本纯 DP（每副本存全专家）</text>
+    <rect x="26" y="198" width="238" height="24" rx="4" fill="#ffffff" stroke="#fde68a"/>
+    <text x="145" y="214" class="font small" fill="#92400e" text-anchor="middle">数百路由专家在每副本重复占显存</text>
+    <rect x="26" y="228" width="238" height="24" rx="4" fill="#ffffff" stroke="#fde68a"/>
+    <text x="145" y="244" class="font small" fill="#92400e" text-anchor="middle">单副本命中单专家的 token 批量偏小</text>
+    <text x="26" y="272" class="font small" fill="#b45309">结论：权重显存浪费，专家 GEMM 算力低效</text>
+
+    <!-- Conclusion pill -->
+    <rect x="14" y="296" width="262" height="36" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+    <text x="145" y="313" class="font badge" fill="#047857" text-anchor="middle">vLLM V1 解法：子模块并行维度解耦</text>
+    <text x="145" y="326" class="font rank-sub" fill="#065f46" text-anchor="middle">Attention 走独立 DP + 小 TP；MoE 走跨 DP Wide-EP</text>
+  </g>
+
+  <!-- ==================== RIGHT PANEL: 4-GPU Teaching Topology ==================== -->
+  <g transform="translate(326, 66)">
+    <rect x="0" y="0" width="494" height="344" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="25" class="font panel-title">四卡教学拓扑：Attention 独立域 vs MoE 跨引擎共享域</text>
+
+    <!-- Layer 1: Independent EngineCores -->
+    <rect x="16" y="40" width="222" height="44" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+    <text x="127" y="58" class="mono badge" fill="#1d4ed8" text-anchor="middle">DPEngineCoreProc (DP 0)</text>
+    <text x="127" y="74" class="font rank-sub" fill="#1e40af" text-anchor="middle">独立 Scheduler + KV Pool · 请求集 A (T₀=5)</text>
+
+    <rect x="256" y="40" width="222" height="44" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+    <text x="367" y="58" class="mono badge" fill="#047857" text-anchor="middle">DPEngineCoreProc (DP 1)</text>
+    <text x="367" y="74" class="font rank-sub" fill="#065f46" text-anchor="middle">独立 Scheduler + KV Pool · 请求集 B (T₁=8/0)</text>
+
+    <!-- Arrows down to Attention domains -->
+    <line x1="127" y1="84" x2="127" y2="104" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+    <line x1="367" y1="84" x2="367" y2="104" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+    <!-- Layer 2: Attention Local TP Domains -->
+    <rect x="16" y="108" width="222" height="72" rx="7" fill="#ffffff" stroke="#2563eb" stroke-width="1.4" stroke-dasharray="5,3"/>
+    <text x="26" y="124" class="mono badge" fill="#1d4ed8">Attention 本地 TP 组 [0, 1]</text>
+    <rect x="26" y="132" width="96" height="38" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="74" y="148" class="mono rank-num" fill="#1e40af" text-anchor="middle">Rank 0</text>
+    <text x="74" y="162" class="font rank-sub" fill="#1e40af" text-anchor="middle">KV_A 分片 0</text>
+    <rect x="132" y="132" width="96" height="38" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="180" y="148" class="mono rank-num" fill="#1e40af" text-anchor="middle">Rank 1</text>
+    <text x="180" y="162" class="font rank-sub" fill="#1e40af" text-anchor="middle">KV_A 分片 1</text>
+
+    <rect x="256" y="108" width="222" height="72" rx="7" fill="#ffffff" stroke="#059669" stroke-width="1.4" stroke-dasharray="5,3"/>
+    <text x="266" y="124" class="mono badge" fill="#047857">Attention 本地 TP 组 [2, 3]</text>
+    <rect x="266" y="132" width="96" height="38" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="314" y="148" class="mono rank-num" fill="#065f46" text-anchor="middle">Rank 2</text>
+    <text x="314" y="162" class="font rank-sub" fill="#065f46" text-anchor="middle">KV_B 分片 0</text>
+    <rect x="372" y="132" width="96" height="38" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="420" y="148" class="mono rank-num" fill="#065f46" text-anchor="middle">Rank 3</text>
+    <text x="420" y="162" class="font rank-sub" fill="#065f46" text-anchor="middle">KV_B 分片 1</text>
+
+    <!-- MoE SP Transition Band -->
+    <rect x="16" y="190" width="462" height="26" rx="13" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.2"/>
+    <text x="247" y="207" class="font badge" fill="#5b21b6" text-anchor="middle">MoE 入口：步前跨 DP 协商对齐形态 + MoE SP ReduceScatter 去重切片</text>
+
+    <!-- Layer 3: Unified Wide-EP Pool -->
+    <rect x="16" y="226" width="462" height="106" rx="8" fill="#f5f3ff" fill-opacity="0.55" stroke="#7c3aed" stroke-width="1.6"/>
+    <text x="28" y="244" class="mono badge" fill="#5b21b6">统一 Wide-EP 专家池：_EP 组 = [0, 1, 2, 3]（N_EP = DP × PCP × TP = 4）</text>
+
+    <!-- 4 Expert Cards -->
+    <rect x="26" y="254" width="102" height="44" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="77" y="271" class="mono rank-num" fill="#1e40af" text-anchor="middle">Rank 0</text>
+    <text x="77" y="287" class="mono rank-sub" fill="#1e40af" text-anchor="middle">专家 E0, E1</text>
+
+    <rect x="139" y="254" width="102" height="44" rx="5" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="190" y="271" class="mono rank-num" fill="#5b21b6" text-anchor="middle">Rank 1</text>
+    <text x="190" y="287" class="mono rank-sub" fill="#5b21b6" text-anchor="middle">专家 E2, E3</text>
+
+    <rect x="252" y="254" width="102" height="44" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="303" y="271" class="mono rank-num" fill="#065f46" text-anchor="middle">Rank 2</text>
+    <text x="303" y="287" class="mono rank-sub" fill="#065f46" text-anchor="middle">专家 E4, E5</text>
+
+    <rect x="365" y="254" width="102" height="44" rx="5" fill="#fef3c7" stroke="#d97706"/>
+    <text x="416" y="271" class="mono rank-num" fill="#92400e" text-anchor="middle">Rank 3</text>
+    <text x="416" y="287" class="mono rank-sub" fill="#92400e" text-anchor="middle">专家 E6, E7</text>
+
+    <!-- All-to-All bidirectional bar -->
+    <line x1="77" y1="312" x2="416" y2="312" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-bi)" marker-end="url(#arr-purple)"/>
+    <rect x="132" y="302" width="230" height="20" rx="10" fill="#ffffff" stroke="#c4b5fd"/>
+    <text x="247" y="316" class="font rank-sub" font-weight="700" fill="#5b21b6" text-anchor="middle">All-to-All Dispatch / Combine（跨 DP 共享专家）</text>
+  </g>
+</svg>

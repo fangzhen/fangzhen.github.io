@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="424" viewBox="0 0 840 424">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .panel-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .axis { font-size: 10.5px; font-weight: 600; fill: #64748b; }
+      .lbl { font-size: 11px; font-weight: 700; }
+      .tiny { font-size: 10px; fill: #475569; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="423" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Prefill Context Parallel（PCP）：因果注意力负载不均与 DualChunkSwap 均衡</text>
+  <text x="24" y="49" class="font subtitle">长度 L 的超长 Prompt 在 P = 4 张卡上的因果注意力有效计算面积（纵轴 Query 位置 q，横轴 Key 位置 k，仅下三角 k ≤ q 参与计算）</text>
+
+  <!-- ==================== LEFT PANEL: Naive Sequential Split ==================== -->
+  <g transform="translate(20, 64)">
+    <rect x="0" y="0" width="392" height="340" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="24" class="font panel-title">一、顺序切分（4 块）— 算力严重向末号卡倾斜</text>
+
+    <!-- Causal attention matrix (200x200 at x=46, y=54) -->
+    <g transform="translate(46, 54)">
+      <!-- Upper triangle masked background -->
+      <rect x="0" y="0" width="200" height="200" fill="#f1f5f9" stroke="#94a3b8"/>
+      <text x="136" y="56" class="font tiny" fill="#94a3b8" text-anchor="middle">因果掩码屏蔽</text>
+      <text x="136" y="71" class="mono tiny" fill="#94a3b8" text-anchor="middle">(k &gt; q)</text>
+
+      <!-- Band 0 (R0 Blue): y=0..50, triangle (0,0)-(0,50)-(50,50) -->
+      <polygon points="0,0 0,50 50,50" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+      <text x="18" y="41" class="mono lbl" fill="#1e40af" text-anchor="middle">R0</text>
+
+      <!-- Band 1 (R1 Green): y=50..100, trapezoid (0,50)-(50,50)-(100,100)-(0,100) -->
+      <polygon points="0,50 50,50 100,100 0,100" fill="#d1fae5" stroke="#059669" stroke-width="1.3"/>
+      <text x="38" y="81" class="mono lbl" fill="#065f46" text-anchor="middle">R1</text>
+
+      <!-- Band 2 (R2 Amber): y=100..150, trapezoid (0,100)-(100,100)-(150,150)-(0,150) -->
+      <polygon points="0,100 100,100 150,150 0,150" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>
+      <text x="64" y="131" class="mono lbl" fill="#92400e" text-anchor="middle">R2</text>
+
+      <!-- Band 3 (R3 Purple): y=150..200, trapezoid (0,150)-(150,150)-(200,200)-(0,200) -->
+      <polygon points="0,150 150,150 200,200 0,200" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.3"/>
+      <text x="90" y="181" class="mono lbl" fill="#5b21b6" text-anchor="middle">R3 (瓶颈)</text>
+
+      <!-- Axis labels -->
+      <text x="100" y="-8" class="font axis" text-anchor="middle">Key 序列位置 k（0 → L）</text>
+      <text x="-12" y="100" class="font axis" text-anchor="middle" transform="rotate(-90 -12 100)">Query 位置 q（0 → L）</text>
+    </g>
+
+    <!-- Per-rank compute bar chart on right (x=264, y=64) -->
+    <g transform="translate(262, 64)">
+      <text x="0" y="0" class="font tiny" font-weight="700" fill="#334155">各卡有效计算量</text>
+
+      <text x="0" y="28" class="mono tiny" font-weight="700" fill="#1e40af">R0</text>
+      <rect x="24" y="17" width="13" height="16" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="42" y="29" class="mono tiny" fill="#1e40af">1× (6%)</text>
+
+      <text x="0" y="78" class="mono tiny" font-weight="700" fill="#065f46">R1</text>
+      <rect x="24" y="67" width="39" height="16" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="68" y="79" class="mono tiny" fill="#065f46">3× (19%)</text>
+
+      <text x="0" y="128" class="mono tiny" font-weight="700" fill="#92400e">R2</text>
+      <rect x="24" y="117" width="65" height="16" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="28" y="129" class="mono tiny" font-weight="700" fill="#92400e">5× (31%)</text>
+
+      <text x="0" y="178" class="mono tiny" font-weight="700" fill="#5b21b6">R3</text>
+      <rect x="24" y="167" width="91" height="16" rx="3" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+      <text x="28" y="179" class="mono tiny" font-weight="700" fill="#5b21b6">7× (44%)</text>
+    </g>
+
+    <rect x="16" y="274" width="360" height="52" rx="6" fill="#fff1f2" stroke="#fda4af"/>
+    <text x="26" y="294" class="font tiny" fill="#9f1239" font-weight="700">算力比例 R0 : R1 : R2 : R3 = 1 : 3 : 5 : 7</text>
+    <text x="26" y="313" class="font tiny" fill="#9f1239">R0–R2 算完后被迫长时间同步等待 R3，扩展效率大幅下降。</text>
+  </g>
+
+  <!-- ==================== RIGHT PANEL: DualChunkSwap (2P = 8 chunks) ==================== -->
+  <g transform="translate(428, 64)">
+    <rect x="0" y="0" width="392" height="340" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="24" class="font panel-title">二、DualChunkSwap（切 2P = 8 块首尾配对）</text>
+
+    <!-- Causal attention matrix (200x200 at x=46, y=54), 8 horizontal bands of height 25 -->
+    <g transform="translate(46, 54)">
+      <rect x="0" y="0" width="200" height="200" fill="#f1f5f9" stroke="#94a3b8"/>
+      <text x="136" y="56" class="font tiny" fill="#94a3b8" text-anchor="middle">因果掩码屏蔽</text>
+      <text x="136" y="71" class="mono tiny" fill="#94a3b8" text-anchor="middle">(k &gt; q)</text>
+
+      <!-- C0 (y=0..25): R0 Blue -->
+      <polygon points="0,0 0,25 25,25" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+      <text x="-18" y="16" class="mono tiny" font-weight="700" fill="#1e40af">C0</text>
+      <!-- C1 (y=25..50): R1 Green -->
+      <polygon points="0,25 25,25 50,50 0,50" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+      <text x="-18" y="41" class="mono tiny" font-weight="700" fill="#065f46">C1</text>
+      <!-- C2 (y=50..75): R2 Amber -->
+      <polygon points="0,50 50,50 75,75 0,75" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+      <text x="-18" y="66" class="mono tiny" font-weight="700" fill="#92400e">C2</text>
+      <!-- C3 (y=75..100): R3 Purple -->
+      <polygon points="0,75 75,75 100,100 0,100" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.2"/>
+      <text x="-18" y="91" class="mono tiny" font-weight="700" fill="#5b21b6">C3</text>
+      <!-- C4 (y=100..125): R3 Purple -->
+      <polygon points="0,100 100,100 125,125 0,125" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.2"/>
+      <text x="-18" y="116" class="mono tiny" font-weight="700" fill="#5b21b6">C4</text>
+      <!-- C5 (y=125..150): R2 Amber -->
+      <polygon points="0,125 125,125 150,150 0,150" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+      <text x="-18" y="141" class="mono tiny" font-weight="700" fill="#92400e">C5</text>
+      <!-- C6 (y=150..175): R1 Green -->
+      <polygon points="0,150 150,150 175,175 0,175" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+      <text x="-18" y="166" class="mono tiny" font-weight="700" fill="#065f46">C6</text>
+      <!-- C7 (y=175..200): R0 Blue -->
+      <polygon points="0,175 175,175 200,200 0,200" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+      <text x="-18" y="191" class="mono tiny" font-weight="700" fill="#1e40af">C7</text>
+
+      <!-- Inline chunk rank labels on larger bands -->
+      <text x="36" y="92" class="mono tiny" font-weight="700" fill="#5b21b6">R3</text>
+      <text x="52" y="117" class="mono tiny" font-weight="700" fill="#5b21b6">R3</text>
+      <text x="64" y="142" class="mono tiny" font-weight="700" fill="#92400e">R2</text>
+      <text x="78" y="167" class="mono tiny" font-weight="700" fill="#065f46">R1</text>
+      <text x="90" y="192" class="mono tiny" font-weight="700" fill="#1e40af">R0</text>
+
+      <text x="100" y="-8" class="font axis" text-anchor="middle">Key 序列位置 k（全量 latent KV）</text>
+    </g>
+
+    <!-- Balanced paired bars on right -->
+    <g transform="translate(260, 64)">
+      <text x="0" y="0" class="font tiny" font-weight="700" fill="#334155">配对后各卡计算量</text>
+
+      <text x="0" y="24" class="mono tiny" font-weight="700" fill="#1e40af">R0: C0+C7</text>
+      <rect x="0" y="30" width="84" height="16" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="90" y="42" class="mono tiny" font-weight="700" fill="#1e40af">25%</text>
+
+      <text x="0" y="72" class="mono tiny" font-weight="700" fill="#065f46">R1: C1+C6</text>
+      <rect x="0" y="78" width="84" height="16" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="90" y="90" class="mono tiny" font-weight="700" fill="#065f46">25%</text>
+
+      <text x="0" y="120" class="mono tiny" font-weight="700" fill="#92400e">R2: C2+C5</text>
+      <rect x="0" y="126" width="84" height="16" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="90" y="138" class="mono tiny" font-weight="700" fill="#92400e">25%</text>
+
+      <text x="0" y="168" class="mono tiny" font-weight="700" fill="#5b21b6">R3: C3+C4</text>
+      <rect x="0" y="174" width="84" height="16" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="90" y="186" class="mono tiny" font-weight="700" fill="#5b21b6">25%</text>
+    </g>
+
+    <rect x="16" y="274" width="360" height="52" rx="6" fill="#ecfdf5" stroke="#34d399"/>
+    <text x="26" y="294" class="font tiny" fill="#065f46" font-weight="700">对称配对 (r, 2P-1-r)：每卡承担块下标之和均为 7</text>
+    <text x="26" y="313" class="font tiny" fill="#065f46">小三角 + 大梯形互补，四卡算力比严格对齐为 1 : 1 : 1 : 1。</text>
+  </g>
+</svg>

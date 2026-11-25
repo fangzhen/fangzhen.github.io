@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="466" viewBox="0 0 840 466">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .panel-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .label { font-size: 11px; fill: #334155; }
+      .small { font-size: 10.3px; fill: #475569; }
+      .badge { font-size: 10.5px; font-weight: 700; }
+      .tiny { font-size: 9.5px; }
+    </style>
+    <marker id="arr-gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e11d48"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="465" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Wide-EP 通信范式（AG/RS vs 定向 A2A）、激活布局与 MoE SP 去重机制</text>
+  <text x="24" y="49" class="font subtitle">上：非定向全收集与定向点对点路由的流量差异及两种激活布局；下：MoE SP 通过补齐 + ReduceScatter 消除 TP 倍重复路由</text>
+
+  <!-- ==================== TOP SECTION: AG/RS vs Targeted A2A & Layouts ==================== -->
+  <g transform="translate(20, 64)">
+    <!-- Left Box: AG/RS vs Targeted A2A -->
+    <rect x="0" y="0" width="526" height="190" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="22" class="font panel-title">一、EP 通信范式对比（N_EP = 4，单 token 选 top-k = 2 专家）</text>
+
+    <!-- Sub-box 1: AG/RS -->
+    <rect x="14" y="34" width="242" height="144" rx="6" fill="#fff1f2" stroke="#fda4af"/>
+    <text x="24" y="52" class="font badge" fill="#be123c">AllGather / ReduceScatter（默认）</text>
+    <text x="24" y="67" class="font tiny" fill="#9f1239">全组广播全部 token，各卡筛选本地专家</text>
+
+    <!-- 4 ranks sending to all -->
+    <g transform="translate(24, 78)">
+      <rect x="0" y="0" width="46" height="24" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="23" y="16" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">R0: t0</text>
+      <rect x="58" y="0" width="46" height="24" rx="4" fill="#d1fae5" stroke="#059669"/>
+      <text x="81" y="16" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">R1: t1</text>
+      <rect x="116" y="0" width="46" height="24" rx="4" fill="#fef3c7" stroke="#d97706"/>
+      <text x="139" y="16" class="mono tiny" font-weight="700" fill="#92400e" text-anchor="middle">R2: t2</text>
+      <rect x="174" y="0" width="46" height="24" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="197" y="16" class="mono tiny" font-weight="700" fill="#5b21b6" text-anchor="middle">R3: t3</text>
+
+      <!-- All-gather banner -->
+      <line x1="110" y1="26" x2="110" y2="42" stroke="#e11d48" stroke-width="1.6" marker-end="url(#arr-rose)"/>
+      <rect x="0" y="45" width="220" height="26" rx="4" fill="#ffffff" stroke="#e11d48"/>
+      <text x="110" y="62" class="mono tiny" font-weight="700" fill="#9f1239" text-anchor="middle">每卡收到全量 [t0, t1, t2, t3]</text>
+    </g>
+    <text x="24" y="168" class="font tiny" fill="#be123c">流量随 N_EP 线性放大；通用且支持 CUDA Graph</text>
+
+    <!-- Sub-box 2: Targeted A2A -->
+    <rect x="270" y="34" width="242" height="144" rx="6" fill="#ecfdf5" stroke="#059669"/>
+    <text x="280" y="52" class="font badge" fill="#047857">定向 All-to-All（DeepEP / nixl_ep）</text>
+    <text x="280" y="67" class="font tiny" fill="#065f46">仅向命中专家所在目标 rank 发送（top-k）</text>
+
+    <g transform="translate(280, 78)">
+      <rect x="0" y="0" width="46" height="24" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="23" y="16" class="mono tiny" font-weight="700" fill="#1e40af" text-anchor="middle">R0: t0</text>
+      <rect x="58" y="0" width="46" height="24" rx="4" fill="#d1fae5" stroke="#059669"/>
+      <text x="81" y="16" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">R1: t1</text>
+      <rect x="116" y="0" width="46" height="24" rx="4" fill="#fef3c7" stroke="#d97706"/>
+      <text x="139" y="16" class="mono tiny" font-weight="700" fill="#92400e" text-anchor="middle">R2: t2</text>
+      <rect x="174" y="0" width="46" height="24" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="197" y="16" class="mono tiny" font-weight="700" fill="#5b21b6" text-anchor="middle">R3: t3</text>
+
+      <!-- Sparse targeted arrows -->
+      <line x1="23" y1="24" x2="81" y2="44" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+      <line x1="23" y1="24" x2="197" y2="44" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+      <line x1="139" y1="24" x2="23" y2="44" stroke="#059669" stroke-width="1.2" stroke-dasharray="3,2" marker-end="url(#arr-green)"/>
+
+      <rect x="0" y="45" width="46" height="26" rx="4" fill="#ffffff" stroke="#059669"/>
+      <text x="23" y="61" class="mono tiny" fill="#065f46" text-anchor="middle">E0,1</text>
+      <rect x="58" y="45" width="46" height="26" rx="4" fill="#ffffff" stroke="#059669"/>
+      <text x="81" y="61" class="mono tiny" fill="#065f46" text-anchor="middle">E2,3</text>
+      <rect x="116" y="45" width="46" height="26" rx="4" fill="#ffffff" stroke="#059669"/>
+      <text x="139" y="61" class="mono tiny" fill="#065f46" text-anchor="middle">E4,5</text>
+      <rect x="174" y="45" width="46" height="26" rx="4" fill="#ffffff" stroke="#059669"/>
+      <text x="197" y="61" class="mono tiny" fill="#065f46" text-anchor="middle">E6,7</text>
+    </g>
+    <text x="280" y="168" class="font tiny" fill="#047857">流量随 k 扩展而非 N_EP；k &lt; N_EP 时显著省带宽</text>
+
+    <!-- Right Box: Activation Formats -->
+    <rect x="542" y="0" width="258" height="190" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="556" y="22" class="font panel-title">二、两种激活布局协议</text>
+
+    <!-- Standard 2D -->
+    <rect x="556" y="34" width="230" height="66" rx="6" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="566" y="51" class="mono badge" fill="#1d4ed8">Standard: [M, H] 紧凑 2D</text>
+    <rect x="566" y="59" width="210" height="14" rx="3" fill="#dbeafe" stroke="#60a5fa"/>
+    <text x="671" y="69.5" class="mono tiny" fill="#1e40af" text-anchor="middle">按实际命中行紧凑排布（变长 M）</text>
+    <text x="566" y="91" class="font tiny" fill="#334155">适配 AG/RS、DeepEP HT 与大批量 Prefill</text>
+
+    <!-- BatchedExperts 3D -->
+    <rect x="556" y="110" width="230" height="68" rx="6" fill="#f5f3ff" stroke="#7c3aed"/>
+    <text x="566" y="127" class="mono badge" fill="#5b21b6">BatchedExperts: [E_loc, C, H]</text>
+    <g transform="translate(566, 134)">
+      <rect x="0" y="0" width="98" height="16" rx="3" fill="#ede9fe" stroke="#8b5cf6"/>
+      <rect x="0" y="0" width="56" height="16" rx="3" fill="#7c3aed"/>
+      <text x="28" y="11" class="mono tiny" fill="#ffffff" text-anchor="middle">E0 有效</text>
+      <text x="77" y="11" class="mono tiny" fill="#6d28d9" text-anchor="middle">空槽</text>
+
+      <rect x="108" y="0" width="102" height="16" rx="3" fill="#ede9fe" stroke="#8b5cf6"/>
+      <rect x="108" y="0" width="38" height="16" rx="3" fill="#7c3aed"/>
+      <text x="127" y="11" class="mono tiny" fill="#ffffff" text-anchor="middle">E1</text>
+      <text x="174" y="11" class="mono tiny" fill="#6d28d9" text-anchor="middle">定容 C</text>
+    </g>
+    <text x="566" y="168" class="font tiny" fill="#334155">静态定容 + 计数，适配 DeepEP LL / CUDA Graph</text>
+  </g>
+
+  <!-- ==================== BOTTOM SECTION: MoE SP Dedup (4-GPU DP=2, TP=2) ==================== -->
+  <g transform="translate(20, 268)">
+    <rect x="0" y="0" width="800" height="182" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font panel-title">三、MoE Sequence Parallel（MoE SP）：消除 TP 倍重复路由与延迟恢复（以 DP 0, TP=2, T₀=5 为例）</text>
+
+    <!-- Left: Without MoE SP -->
+    <rect x="16" y="34" width="286" height="134" rx="6" fill="#fff1f2" stroke="#fda4af"/>
+    <text x="28" y="52" class="font badge" fill="#be123c">无 MoE SP：TP AllReduce 造成 TP 倍冗余</text>
+
+    <rect x="24" y="62" width="128" height="32" rx="4" fill="#ffffff" stroke="#e11d48"/>
+    <text x="88" y="76" class="mono tiny" font-weight="700" fill="#9f1239" text-anchor="middle">Rank 0 (DP0, TP0)</text>
+    <text x="88" y="89" class="mono tiny" fill="#be123c" text-anchor="middle">完整 [5,H] → 路由 5 行</text>
+
+    <rect x="164" y="62" width="128" height="32" rx="4" fill="#ffffff" stroke="#e11d48"/>
+    <text x="228" y="76" class="mono tiny" font-weight="700" fill="#9f1239" text-anchor="middle">Rank 1 (DP0, TP1)</text>
+    <text x="228" y="89" class="mono tiny" fill="#be123c" text-anchor="middle">同 [5,H] → 重复路由</text>
+
+    <line x1="88" y1="94" x2="156" y2="112" stroke="#e11d48" stroke-width="1.5" marker-end="url(#arr-rose)"/>
+    <line x1="228" y1="94" x2="156" y2="112" stroke="#e11d48" stroke-width="1.5" marker-end="url(#arr-rose)"/>
+
+    <rect x="28" y="114" width="258" height="42" rx="5" fill="#ffe4e6" stroke="#fb7185"/>
+    <text x="157" y="131" class="font small" font-weight="700" fill="#9f1239" text-anchor="middle">同一份 5 行被发送 2 次 → 10 行进入 EP</text>
+    <text x="157" y="147" class="font tiny" fill="#be123c" text-anchor="middle">Router 计算、A2A 流量与专家 GEMM 均放大 TP 倍</text>
+
+    <!-- Right: With MoE SP -->
+    <rect x="318" y="34" width="466" height="134" rx="6" fill="#ecfdf5" stroke="#059669"/>
+    <text x="330" y="52" class="font badge" fill="#047857">开启 MoE SP：补齐 + ReduceScatter 去重 + 跨层延迟 AllGather</text>
+
+    <!-- Step flow boxes -->
+    <rect x="330" y="64" width="96" height="58" rx="5" fill="#ffffff" stroke="#2563eb"/>
+    <text x="378" y="79" class="font tiny" font-weight="700" fill="#1d4ed8" text-anchor="middle">o_proj 部分和</text>
+    <text x="378" y="94" class="mono tiny" fill="#334155" text-anchor="middle">R0/R1: [5, H]</text>
+    <text x="378" y="109" class="mono tiny" fill="#2563eb" text-anchor="middle">pad → [6, H]</text>
+
+    <line x1="426" y1="93" x2="442" y2="93" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-green)"/>
+
+    <rect x="444" y="64" width="110" height="58" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="499" y="79" class="mono tiny" font-weight="700" fill="#065f46" text-anchor="middle">ReduceScatter</text>
+    <text x="499" y="94" class="mono tiny" fill="#047857" text-anchor="middle">R0: 行 0..2 [3,H]</text>
+    <text x="499" y="109" class="mono tiny" fill="#047857" text-anchor="middle">R1: 行 3..5 [3,H]</text>
+
+    <line x1="554" y1="93" x2="570" y2="93" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-green)"/>
+
+    <rect x="572" y="64" width="96" height="58" rx="5" fill="#f5f3ff" stroke="#7c3aed"/>
+    <text x="620" y="79" class="font tiny" font-weight="700" fill="#5b21b6" text-anchor="middle">无重复路由 EP</text>
+    <text x="620" y="94" class="font tiny" fill="#6d28d9" text-anchor="middle">每 token 仅 1 次</text>
+    <text x="620" y="109" class="mono tiny" fill="#5b21b6" text-anchor="middle">A2A 流量降 1/TP</text>
+
+    <line x1="668" y1="93" x2="684" y2="93" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+    <rect x="686" y="64" width="88" height="58" rx="5" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="730" y="79" class="font tiny" font-weight="700" fill="#1d4ed8" text-anchor="middle">下层延迟恢复</text>
+    <text x="730" y="94" class="mono tiny" fill="#1e40af" text-anchor="middle">RMSNorm 分片</text>
+    <text x="730" y="109" class="mono tiny" fill="#1e40af" text-anchor="middle">AG → [5, H]</text>
+
+    <rect x="330" y="132" width="444" height="26" rx="4" fill="#ffffff" stroke="#a7f3d0"/>
+    <text x="552" y="149" class="font tiny" fill="#065f46" text-anchor="middle">TP 域总通信量不变（AllReduce = RS + AG），EP 跨卡流量降为 1/TP，residual 保持分片</text>
+  </g>
+</svg>

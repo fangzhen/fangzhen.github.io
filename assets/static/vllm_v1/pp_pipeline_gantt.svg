@@ -1,0 +1,211 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="456" viewBox="0 0 840 456">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .sec-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .lane-lbl { font-size: 11.5px; font-weight: 700; fill: #334155; }
+      .lane-sub { font-size: 10px; fill: #64748b; }
+      .tick { font-size: 11px; font-weight: 600; fill: #64748b; }
+      .blk-txt { font-size: 11.5px; font-weight: 700; }
+      .blk-sub { font-size: 9.8px; }
+      .note { font-size: 10.8px; fill: #475569; }
+    </style>
+    <pattern id="hatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#fda4af" stroke-width="2"/>
+    </pattern>
+    <marker id="arr-p2p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-bcast" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e11d48"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="455" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Pipeline Parallel（PP）：单批同步气泡 vs V1 多批流水线重叠（PP = 2 示例）</text>
+  <text x="24" y="49" class="font subtitle">上：单批同步等待采样结果导致一半时间空转；下：V1 batch_queue 交错派发 Batch A / B 并由 PPHandler 侧流回传</text>
+
+  <!-- ==================== TOP TRACK: Naive Sync PP ==================== -->
+  <g transform="translate(20, 62)">
+    <rect x="0" y="0" width="800" height="156" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font sec-title">一、单批同步执行：每个微步等待末级采样返回（50% 流水线气泡）</text>
+
+    <!-- Time axis ticks: 6 slots from x=120 to x=780 (width 110 each) -->
+    <g class="mono tick" text-anchor="middle">
+      <text x="175" y="42">Step 0</text>
+      <text x="285" y="42">Step 1</text>
+      <text x="395" y="42">Step 2</text>
+      <text x="505" y="42">Step 3</text>
+      <text x="615" y="42">Step 4</text>
+      <text x="725" y="42">Step 5</text>
+    </g>
+    <!-- Vertical grid lines -->
+    <g stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3">
+      <line x1="120" y1="48" x2="120" y2="132"/>
+      <line x1="230" y1="48" x2="230" y2="132"/>
+      <line x1="340" y1="48" x2="340" y2="132"/>
+      <line x1="450" y1="48" x2="450" y2="132"/>
+      <line x1="560" y1="48" x2="560" y2="132"/>
+      <line x1="670" y1="48" x2="670" y2="132"/>
+      <line x1="780" y1="48" x2="780" y2="132"/>
+    </g>
+
+    <!-- Swimlane labels -->
+    <text x="16" y="69" class="font lane-lbl">PP Stage 0</text>
+    <text x="16" y="83" class="font lane-sub">前序层</text>
+    <text x="16" y="113" class="font lane-lbl">PP Stage 1</text>
+    <text x="16" y="127" class="font lane-sub">末级层 + 采样</text>
+
+    <!-- Stage 0 blocks (y=52, h=34) -->
+    <!-- t0: Batch A s0 -->
+    <rect x="124" y="52" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="175" y="68" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s0)</text>
+    <text x="175" y="81" class="font blk-sub" fill="#1e40af" text-anchor="middle">前向 + P2P 发</text>
+    <!-- t1: Idle -->
+    <rect x="234" y="52" width="102" height="34" rx="5" fill="url(#hatch)" stroke="#fda4af"/>
+    <text x="285" y="73" class="font blk-txt" fill="#be123c" text-anchor="middle">气泡（等待）</text>
+    <!-- t2: Batch A s1 -->
+    <rect x="344" y="52" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="395" y="68" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s1)</text>
+    <text x="395" y="81" class="font blk-sub" fill="#1e40af" text-anchor="middle">用 s0 新 token</text>
+    <!-- t3: Idle -->
+    <rect x="454" y="52" width="102" height="34" rx="5" fill="url(#hatch)" stroke="#fda4af"/>
+    <text x="505" y="73" class="font blk-txt" fill="#be123c" text-anchor="middle">气泡（等待）</text>
+    <!-- t4: Batch A s2 -->
+    <rect x="564" y="52" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="615" y="68" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s2)</text>
+    <text x="615" y="81" class="font blk-sub" fill="#1e40af" text-anchor="middle">用 s1 新 token</text>
+    <!-- t5: Idle -->
+    <rect x="674" y="52" width="102" height="34" rx="5" fill="url(#hatch)" stroke="#fda4af"/>
+    <text x="725" y="73" class="font blk-txt" fill="#be123c" text-anchor="middle">气泡（等待）</text>
+
+    <!-- Stage 1 blocks (y=96, h=34) -->
+    <!-- t0: Idle -->
+    <rect x="124" y="96" width="102" height="34" rx="5" fill="url(#hatch)" stroke="#fda4af"/>
+    <text x="175" y="117" class="font blk-txt" fill="#be123c" text-anchor="middle">气泡（等待）</text>
+    <!-- t1: Batch A s0 -->
+    <rect x="234" y="96" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="285" y="112" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s0)</text>
+    <text x="285" y="125" class="font blk-sub" fill="#1e40af" text-anchor="middle">前向 + 采样</text>
+    <!-- t2: Idle -->
+    <rect x="344" y="96" width="102" height="34" rx="5" fill="url(#hatch)" stroke="#fda4af"/>
+    <text x="395" y="117" class="font blk-txt" fill="#be123c" text-anchor="middle">气泡（等待）</text>
+    <!-- t3: Batch A s1 -->
+    <rect x="454" y="96" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="505" y="112" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s1)</text>
+    <text x="505" y="125" class="font blk-sub" fill="#1e40af" text-anchor="middle">前向 + 采样</text>
+    <!-- t4: Idle -->
+    <rect x="564" y="96" width="102" height="34" rx="5" fill="url(#hatch)" stroke="#fda4af"/>
+    <text x="615" y="117" class="font blk-txt" fill="#be123c" text-anchor="middle">气泡（等待）</text>
+    <!-- t5: Batch A s2 -->
+    <rect x="674" y="96" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="725" y="112" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s2)</text>
+    <text x="725" y="125" class="font blk-sub" fill="#1e40af" text-anchor="middle">前向 + 采样</text>
+
+    <!-- Diagonal handoff arrows -->
+    <line x1="226" y1="84" x2="235" y2="98" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-p2p)"/>
+    <line x1="336" y1="98" x2="345" y2="84" stroke="#e11d48" stroke-width="1.5" stroke-dasharray="3,2" marker-end="url(#arr-bcast)"/>
+
+    <text x="16" y="148" class="font note">同一时刻仅 1 个 Stage 在工作；自回归依赖使 Stage 0 必须等末级采出 token 后才能开始下一步。</text>
+  </g>
+
+  <!-- ==================== BOTTOM TRACK: V1 Pipeline Overlap ==================== -->
+  <g transform="translate(20, 232)">
+    <rect x="0" y="0" width="800" height="208" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="22" class="font sec-title">二、vLLM V1 流水线重叠：batch_queue 维护 PP (+1) 个在途批次 + PPHandler 侧流回传</text>
+
+    <!-- Time axis ticks -->
+    <g class="mono tick" text-anchor="middle">
+      <text x="175" y="42">Step 0</text>
+      <text x="285" y="42">Step 1</text>
+      <text x="395" y="42">Step 2</text>
+      <text x="505" y="42">Step 3</text>
+      <text x="615" y="42">Step 4</text>
+      <text x="725" y="42">Step 5</text>
+    </g>
+    <g stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3">
+      <line x1="120" y1="48" x2="120" y2="162"/>
+      <line x1="230" y1="48" x2="230" y2="162"/>
+      <line x1="340" y1="48" x2="340" y2="162"/>
+      <line x1="450" y1="48" x2="450" y2="162"/>
+      <line x1="560" y1="48" x2="560" y2="162"/>
+      <line x1="670" y1="48" x2="670" y2="162"/>
+      <line x1="780" y1="48" x2="780" y2="162"/>
+    </g>
+
+    <!-- Swimlane labels -->
+    <text x="16" y="69" class="font lane-lbl">PP Stage 0</text>
+    <text x="16" y="83" class="font lane-sub">前序层</text>
+
+    <text x="16" y="106" class="mono lane-sub" fill="#be123c" font-weight="700">broadcast_stream</text>
+
+    <text x="16" y="139" class="font lane-lbl">PP Stage 1</text>
+    <text x="16" y="153" class="font lane-sub">末级层 + 采样</text>
+
+    <!-- Stage 0 blocks (y=52, h=34): A(s0), B(s0), A(s1), B(s1), A(s2), B(s2) -->
+    <rect x="124" y="52" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="175" y="68" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s0)</text>
+    <text x="175" y="81" class="font blk-sub" fill="#1e40af" text-anchor="middle">挂起 recv(A)</text>
+
+    <rect x="234" y="52" width="102" height="34" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="285" y="68" class="mono blk-txt" fill="#065f46" text-anchor="middle">Batch B (s0)</text>
+    <text x="285" y="81" class="font blk-sub" fill="#065f46" text-anchor="middle">挂起 recv(B)</text>
+
+    <rect x="344" y="52" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="395" y="68" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s1)</text>
+    <text x="395" y="81" class="font blk-sub" fill="#1e40af" text-anchor="middle">消费 A 采样</text>
+
+    <rect x="454" y="52" width="102" height="34" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="505" y="68" class="mono blk-txt" fill="#065f46" text-anchor="middle">Batch B (s1)</text>
+    <text x="505" y="81" class="font blk-sub" fill="#065f46" text-anchor="middle">消费 B 采样</text>
+
+    <rect x="564" y="52" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="615" y="68" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s2)</text>
+    <text x="615" y="81" class="font blk-sub" fill="#1e40af" text-anchor="middle">消费 A 采样</text>
+
+    <rect x="674" y="52" width="102" height="34" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="725" y="68" class="mono blk-txt" fill="#065f46" text-anchor="middle">Batch B (s2)</text>
+    <text x="725" y="81" class="font blk-sub" fill="#065f46" text-anchor="middle">消费 B 采样</text>
+
+    <!-- Middle side-stream band (y=93..115) -->
+    <rect x="124" y="93" width="652" height="22" rx="4" fill="#fff1f2" stroke="#fecdd3"/>
+    <text x="175" y="108" class="font blk-sub" fill="#9f1239" text-anchor="middle">侧流反向广播:</text>
+    <text x="305" y="108" class="mono blk-sub" font-weight="700" fill="#be123c" text-anchor="middle">bcast(A s0) ↗</text>
+    <text x="415" y="108" class="mono blk-sub" font-weight="700" fill="#be123c" text-anchor="middle">bcast(B s0) ↗</text>
+    <text x="525" y="108" class="mono blk-sub" font-weight="700" fill="#be123c" text-anchor="middle">bcast(A s1) ↗</text>
+    <text x="635" y="108" class="mono blk-sub" font-weight="700" fill="#be123c" text-anchor="middle">bcast(B s1) ↗</text>
+
+    <!-- Stage 1 blocks (y=122, h=34): Warmup, A(s0), B(s0), A(s1), B(s1), A(s2) -->
+    <rect x="124" y="122" width="102" height="34" rx="5" fill="#f1f5f9" stroke="#cbd5e1" stroke-dasharray="4,3"/>
+    <text x="175" y="143" class="font blk-sub" fill="#64748b" text-anchor="middle">启动预热（1 槽）</text>
+
+    <rect x="234" y="122" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="285" y="138" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s0)</text>
+    <text x="285" y="151" class="font blk-sub" fill="#1e40af" text-anchor="middle">采样 + 侧流广播</text>
+
+    <rect x="344" y="122" width="102" height="34" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="395" y="138" class="mono blk-txt" fill="#065f46" text-anchor="middle">Batch B (s0)</text>
+    <text x="395" y="151" class="font blk-sub" fill="#065f46" text-anchor="middle">采样 + 侧流广播</text>
+
+    <rect x="454" y="122" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="505" y="138" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s1)</text>
+    <text x="505" y="151" class="font blk-sub" fill="#1e40af" text-anchor="middle">采样 + 侧流广播</text>
+
+    <rect x="564" y="122" width="102" height="34" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="615" y="138" class="mono blk-txt" fill="#065f46" text-anchor="middle">Batch B (s1)</text>
+    <text x="615" y="151" class="font blk-sub" fill="#065f46" text-anchor="middle">采样 + 侧流广播</text>
+
+    <rect x="674" y="122" width="102" height="34" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="725" y="138" class="mono blk-txt" fill="#1e40af" text-anchor="middle">Batch A (s2)</text>
+    <text x="725" y="151" class="font blk-sub" fill="#1e40af" text-anchor="middle">采样 + 侧流广播</text>
+
+    <!-- Bottom annotations -->
+    <rect x="16" y="168" width="768" height="30" rx="5" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="26" y="187" class="font note">• 同一 Decode 请求按 <tspan class="mono" font-weight="700" fill="#1e40af">next_decode_eligible_step = step + pp_size</tspan> 隔 PP 步入队（A: 0→2→4，B: 1→3→5），预热后双段满载。</text>
+  </g>
+</svg>

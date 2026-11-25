@@ -1,0 +1,307 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="468" viewBox="0 0 840 468">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .card-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .card-note { font-size: 11px; fill: #475569; }
+      .col-hdr { font-size: 11px; font-weight: 600; fill: #64748b; }
+      .rank-lbl { font-size: 11px; font-weight: 600; fill: #475569; }
+      .cell-txt { font-size: 11px; font-weight: 600; }
+      .op-lbl { font-size: 11px; font-weight: 700; fill: #0f172a; }
+    </style>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0.5" y="0.5" width="839" height="467" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">四类核心集合通信原语（4 卡示例：Rank 0–3）</text>
+  <text x="24" y="49" class="font subtitle">统一色板约定：蓝 = Rank 0 / 槽位 0，绿 = Rank 1 / 槽位 1，琥珀 = Rank 2 / 槽位 2，紫 = Rank 3 / 槽位 3</text>
+
+  <!-- ==================== CARD 1: AllReduce ==================== -->
+  <g transform="translate(20, 64)">
+    <rect x="0" y="0" width="390" height="186" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="24" class="font card-title">1. AllReduce（全规约求和）</text>
+    <text x="78" y="43" class="font col-hdr" text-anchor="middle">通信前</text>
+    <text x="288" y="43" class="font col-hdr" text-anchor="middle">通信后（各卡拿到相同总和）</text>
+
+    <!-- Ranks before -->
+    <g class="mono rank-lbl">
+      <text x="14" y="69">R0</text>
+      <text x="14" y="95">R1</text>
+      <text x="14" y="121">R2</text>
+      <text x="14" y="147">R3</text>
+    </g>
+    <rect x="38" y="53" width="80" height="22" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="78" y="68" class="mono cell-txt" fill="#1e40af" text-anchor="middle">A0</text>
+    <rect x="38" y="79" width="80" height="22" rx="4" fill="#d1fae5" stroke="#059669"/>
+    <text x="78" y="94" class="mono cell-txt" fill="#065f46" text-anchor="middle">A1</text>
+    <rect x="38" y="105" width="80" height="22" rx="4" fill="#fef3c7" stroke="#d97706"/>
+    <text x="78" y="120" class="mono cell-txt" fill="#92400e" text-anchor="middle">A2</text>
+    <rect x="38" y="131" width="80" height="22" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="78" y="146" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">A3</text>
+
+    <!-- Arrow -->
+    <line x1="128" y1="103" x2="188" y2="103" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="158" y="95" class="mono op-lbl" text-anchor="middle">Sum</text>
+
+    <!-- Ranks after -->
+    <rect x="198" y="53" width="176" height="22" rx="4" fill="#e0e7ff" stroke="#4f46e5"/>
+    <text x="286" y="68" class="mono cell-txt" fill="#312e81" text-anchor="middle">A0 + A1 + A2 + A3</text>
+    <rect x="198" y="79" width="176" height="22" rx="4" fill="#e0e7ff" stroke="#4f46e5"/>
+    <text x="286" y="94" class="mono cell-txt" fill="#312e81" text-anchor="middle">A0 + A1 + A2 + A3</text>
+    <rect x="198" y="105" width="176" height="22" rx="4" fill="#e0e7ff" stroke="#4f46e5"/>
+    <text x="286" y="120" class="mono cell-txt" fill="#312e81" text-anchor="middle">A0 + A1 + A2 + A3</text>
+    <rect x="198" y="131" width="176" height="22" rx="4" fill="#e0e7ff" stroke="#4f46e5"/>
+    <text x="286" y="146" class="mono cell-txt" fill="#312e81" text-anchor="middle">A0 + A1 + A2 + A3</text>
+
+    <text x="14" y="174" class="font card-note">典型用途：TP 行并行部分和汇总、VocabParallelEmbedding 归约</text>
+  </g>
+
+  <!-- ==================== CARD 2: AllGather ==================== -->
+  <g transform="translate(430, 64)">
+    <rect x="0" y="0" width="390" height="186" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="24" class="font card-title">2. AllGather（全收集拼接）</text>
+    <text x="72" y="43" class="font col-hdr" text-anchor="middle">通信前</text>
+    <text x="284" y="43" class="font col-hdr" text-anchor="middle">通信后（各卡拼出完整切片）</text>
+
+    <!-- Ranks before -->
+    <g class="mono rank-lbl">
+      <text x="14" y="69">R0</text>
+      <text x="14" y="95">R1</text>
+      <text x="14" y="121">R2</text>
+      <text x="14" y="147">R3</text>
+    </g>
+    <rect x="40" y="53" width="64" height="22" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="72" y="68" class="mono cell-txt" fill="#1e40af" text-anchor="middle">A0</text>
+    <rect x="40" y="79" width="64" height="22" rx="4" fill="#d1fae5" stroke="#059669"/>
+    <text x="72" y="94" class="mono cell-txt" fill="#065f46" text-anchor="middle">A1</text>
+    <rect x="40" y="105" width="64" height="22" rx="4" fill="#fef3c7" stroke="#d97706"/>
+    <text x="72" y="120" class="mono cell-txt" fill="#92400e" text-anchor="middle">A2</text>
+    <rect x="40" y="131" width="64" height="22" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="72" y="146" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">A3</text>
+
+    <!-- Arrow -->
+    <line x1="116" y1="103" x2="180" y2="103" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="148" y="95" class="mono op-lbl" text-anchor="middle">Concat</text>
+
+    <!-- Ranks after: 4 rows of [A0|A1|A2|A3] -->
+    <g transform="translate(192, 53)">
+      <!-- Row 0 -->
+      <rect x="0" y="0" width="44" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="22" y="15" class="mono cell-txt" fill="#1e40af" text-anchor="middle">A0</text>
+      <rect x="46" y="0" width="44" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="68" y="15" class="mono cell-txt" fill="#065f46" text-anchor="middle">A1</text>
+      <rect x="92" y="0" width="44" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="114" y="15" class="mono cell-txt" fill="#92400e" text-anchor="middle">A2</text>
+      <rect x="138" y="0" width="44" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="160" y="15" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">A3</text>
+      <!-- Row 1 -->
+      <rect x="0" y="26" width="44" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="22" y="41" class="mono cell-txt" fill="#1e40af" text-anchor="middle">A0</text>
+      <rect x="46" y="26" width="44" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="68" y="41" class="mono cell-txt" fill="#065f46" text-anchor="middle">A1</text>
+      <rect x="92" y="26" width="44" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="114" y="41" class="mono cell-txt" fill="#92400e" text-anchor="middle">A2</text>
+      <rect x="138" y="26" width="44" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="160" y="41" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">A3</text>
+      <!-- Row 2 -->
+      <rect x="0" y="52" width="44" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="22" y="67" class="mono cell-txt" fill="#1e40af" text-anchor="middle">A0</text>
+      <rect x="46" y="52" width="44" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="68" y="67" class="mono cell-txt" fill="#065f46" text-anchor="middle">A1</text>
+      <rect x="92" y="52" width="44" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="114" y="67" class="mono cell-txt" fill="#92400e" text-anchor="middle">A2</text>
+      <rect x="138" y="52" width="44" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="160" y="67" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">A3</text>
+      <!-- Row 3 -->
+      <rect x="0" y="78" width="44" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="22" y="93" class="mono cell-txt" fill="#1e40af" text-anchor="middle">A0</text>
+      <rect x="46" y="78" width="44" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="68" y="93" class="mono cell-txt" fill="#065f46" text-anchor="middle">A1</text>
+      <rect x="92" y="78" width="44" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="114" y="93" class="mono cell-txt" fill="#92400e" text-anchor="middle">A2</text>
+      <rect x="138" y="78" width="44" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="160" y="93" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">A3</text>
+    </g>
+
+    <text x="14" y="174" class="font card-note">典型用途：SP 还原全量 token、PCP 收集 latent KV、LM Head 拼词表</text>
+  </g>
+
+  <!-- ==================== CARD 3: ReduceScatter ==================== -->
+  <g transform="translate(20, 266)">
+    <rect x="0" y="0" width="390" height="186" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="24" class="font card-title">3. ReduceScatter（按列规约并分散）</text>
+    <text x="128" y="43" class="font col-hdr" text-anchor="middle">通信前（各卡持 4 个分片）</text>
+    <text x="326" y="43" class="font col-hdr" text-anchor="middle">通信后（各取 1 份和）</text>
+
+    <g class="mono rank-lbl">
+      <text x="14" y="69">R0</text>
+      <text x="14" y="95">R1</text>
+      <text x="14" y="121">R2</text>
+      <text x="14" y="147">R3</text>
+    </g>
+
+    <!-- 4x4 grid colored by column (destination rank) -->
+    <g transform="translate(38, 53)">
+      <!-- Row 0 -->
+      <rect x="0" y="0" width="43" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="21.5" y="15" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a0</text>
+      <rect x="45" y="0" width="43" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="66.5" y="15" class="mono cell-txt" fill="#065f46" text-anchor="middle">b0</text>
+      <rect x="90" y="0" width="43" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="111.5" y="15" class="mono cell-txt" fill="#92400e" text-anchor="middle">c0</text>
+      <rect x="135" y="0" width="43" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="156.5" y="15" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d0</text>
+      <!-- Row 1 -->
+      <rect x="0" y="26" width="43" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="21.5" y="41" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a1</text>
+      <rect x="45" y="26" width="43" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="66.5" y="41" class="mono cell-txt" fill="#065f46" text-anchor="middle">b1</text>
+      <rect x="90" y="26" width="43" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="111.5" y="41" class="mono cell-txt" fill="#92400e" text-anchor="middle">c1</text>
+      <rect x="135" y="26" width="43" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="156.5" y="41" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d1</text>
+      <!-- Row 2 -->
+      <rect x="0" y="52" width="43" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="21.5" y="67" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a2</text>
+      <rect x="45" y="52" width="43" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="66.5" y="67" class="mono cell-txt" fill="#065f46" text-anchor="middle">b2</text>
+      <rect x="90" y="52" width="43" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="111.5" y="67" class="mono cell-txt" fill="#92400e" text-anchor="middle">c2</text>
+      <rect x="135" y="52" width="43" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="156.5" y="67" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d2</text>
+      <!-- Row 3 -->
+      <rect x="0" y="78" width="43" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="21.5" y="93" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a3</text>
+      <rect x="45" y="78" width="43" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="66.5" y="93" class="mono cell-txt" fill="#065f46" text-anchor="middle">b3</text>
+      <rect x="90" y="78" width="43" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="111.5" y="93" class="mono cell-txt" fill="#92400e" text-anchor="middle">c3</text>
+      <rect x="135" y="78" width="43" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="156.5" y="93" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d3</text>
+    </g>
+
+    <!-- Arrow -->
+    <line x1="226" y1="103" x2="274" y2="103" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+    <text x="250" y="95" class="mono op-lbl" text-anchor="middle">Sum+Split</text>
+
+    <!-- Ranks after -->
+    <rect x="284" y="53" width="90" height="22" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="329" y="68" class="mono cell-txt" fill="#1e40af" text-anchor="middle">Σ a (a0..a3)</text>
+    <rect x="284" y="79" width="90" height="22" rx="4" fill="#d1fae5" stroke="#059669"/>
+    <text x="329" y="94" class="mono cell-txt" fill="#065f46" text-anchor="middle">Σ b (b0..b3)</text>
+    <rect x="284" y="105" width="90" height="22" rx="4" fill="#fef3c7" stroke="#d97706"/>
+    <text x="329" y="120" class="mono cell-txt" fill="#92400e" text-anchor="middle">Σ c (c0..c3)</text>
+    <rect x="284" y="131" width="90" height="22" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="329" y="146" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">Σ d (d0..d3)</text>
+
+    <text x="14" y="174" class="font card-note">典型用途：TP→SP 按 token 切片、DCP ag_rs 输出归约散回各头</text>
+  </g>
+
+  <!-- ==================== CARD 4: All-to-All ==================== -->
+  <g transform="translate(430, 266)">
+    <rect x="0" y="0" width="390" height="186" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="24" class="font card-title">4. All-to-All（全互换转置）</text>
+    <text x="115" y="43" class="font col-hdr" text-anchor="middle">通信前（按行存放）</text>
+    <text x="299" y="43" class="font col-hdr" text-anchor="middle">通信后（按目标列转置）</text>
+
+    <g class="mono rank-lbl">
+      <text x="12" y="69">R0</text>
+      <text x="12" y="95">R1</text>
+      <text x="12" y="121">R2</text>
+      <text x="12" y="147">R3</text>
+    </g>
+
+    <!-- Before: 4x4 colored by column -->
+    <g transform="translate(34, 53)">
+      <!-- Row 0 -->
+      <rect x="0" y="0" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="19" y="15" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a0</text>
+      <rect x="40" y="0" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="59" y="15" class="mono cell-txt" fill="#065f46" text-anchor="middle">b0</text>
+      <rect x="80" y="0" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="99" y="15" class="mono cell-txt" fill="#92400e" text-anchor="middle">c0</text>
+      <rect x="120" y="0" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="139" y="15" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d0</text>
+      <!-- Row 1 -->
+      <rect x="0" y="26" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="19" y="41" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a1</text>
+      <rect x="40" y="26" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="59" y="41" class="mono cell-txt" fill="#065f46" text-anchor="middle">b1</text>
+      <rect x="80" y="26" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="99" y="41" class="mono cell-txt" fill="#92400e" text-anchor="middle">c1</text>
+      <rect x="120" y="26" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="139" y="41" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d1</text>
+      <!-- Row 2 -->
+      <rect x="0" y="52" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="19" y="67" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a2</text>
+      <rect x="40" y="52" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="59" y="67" class="mono cell-txt" fill="#065f46" text-anchor="middle">b2</text>
+      <rect x="80" y="52" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="99" y="67" class="mono cell-txt" fill="#92400e" text-anchor="middle">c2</text>
+      <rect x="120" y="52" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="139" y="67" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d2</text>
+      <!-- Row 3 -->
+      <rect x="0" y="78" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="19" y="93" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a3</text>
+      <rect x="40" y="78" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="59" y="93" class="mono cell-txt" fill="#065f46" text-anchor="middle">b3</text>
+      <rect x="80" y="78" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="99" y="93" class="mono cell-txt" fill="#92400e" text-anchor="middle">c3</text>
+      <rect x="120" y="78" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="139" y="93" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d3</text>
+    </g>
+
+    <!-- Arrow -->
+    <line x1="196" y1="103" x2="216" y2="103" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+    <!-- After: transposed (row 0 all blue a0..a3, row 1 all green b0..b3, etc.) -->
+    <g transform="translate(220, 53)">
+      <!-- Row 0 -->
+      <rect x="0" y="0" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="19" y="15" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a0</text>
+      <rect x="40" y="0" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="59" y="15" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a1</text>
+      <rect x="80" y="0" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="99" y="15" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a2</text>
+      <rect x="120" y="0" width="38" height="22" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="139" y="15" class="mono cell-txt" fill="#1e40af" text-anchor="middle">a3</text>
+      <!-- Row 1 -->
+      <rect x="0" y="26" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="19" y="41" class="mono cell-txt" fill="#065f46" text-anchor="middle">b0</text>
+      <rect x="40" y="26" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="59" y="41" class="mono cell-txt" fill="#065f46" text-anchor="middle">b1</text>
+      <rect x="80" y="26" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="99" y="41" class="mono cell-txt" fill="#065f46" text-anchor="middle">b2</text>
+      <rect x="120" y="26" width="38" height="22" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="139" y="41" class="mono cell-txt" fill="#065f46" text-anchor="middle">b3</text>
+      <!-- Row 2 -->
+      <rect x="0" y="52" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="19" y="67" class="mono cell-txt" fill="#92400e" text-anchor="middle">c0</text>
+      <rect x="40" y="52" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="59" y="67" class="mono cell-txt" fill="#92400e" text-anchor="middle">c1</text>
+      <rect x="80" y="52" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="99" y="67" class="mono cell-txt" fill="#92400e" text-anchor="middle">c2</text>
+      <rect x="120" y="52" width="38" height="22" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="139" y="67" class="mono cell-txt" fill="#92400e" text-anchor="middle">c3</text>
+      <!-- Row 3 -->
+      <rect x="0" y="78" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="19" y="93" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d0</text>
+      <rect x="40" y="78" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="59" y="93" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d1</text>
+      <rect x="80" y="78" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="99" y="93" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d2</text>
+      <rect x="120" y="78" width="38" height="22" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="139" y="93" class="mono cell-txt" fill="#5b21b6" text-anchor="middle">d3</text>
+    </g>
+
+    <text x="14" y="174" class="font card-note">典型用途：分片采样（词表切分→请求切分）、DCP a2a 合并</text>
+  </g>
+</svg>

@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="428" viewBox="0 0 840 428">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .panel-title { font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .label { font-size: 11.5px; fill: #334155; }
+      .small { font-size: 11px; fill: #475569; }
+      .rank-num { font-size: 13px; font-weight: 700; }
+      .rank-sub { font-size: 10px; }
+      .badge { font-size: 10.5px; font-weight: 700; }
+    </style>
+    <marker id="arrow-pp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e11d48"/>
+    </marker>
+    <marker id="arrow-down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="427" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">五维 Rank 网格与通信组切片示例</text>
+  <text x="24" y="49" class="font subtitle">固定轴序 ExternalDP × DP × PP × PCP × TP：最内层 TP 步长为 1，优先落入同一节点高速互联域</text>
+
+  <!-- ==================== LEFT PANEL: 8-GPU PP=2, TP=4 ==================== -->
+  <g transform="translate(20, 66)">
+    <rect x="0" y="0" width="416" height="342" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="25" class="font panel-title">主案例 8 卡：PP = 2, PCP = 1, TP = 4</text>
+    <text x="16" y="43" class="mono small">all_ranks.reshape(PP=2, TP=4)</text>
+
+    <!-- TP Group 0 dashed frame -->
+    <rect x="74" y="62" width="324" height="74" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="5,3"/>
+    <text x="84" y="78" class="mono badge" fill="#1d4ed8">_TP group 0 = [0, 1, 2, 3]</text>
+    <text x="14" y="103" class="font label" font-weight="600">PP 0</text>
+    <text x="14" y="118" class="font small">前序层</text>
+
+    <!-- Row 0 GPU cells -->
+    <g transform="translate(84, 86)">
+      <rect x="0" y="0" width="68" height="40" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="34" y="18" class="mono rank-num" fill="#1e40af" text-anchor="middle">Rank 0</text>
+      <text x="34" y="33" class="mono rank-sub" fill="#1e40af" text-anchor="middle">tp=0</text>
+
+      <rect x="78" y="0" width="68" height="40" rx="5" fill="#d1fae5" stroke="#059669"/>
+      <text x="112" y="18" class="mono rank-num" fill="#065f46" text-anchor="middle">Rank 1</text>
+      <text x="112" y="33" class="mono rank-sub" fill="#065f46" text-anchor="middle">tp=1</text>
+
+      <rect x="156" y="0" width="68" height="40" rx="5" fill="#fef3c7" stroke="#d97706"/>
+      <text x="190" y="18" class="mono rank-num" fill="#92400e" text-anchor="middle">Rank 2</text>
+      <text x="190" y="33" class="mono rank-sub" fill="#92400e" text-anchor="middle">tp=2</text>
+
+      <rect x="234" y="0" width="68" height="40" rx="5" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="268" y="18" class="mono rank-num" fill="#5b21b6" text-anchor="middle">Rank 3</text>
+      <text x="268" y="33" class="mono rank-sub" fill="#5b21b6" text-anchor="middle">tp=3</text>
+    </g>
+
+    <!-- PP Vertical P2P arrows -->
+    <g stroke="#e11d48" stroke-width="1.8" marker-end="url(#arrow-pp)">
+      <line x1="118" y1="138" x2="118" y2="178"/>
+      <line x1="196" y1="138" x2="196" y2="178"/>
+      <line x1="274" y1="138" x2="274" y2="178"/>
+      <line x1="352" y1="138" x2="352" y2="178"/>
+    </g>
+    <rect x="112" y="148" width="248" height="20" rx="10" fill="#ffe4e6" stroke="#fda4af"/>
+    <text x="236" y="162" class="mono badge" fill="#9f1239" text-anchor="middle">_PP 组（步长 4）: [0,4] [1,5] [2,6] [3,7]</text>
+
+    <!-- TP Group 1 dashed frame -->
+    <rect x="74" y="182" width="324" height="82" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5" stroke-dasharray="5,3"/>
+    <text x="84" y="198" class="mono badge" fill="#047857">_TP group 1 = [4, 5, 6, 7]</text>
+    <text x="14" y="222" class="font label" font-weight="600">PP 1</text>
+    <text x="14" y="237" class="font small">末级+采样</text>
+
+    <!-- Row 1 GPU cells -->
+    <g transform="translate(84, 206)">
+      <rect x="0" y="0" width="68" height="48" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+      <text x="34" y="17" class="mono rank-num" fill="#1e40af" text-anchor="middle">Rank 4</text>
+      <text x="34" y="30" class="mono rank-sub" fill="#1e40af" text-anchor="middle">tp=0</text>
+      <text x="34" y="43" class="font rank-sub" font-weight="700" fill="#be123c" text-anchor="middle">★ output</text>
+
+      <rect x="78" y="0" width="68" height="48" rx="5" fill="#d1fae5" stroke="#059669"/>
+      <text x="112" y="19" class="mono rank-num" fill="#065f46" text-anchor="middle">Rank 5</text>
+      <text x="112" y="34" class="mono rank-sub" fill="#065f46" text-anchor="middle">tp=1</text>
+
+      <rect x="156" y="0" width="68" height="48" rx="5" fill="#fef3c7" stroke="#d97706"/>
+      <text x="190" y="19" class="mono rank-num" fill="#92400e" text-anchor="middle">Rank 6</text>
+      <text x="190" y="34" class="mono rank-sub" fill="#92400e" text-anchor="middle">tp=2</text>
+
+      <rect x="234" y="0" width="68" height="48" rx="5" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="268" y="19" class="mono rank-num" fill="#5b21b6" text-anchor="middle">Rank 7</text>
+      <text x="268" y="34" class="mono rank-sub" fill="#5b21b6" text-anchor="middle">tp=3</text>
+    </g>
+
+    <!-- Takeaway box -->
+    <rect x="16" y="280" width="382" height="48" rx="6" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="26" y="299" class="font small">• <tspan font-weight="700" fill="#1e40af">横向切 _TP</tspan>：每层高频 AllReduce，组内编号连续（步长 1）。</text>
+    <text x="26" y="317" class="font small">• <tspan font-weight="700" fill="#9f1239">纵向切 _PP</tspan>：同 tp_rank 跨段 P2P 接力；末段 tp=0 为 output_rank。</text>
+  </g>
+
+  <!-- ==================== RIGHT PANEL: 4-GPU PCP=2, TP=2 & DCP Transpose ==================== -->
+  <g transform="translate(454, 66)">
+    <rect x="0" y="0" width="366" height="342" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="25" class="font panel-title">上下文并行 4 卡：PP = 1, PCP = 2, TP = 2</text>
+    <text x="16" y="43" class="mono small">原始网格 (PCP=2, TP=2) → 转置切片 _DCP</text>
+
+    <!-- Original (PCP, TP) grid -->
+    <g transform="translate(20, 56)">
+      <text x="0" y="14" class="font small" font-weight="700">1. 原始排布（行 = _TP，列 = _PCP）</text>
+
+      <!-- PCP vertical highlight frames -->
+      <rect x="74" y="22" width="84" height="104" rx="6" fill="#fef3c7" fill-opacity="0.45" stroke="#d97706" stroke-width="1.3" stroke-dasharray="4,3"/>
+      <rect x="172" y="22" width="84" height="104" rx="6" fill="#ede9fe" fill-opacity="0.45" stroke="#7c3aed" stroke-width="1.3" stroke-dasharray="4,3"/>
+
+      <text x="116" y="36" class="mono badge" fill="#92400e" text-anchor="middle">_PCP [0,2]</text>
+      <text x="214" y="36" class="mono badge" fill="#5b21b6" text-anchor="middle">_PCP [1,3]</text>
+
+      <text x="0" y="64" class="mono small">PCP 0</text>
+      <text x="0" y="106" class="mono small">PCP 1</text>
+
+      <!-- Rank boxes -->
+      <rect x="84" y="44" width="64" height="30" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="116" y="63" class="mono rank-num" fill="#1e40af" text-anchor="middle">Rank 0</text>
+
+      <rect x="182" y="44" width="64" height="30" rx="5" fill="#d1fae5" stroke="#059669"/>
+      <text x="214" y="63" class="mono rank-num" fill="#065f46" text-anchor="middle">Rank 1</text>
+
+      <rect x="84" y="86" width="64" height="30" rx="5" fill="#fef3c7" stroke="#d97706"/>
+      <text x="116" y="105" class="mono rank-num" fill="#92400e" text-anchor="middle">Rank 2</text>
+
+      <rect x="182" y="86" width="64" height="30" rx="5" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="214" y="105" class="mono rank-num" fill="#5b21b6" text-anchor="middle">Rank 3</text>
+
+      <!-- TP row tags on right -->
+      <text x="264" y="63" class="mono small" fill="#1d4ed8">← _TP [0,1]</text>
+      <text x="264" y="105" class="mono small" fill="#047857">← _TP [2,3]</text>
+    </g>
+
+    <!-- Transpose arrow -->
+    <line x1="183" y1="184" x2="183" y2="192" stroke="#475569" stroke-width="1.8"/>
+    <rect x="44" y="192" width="278" height="20" rx="10" fill="#e2e8f0"/>
+    <text x="183" y="206" class="mono badge" fill="#334155" text-anchor="middle">transpose(-1, -2) 后展平：[[0, 2], [1, 3]]</text>
+    <line x1="183" y1="212" x2="183" y2="222" stroke="#475569" stroke-width="1.8" marker-end="url(#arrow-down)"/>
+
+    <!-- Transposed DCP groupings -->
+    <g transform="translate(20, 228)">
+      <text x="0" y="13" class="font small" font-weight="700">2. 复用现有进程构建 _DCP（PCP 优先变化，TP 次之）</text>
+
+      <!-- DCP = 2 -->
+      <text x="0" y="42" class="mono small" font-weight="700">DCP=2</text>
+      <rect x="58" y="24" width="126" height="28" rx="5" fill="#ffffff" stroke="#d97706" stroke-width="1.4"/>
+      <rect x="64" y="28" width="54" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="91" y="42" class="mono rank-sub" font-weight="700" fill="#1e40af" text-anchor="middle">Rank 0</text>
+      <rect x="124" y="28" width="54" height="20" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="151" y="42" class="mono rank-sub" font-weight="700" fill="#92400e" text-anchor="middle">Rank 2</text>
+
+      <rect x="196" y="24" width="126" height="28" rx="5" fill="#ffffff" stroke="#7c3aed" stroke-width="1.4"/>
+      <rect x="202" y="28" width="54" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="229" y="42" class="mono rank-sub" font-weight="700" fill="#065f46" text-anchor="middle">Rank 1</text>
+      <rect x="262" y="28" width="54" height="20" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="289" y="42" class="mono rank-sub" font-weight="700" fill="#5b21b6" text-anchor="middle">Rank 3</text>
+
+      <!-- DCP = 4 -->
+      <text x="0" y="81" class="mono small" font-weight="700">DCP=4</text>
+      <rect x="58" y="63" width="264" height="28" rx="5" fill="#ffffff" stroke="#0f172a" stroke-width="1.4"/>
+      <rect x="64" y="67" width="59" height="20" rx="3" fill="#dbeafe" stroke="#2563eb"/>
+      <text x="93.5" y="81" class="mono rank-sub" font-weight="700" fill="#1e40af" text-anchor="middle">Rank 0</text>
+      <rect x="128" y="67" width="59" height="20" rx="3" fill="#fef3c7" stroke="#d97706"/>
+      <text x="157.5" y="81" class="mono rank-sub" font-weight="700" fill="#92400e" text-anchor="middle">Rank 2</text>
+      <rect x="192" y="67" width="59" height="20" rx="3" fill="#d1fae5" stroke="#059669"/>
+      <text x="221.5" y="81" class="mono rank-sub" font-weight="700" fill="#065f46" text-anchor="middle">Rank 1</text>
+      <rect x="256" y="67" width="59" height="20" rx="3" fill="#ede9fe" stroke="#7c3aed"/>
+      <text x="285.5" y="81" class="mono rank-sub" font-weight="700" fill="#5b21b6" text-anchor="middle">Rank 3</text>
+
+      <text x="58" y="108" class="font small">不新增总卡数；DCP=4 组内序为 [0, 2, 1, 3]</text>
+    </g>
+  </g>
+</svg>
