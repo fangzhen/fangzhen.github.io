@@ -3,7 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：Worker 与 ModelRunner（以 DeepSeek-V4.1 Flash 为例）"
 tags: llm vllm architecture distributed-systems deepseek gpu-kernel
 date: 2026-10-30
-update: 2026-11-23
+update: 2026-11-25
 featured: false
 ---
 
@@ -76,13 +76,15 @@ Worker.init_device() → load_model() / init_model_state() → initialize_kv_cac
 
 ## 一、状态同步与执行模式选择 {#worker-state-dispatch}
 
-本章放大 `GPUModelRunner.execute_model()` 的前半段：将 CPU 传来的增量 `SchedulerOutput` 合并进常驻 GPU/UVA 的请求槽位与块表，并依据本批真实工作量在已捕获的 CUDA Graph 候选中敲定执行模式与填充尺寸。
+本章放大 `GPUModelRunner.execute_model()` 的前半段：将 CPU 传来的增量 `SchedulerOutput` 写入按请求槽位索引的 GPU/UVA 状态缓冲与块表，并依据本批真实工作量在已捕获的 CUDA Graph 候选中敲定执行模式与填充尺寸。
 
 ### 1. 核心数据结构：`RequestState`、`BlockTables` 与 `BatchExecutionDescriptor`
 
 **（1）`RequestState`（`vllm/v1/worker/gpu/states.py`）：跨步持久请求槽位池**
 
-Runner 为每个活跃请求分配一个固定的持久槽位下标（`req_idx`），避免每步重新传输完整 Prompt 或重新分配 GPU 张量：
+**请求槽位是 Runner 为已登记请求分配的整数下标 `req_idx`。** 同一个下标定位多张预分配表中的对应行。例如 A 占用槽位 `7`，其 Token 历史在 `all_token_ids[7, :]`，各缓存组也用块表第 `7` 行记录 A 的物理块号。这里的 `7` 是状态行号，块表里记录的 `5` 才是 KV Cache 物理块号。
+
+`RequestState.add_request()` 从 `free_indices` 取出空闲下标，登记请求 ID 与下标的双向映射，再写入初始状态。只要 A 仍登记在 Runner 中，它的批内位置可以随调度变化，`req_idx` 保持不变。请求结束或被抢占时，`finish_requests()` 触发 `RequestState.remove_request()` 删除映射、归还下标，预分配的缓冲留给后续请求复用。
 
 ```python
 # vllm/v1/worker/gpu/states.py（精简核心字段）
@@ -93,7 +95,7 @@ class RequestState:
 
     prompt_len: UvaBackedTensor            # [max_reqs] int32，Prompt 长度
     prefill_len: UvaBackedTensor           # [max_reqs] int32，需要完成 Prefill 的目标长度
-    all_token_ids: StagedWriteTensor       # [max_reqs, max_model_len] int32（默认 UVA 统一虚拟寻址）
+    all_token_ids: StagedWriteTensor       # [max_reqs, max_model_len] int32，默认使用 UVA 主机内存
     total_len: StagedWriteTensor           # [max_reqs] int32，当前已知总 Token 数
     num_computed_tokens: StagedWriteTensor # [max_reqs] int32，GPU 侧精确已算 Token 数
     num_computed_tokens_np: np.ndarray     # CPU 乐观上界副本
@@ -102,12 +104,51 @@ class RequestState:
     draft_tokens: torch.Tensor             # [max_reqs, num_spec_steps] int64
 ```
 
-`StagedWriteTensor` 允许 CPU 在同一调度步内将多个请求的增量更新先写入主机暂存缓冲，再一次性批量拷贝到 GPU/UVA；`last_sampled_tokens` 留在 GPU 显存中，使下一轮 Decode 无需等待 CPU 往返即可直接读取刚生成的 Token ID。
+<details markdown="1">
+<summary>张量封装、存储位置与更新路径</summary>
 
-**（2）`BlockTables`（`vllm/v1/worker/gpu/block_table.py`）：按缓存组管理的块表与槽位计算器**
+`torch.Tensor` 是底层张量类型。`UvaBackedTensor` 和 `StagedWriteTensor` 是 vLLM 的封装，各自持有一个供 GPU 算子使用的 `torch.Tensor`（`.gpu`）。`.gpu` 表示使用方；数据实际可以在 GPU 显存，也可以在 GPU 能直接访问的主机内存。
 
-- 维护每组的持久暂存块表 `block_tables`（支持 `append_block_ids()` 批量暂存，经 `apply_staged_writes()` 一次同步上卡）与前向工作视图 `input_block_tables`；
-- 持有按组对齐的 `slot_mappings` 预分配缓冲，负责将本批请求块表与 `positions` 换算为物理写入槽位。
+| 类型与字段 | 底层存储 | 更新路径 |
+| --- | --- | --- |
+| `torch.Tensor`：`last_sampled_tokens`、`draft_tokens` | `torch.zeros(..., device=device)` 分配的显存 | GPU 路径直接读写；例如下一步 Decode 直接读上一步的采样结果。 |
+| `UvaBackedTensor`：`prompt_len`、`prefill_len` | 普通 CPU 张量保存原表，`.np` 是原表的 NumPy 视图；`.gpu` 指向轮转缓冲中的当前快照 | `prompt_len.np[7] = 512` 先改原表；`copy_to_uva()` 将指定范围复制到下一个页锁定缓冲，再把 `.gpu` 切换到该缓冲的 CUDA 视图。复用缓冲前，调用方须确保旧的 GPU 读取已结束。 |
+| `StagedWriteTensor`：`all_token_ids` | 默认是一张固定的页锁定主机内存表，`.gpu` 持有其 CUDA 视图 | `stage_write(7, 0, token_ids)` 先登记待写差量；`apply_write()` 将行号、起始列和数据等打包到独立的暂存缓冲，再由 Triton 内核写入目标表的第 `7` 行。目标表原地更新，`.gpu` 无需切换。 |
+| `StagedWriteTensor`：`num_computed_tokens`、`total_len` | 固定的 GPU 显存张量 | CPU 更新走同一套差量提交路径，区别在于内核写入的目标地址位于显存。 |
+
+在 CUDA 的 UVA 路径上，`UvaBuffer` 分配页锁定 CPU 张量，再通过 `get_accelerator_view_from_cpu_tensor()` 为同一块内存创建 CUDA 张量视图。这一步不复制数据到显存。`StagedWriteTensor` 根据 `uva_instead_of_gpu` 选择目标的分配方式：`all_token_ids` 默认开启以节省显存，不支持 UVA 或要求 Token 历史常驻显存时改用设备分配；`num_computed_tokens` 和 `total_len` 沿用默认的设备分配。
+
+</details>
+
+**（2）`BlockTables`（`vllm/v1/worker/gpu/block_table.py`）：按缓存组维护的物理块页表与槽位计算器**
+
+`BlockTables` 按 KV Cache 缓存组（`num_kv_cache_groups`，如 Flash 的 `G0`–`G3`）保存两类索引数据：**请求逻辑块到物理块号的页表映射**，以及**本步待算 Token 的线性物理写入槽位**（表内仅保存整数块号与槽位索引，实际 KV 张量驻留在启动期绑定的显存缓冲中）。
+
+在索引维度上，它承接 `RequestState` 的持久请求槽位，同时维护按批次排列的前向工作视图：例如请求 A 占用持久槽 `7`、`G0` 分配到物理块 `[1, 2]`、`G2` 分配到 `[5]`，则持久表 `block_tables[0]` 第 `7` 行前两列存 `[1, 2]`、`block_tables[2]` 第 `7` 行首列存 `[5]`；当 A 排在本批第 `0` 位时，前向视图 `input_block_tables[0]` 与 `input_block_tables[2]` 的第 `0` 行会分别收集出 `[1, 2]` 与 `[5]`。
+
+```python
+# vllm/v1/worker/gpu/block_table.py（精简核心字段）
+class BlockTables:
+    # 1. 组级布局与策略配置（按 num_kv_cache_groups 对齐）
+    block_sizes: list[int]                   # 各组逻辑块跨度 B（如 Flash G0/G1=32, G2=256）
+    sliding_window_reach: torch.Tensor       # 各组滑窗保留跨度；0 表示不做滑窗前缀屏蔽
+    slot_mapping_enabled: torch.Tensor       # 各组是否生成通用逐 Token 写入槽位（环形缓存等为 False）
+    dcp_sharded: torch.Tensor                # 各组是否启用 DCP 切分（配合 cp_size/cp_rank/cp_interleave）
+
+    # 2. 跨步持久块表（按持久槽 req_idx 索引）
+    block_tables: list[StagedWriteTensor]    # 每组 [max_num_reqs, max_num_blocks_g] int32，GPU 显存
+    num_blocks: UvaBackedTensor              # [num_kv_cache_groups, max_num_reqs] int32，各请求有效块数
+
+    # 3. 单步前向静态缓冲（固定 GPU 地址，供 CUDA Graph 复用）
+    input_block_tables: list[torch.Tensor]   # 每组 [max_num_reqs, max_num_blocks_g] int32，按 batch_idx 排列
+    slot_mappings: torch.Tensor              # [num_kv_cache_groups, max_num_batched_tokens] int64，线性写入槽位
+```
+
+围绕这份结构，各模块按**增量写入 → 单步组装 → 前向读写**三段分工协作：
+
+- **控制面写入**：`GPUModelRunner` 在 `add_requests()` / `update_requests()` 调用 `append_block_ids()` 暂存调度器下发的新块号，再经 `apply_staged_writes()` 批量提交到 `block_tables` 与 `num_blocks`（详见下文[数据面块维护机制](#worker-block-ops)）。
+- **单步组装**：`GPUModelRunner.prepare_attn()`（以及 PCP 场景的 `PCPManager`、投机解码 `Speculator`）在每步前向准备期调用 `gather_block_tables()` 与 `compute_slot_mappings()`，分别填充本批 `input_block_tables` 与 `slot_mappings` 切片；预热与 CUDA Graph 捕获阶段则调用 `get_dummy_block_tables()` / `get_dummy_slot_mappings()` 复用同一设备地址（详见[第二章步骤 7](#worker-inputs)）。
+- **前向读写消费**：`input_block_tables` 切片经 `ModelState.prepare_attn()` → `build_attn_metadata()` 写入 `CommonAttentionMetadata.block_table_tensor`，翻译为各层 `AttentionMetadata`，供注意力内核（FlashMLA / FlashInfer）按页**读取历史 KV**，也供禁用通用槽位映射的特殊组（如 Flash 的 `G3` 压缩器环或 Mamba 状态层）自行定位物理块；`slot_mappings` 切片一路进入 `CommonAttentionMetadata.slot_mapping`（供后端构建器执行重放掩码或压缩槽位折算），另一路经 `build_slot_mappings_by_layer()` 注入 `forward_context`，供前向 KV 写入算子定位本步新 KV 的**物理写入位置**（详见[第二章步骤 8](#worker-inputs)与[第三章](#worker-forward)）。
 
 **（3）`BatchExecutionDescriptor`（`vllm/v1/worker/gpu/cudagraph_utils.py`）：单步执行模式描述符**
 
@@ -132,8 +173,8 @@ class BatchExecutionDescriptor:
 GPUModelRunner.execute_model(scheduler_output, intermediate_tensors)
   │  [步骤 1] 回收结束请求与挂起状态
   ├─ update_pp_decode_requests()                            # 流水线并行下同步前步 Decode 状态
-  ├─ finish_requests(scheduler_output)                      # 清理 finished_req_ids 与 preempted_req_ids
-  ├─ free_states(scheduler_output)                          # 归还持久槽位至 req_states.free_indices
+  ├─ finish_requests(scheduler_output)                      # 移除完成或被抢占的请求，归还持久槽位
+  ├─ free_states(scheduler_output)                          # 清理调度器指定的多模态编码器缓存
   │
   │  [步骤 2] 登记新请求并应用已有请求增量
   ├─ add_requests(scheduler_output)
@@ -247,11 +288,11 @@ GPUModelRunner.execute_model()（续）
   │    └─ 封装返回 InputBatch
   │
   │  [步骤 7] 收集本批块表并计算各组物理写入槽位
-  ├─ block_tables, slot_mappings = prepare_attn(input_batch)
+  ├─ block_tables, slot_mappings = prepare_attn(input_batch) # 返回 input_block_tables 与 slot_mappings 的本批切片
   │    ├─ block_tables.gather_block_tables(idx_mapping, num_reqs_padded=..., num_computed_tokens=...)
   │    │    └─ 按组抽出本批二维块表 [num_reqs_padded, max_blocks]，并在前向批次视图中把滑窗窗口外旧块屏蔽为 null_block（物理块归还由 Scheduler 控制）
   │    └─ block_tables.compute_slot_mappings(idx_mapping, query_start_loc, positions, num_tokens_padded=...)
-  │         └─ 输出 [num_groups, num_tokens_padded] 物理槽位；Graph padding 位置填 PAD_SLOT_ID
+  │         └─ 输出 [num_groups, num_tokens_padded] 物理槽位；Graph padding 及禁写组位置填 PAD_SLOT_ID
   ├─ model_state.preprocess_state(input_batch, block_tables, kv_cache_config, num_computed_tokens.gpu)
   │
   │  [步骤 8] 层级写入映射与后端注意力元数据构建             ◀── 扩展点 B：AttentionBackend.MetadataBuilder + ModelState.prepare_attn()
@@ -290,13 +331,17 @@ input_batch.seq_lens        = [64]
 input_batch.logits_indices  = [63]          # 指向本步最后一个输入位置
 ```
 
-- **步骤 7（四组块表与写入槽位消费）**：承接步骤 2 同步入卡的四组块表，`compute_slot_mappings()` 按各组逻辑块跨度 $B$ 将 `[0, 64)` 编码为本步物理写入槽位（后续跨块推进如 `p=300` 在 `G2` 与 `G0` 的压缩寻址复算见[KV Cache 管理与核心算法篇第一章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#flash-four-groups)）：
+- **步骤 7（四组批次块表与写入槽位消费）**：承接步骤 2 同步入卡的持久块表，`gather_block_tables()` 将持久槽 `7` 收集至批次行 `0`（供后续注意力内核与压缩器读页），`compute_slot_mappings()` 按各组逻辑块跨度 $B$ 将 `[0, 64)` 编码为本步物理写入槽位（后续跨块推进如 `p=300` 在 `G2` 与 `G0` 的压缩寻址复算见[KV Cache 管理与核心算法篇第一章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#flash-four-groups)）：
 
 ```text
-slot_mappings[0, :64]  = [32, ..., 95]      # G0（块表 [1, 2]，B=32）：块 1 (32..63) 与块 2 (64..95)
-slot_mappings[1, :64]  = [96, ..., 159]     # G1（块表 [3, 4]，B=32）：块 3 (96..127) 与块 4 (128..159)
-slot_mappings[2, :64]  = [1280, ..., 1343]  # G2（块表 [5]，B=256）：块 5 (5*256 + 0..63)，仍按原始位置编码
-                                            # G3（块表 [6]）：压缩器工作环在块内按请求循环行寻址
+input_block_tables[0][0, :2] = [1, 2]             # G0（批行 0 ← 持久槽 7）→ 供 SWA 注意力读历史页
+input_block_tables[1][0, :2] = [3, 4]             # G1（批行 0 ← 持久槽 7）
+input_block_tables[2][0, :1] = [5]                # G2（批行 0 ← 持久槽 7）→ 供 FlashMLA / Indexer 读主 latent 与索引页
+input_block_tables[3][0, :1] = [6]                # G3（批行 0 ← 持久槽 7）→ 供压缩器元数据构建器定位循环环块
+slot_mappings[0, :64]        = [32, ..., 95]      # G0（B=32）：块 1 (32..63) 与块 2 (64..95)
+slot_mappings[1, :64]        = [96, ..., 159]     # G1（B=32）：块 3 (96..127) 与块 4 (128..159)
+slot_mappings[2, :64]        = [1280, ..., 1343]  # G2（B=256）：块 5 (5*256 + 0..63)，仍按原始位置编码
+slot_mappings[3, :64]        = [-1, ..., -1]      # G3 禁用通用逐 Token 槽位映射，由压缩器依 input_block_tables[3] 自算环形槽位
 ```
 
 - **步骤 8 与步骤 9（扩展点 B / C：`DeepseekV41ModelState` 的两项核心特化）**：
@@ -308,7 +353,7 @@ slot_mappings[2, :64]  = [1280, ..., 1343]  # G2（块表 [5]，B=256）：块 5
 
 ---
 
-## 三、执行模式分发与 Flash 前向计算
+## 三、执行模式分发与 Flash 前向计算 {#worker-forward}
 
 输入张量与各层注意力元数据就绪后，Runner 按步骤 5 选定的 `cg_mode` 启动模型计算，并将主干输出的隐藏状态暂存进 `ExecuteModelState` 等待采样阶段消费。
 
