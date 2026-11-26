@@ -113,10 +113,94 @@ $post-centered-width: $post-max-width + 2 * $toc-column-width;
   @media screen {
     overflow-x: auto;
 
+    &:has(.post-column-resizer) {
+      // Leave room for the handle centered on the last column's border.
+      margin-inline-end: -9px;
+      padding-inline-end: 9px;
+    }
+
     &:focus-visible {
       outline: 2px solid $brand-color;
       outline-offset: 2px;
     }
+  }
+}
+
+@media screen {
+  .post-table-resized {
+    width: var(--post-table-width);
+    table-layout: fixed;
+
+    > colgroup > col {
+      width: var(--post-column-width);
+    }
+
+    > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .post-column-resizable {
+    position: relative;
+  }
+
+  .post-column-resizer {
+    position: absolute;
+    inset: 0 -8.5px 0 auto;
+    width: 16px;
+    z-index: 1;
+    color: mix($grey-color, $grey-color-light, 45%);
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+
+    &::before,
+    &::after {
+      content: '';
+      position: absolute;
+      top: calc(50% - 3px);
+      width: 5px;
+      height: 5px;
+      box-sizing: border-box;
+      border-top: 2px solid currentColor;
+      border-right: 2px solid currentColor;
+      opacity: 0;
+    }
+
+    &::before {
+      left: 2px;
+      transform: rotate(-135deg);
+    }
+
+    &::after {
+      right: 2px;
+      transform: rotate(45deg);
+    }
+
+    &:active::before,
+    &:active::after,
+    &:focus-visible::before,
+    &:focus-visible::after {
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid $brand-color;
+      outline-offset: -2px;
+    }
+  }
+
+  .post-column-resizable:hover > .post-column-resizer {
+    &::before,
+    &::after {
+      opacity: 1;
+    }
+  }
+}
+
+@media print {
+  .post-column-resizer {
+    display: none;
   }
 }
 

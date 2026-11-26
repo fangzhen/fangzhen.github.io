@@ -2,6 +2,89 @@
   const article = document.querySelector('.post-content');
   if (!article) return;
 
+  function addColumnResizers(table) {
+    const headers = table.tHead?.rows[0]?.cells;
+    if (!headers?.length || table.querySelector(':scope > colgroup, :scope > col')) return;
+    if ([...table.rows].some(row => row.cells.length !== headers.length ||
+      [...row.cells].some(cell => cell.colSpan !== 1 || cell.rowSpan !== 1))) return;
+
+    const columns = document.createElement('colgroup');
+    const handles = [];
+    let widths;
+    let borderWidth;
+    let minimums;
+    let maximums;
+    let drag;
+
+    function setWidth(index, getWidth) {
+      if (!widths) {
+        const measured = Array.from(headers, cell => cell.getBoundingClientRect().width);
+        if (measured.some(width => !width)) return;
+        widths = measured;
+        borderWidth = table.getBoundingClientRect().width - widths.reduce((sum, width) => sum + width, 0);
+        minimums = widths.map(width => Math.min(48, width));
+        maximums = widths.map(width => Math.max(4096, width));
+        widths.forEach((width, i) => {
+          columns.children[i].style.setProperty('--post-column-width', `${width}px`);
+          handles[i].setAttribute('aria-valuemin', Math.round(minimums[i]));
+          handles[i].setAttribute('aria-valuemax', Math.round(maximums[i]));
+          handles[i].setAttribute('aria-valuenow', Math.round(width));
+        });
+        table.insertBefore(columns, table.tHead);
+        table.classList.add('post-table-resized');
+      }
+      const width = Math.max(minimums[index], Math.min(maximums[index], getWidth(widths[index])));
+      widths[index] = width;
+      columns.children[index].style.setProperty('--post-column-width', `${width}px`);
+      handles[index].setAttribute('aria-valuenow', Math.round(width));
+      table.style.setProperty('--post-table-width', `${widths.reduce((sum, width) => sum + width, borderWidth)}px`);
+    }
+
+    Array.from(headers).forEach((cell, index) => {
+      columns.append(document.createElement('col'));
+      const handle = document.createElement('span');
+      handle.className = 'post-column-resizer';
+      handle.tabIndex = 0;
+      handle.setAttribute('role', 'separator');
+      handle.setAttribute('aria-orientation', 'vertical');
+      handle.setAttribute('aria-label', `调整列宽：${cell.textContent.trim() || `第 ${index + 1} 列`}`);
+      cell.classList.add('post-column-resizable');
+      cell.append(handle);
+      handles.push(handle);
+
+      handle.addEventListener('focus', () => {
+        if (widths) return;
+        const width = Math.round(cell.getBoundingClientRect().width);
+        handle.setAttribute('aria-valuemin', Math.min(48, width));
+        handle.setAttribute('aria-valuemax', Math.max(4096, width));
+        handle.setAttribute('aria-valuenow', width);
+      });
+      handle.addEventListener('keydown', event => {
+        if (drag || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const step = event.shiftKey ? 32 : 8;
+        setWidth(index, width => width + (event.key === 'ArrowRight' ? step : -step));
+      });
+      handle.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || drag) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        drag = { handle, id: event.pointerId, x: event.clientX, width: cell.getBoundingClientRect().width };
+      });
+      handle.addEventListener('pointermove', event => {
+        if (drag?.handle !== handle || drag.id !== event.pointerId) return;
+        const delta = event.clientX - drag.x;
+        if (!delta && !drag.moved) return;
+        drag.moved = true;
+        setWidth(index, () => drag.width + delta);
+      });
+      handle.addEventListener('lostpointercapture', event => {
+        if (drag?.handle === handle && drag.id === event.pointerId) drag = undefined;
+      });
+    });
+  }
+
   const tables = article.querySelectorAll('table:not(.rouge-table)');
   if (tables.length) {
     const resize = new ResizeObserver(entries => {
@@ -24,6 +107,7 @@
       scroller.className = 'post-table-scroll';
       table.before(scroller);
       scroller.append(table);
+      addColumnResizers(table);
       resize.observe(scroller);
       resize.observe(table);
     }
