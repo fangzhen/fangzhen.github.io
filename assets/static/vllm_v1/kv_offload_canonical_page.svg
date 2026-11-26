@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="456" viewBox="0 0 840 456">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .sec-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .lbl-bold { font-size: 11px; font-weight: 700; }
+      .tiny { font-size: 10px; fill: #475569; }
+    </style>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="455" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">Offloading 规范化页映射（CanonicalPageMapping）</text>
+  <text x="24" y="49" class="font subtitle">以同一 MLA 模型（覆盖相同 8 Token 逻辑块、兼容页几何）为例：Token 编号 T0–T7 仅作位置示意，实际 CopyRun 按字节偏移与步幅搬运</text>
+
+  <!-- ==================== LEFT: Writer Instance A (MLA, TP=2, DCP=2, interleave=2, local bs=4) ==================== -->
+  <g transform="translate(20, 66)">
+    <rect x="0" y="0" width="234" height="278" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="22" class="font sec-title">写方 MLA 实例 A</text>
+    <text x="14" y="38" class="mono tiny" fill="#1d4ed8">TP=2, DCP=2, interleave=2, bs=4</text>
+    <text x="14" y="52" class="font tiny">各 Rank 持完整 Latent 的 4 个交错 Token</text>
+
+    <!-- Writer Rank 0 -->
+    <rect x="12" y="62" width="210" height="88" rx="6" fill="#eff6ff" stroke="#93c5fd"/>
+    <text x="22" y="78" class="mono lbl-bold" fill="#1d4ed8">Rank 0 (cp_rank = 0)</text>
+    <text x="22" y="92" class="font tiny" fill="#1e40af">完整 Latent 行 × 4 局部 Token</text>
+    <rect x="22" y="99" width="44" height="24" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="44" y="115" class="mono tiny" fill="#1e40af" font-weight="700" text-anchor="middle">T0</text>
+    <rect x="70" y="99" width="44" height="24" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="92" y="115" class="mono tiny" fill="#1e40af" font-weight="700" text-anchor="middle">T1</text>
+    <rect x="118" y="99" width="44" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="140" y="115" class="mono tiny" fill="#1e3a8a" font-weight="700" text-anchor="middle">T4</text>
+    <rect x="166" y="99" width="44" height="24" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="188" y="115" class="mono tiny" fill="#1e3a8a" font-weight="700" text-anchor="middle">T5</text>
+    <text x="22" y="140" class="mono tiny" fill="#334155">CopyRun(行×row): [0..1]→0, [2..3]→4</text>
+
+    <!-- Writer Rank 1 -->
+    <rect x="12" y="160" width="210" height="88" rx="6" fill="#ecfdf5" stroke="#6ee7b7"/>
+    <text x="22" y="176" class="mono lbl-bold" fill="#047857">Rank 1 (cp_rank = 1)</text>
+    <text x="22" y="190" class="font tiny" fill="#065f46">完整 Latent 行 × 互补 4 Token</text>
+    <rect x="22" y="197" width="44" height="24" rx="4" fill="#d1fae5" stroke="#059669"/>
+    <text x="44" y="213" class="mono tiny" fill="#065f46" font-weight="700" text-anchor="middle">T2</text>
+    <rect x="70" y="197" width="44" height="24" rx="4" fill="#d1fae5" stroke="#059669"/>
+    <text x="92" y="213" class="mono tiny" fill="#065f46" font-weight="700" text-anchor="middle">T3</text>
+    <rect x="118" y="197" width="44" height="24" rx="4" fill="#a7f3d0" stroke="#059669"/>
+    <text x="140" y="213" class="mono tiny" fill="#064e3b" font-weight="700" text-anchor="middle">T6</text>
+    <rect x="166" y="197" width="44" height="24" rx="4" fill="#a7f3d0" stroke="#059669"/>
+    <text x="188" y="213" class="mono tiny" fill="#064e3b" font-weight="700" text-anchor="middle">T7</text>
+    <text x="22" y="238" class="mono tiny" fill="#334155">CopyRun(行×row): [0..1]→2, [2..3]→6</text>
+
+    <text x="14" y="266" class="font tiny" fill="#475569">TP &gt; DCP 时按 block_id % num_writers 选写方</text>
+  </g>
+
+  <!-- ==================== CENTER: Canonical Page ==================== -->
+  <g transform="translate(292, 66)">
+    <rect x="0" y="0" width="256" height="278" rx="8" fill="#fefce8" stroke="#f59e0b" stroke-width="1.6"/>
+    <text x="128" y="23" class="font sec-title" fill="#92400e" text-anchor="middle">规范页（Canonical Page）</text>
+    <rect x="14" y="31" width="228" height="20" rx="10" fill="#fef3c7" stroke="#d97706"/>
+    <text x="128" y="45" class="mono tiny" fill="#92400e" font-weight="700" text-anchor="middle">canonical_size = cp_size × local_page</text>
+
+    <text x="128" y="68" class="font tiny" fill="#78350f" text-anchor="middle">去并行化后的完整逻辑块（连续 8 Token）</text>
+
+    <!-- Single MLA Latent Band -->
+    <rect x="14" y="78" width="228" height="104" rx="6" fill="#ffffff" stroke="#fbbf24"/>
+    <text x="22" y="95" class="mono tiny" fill="#92400e" font-weight="700">MLA 单 Latent 字节流（8 × row_bytes）</text>
+    <text x="22" y="110" class="font tiny" fill="#78350f">Rank 0 与 Rank 1 的 CopyRun 精确交错拼接</text>
+
+    <rect x="22" y="120" width="50" height="32" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="47" y="140" class="mono tiny" fill="#1e40af" font-weight="700" text-anchor="middle">T0,T1</text>
+
+    <rect x="76" y="120" width="50" height="32" rx="4" fill="#d1fae5" stroke="#059669"/>
+    <text x="101" y="140" class="mono tiny" fill="#065f46" font-weight="700" text-anchor="middle">T2,T3</text>
+
+    <rect x="130" y="120" width="50" height="32" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="155" y="140" class="mono tiny" fill="#1e3a8a" font-weight="700" text-anchor="middle">T4,T5</text>
+
+    <rect x="184" y="120" width="50" height="32" rx="4" fill="#a7f3d0" stroke="#059669"/>
+    <text x="209" y="140" class="mono tiny" fill="#064e3b" font-weight="700" text-anchor="middle">T6,T7</text>
+
+    <text x="128" y="171" class="mono tiny" fill="#92400e" text-anchor="middle">offset: 0 → 2r → 4r → 6r → 8r</text>
+
+    <!-- Storage Tiers Pill -->
+    <rect x="14" y="194" width="228" height="72" rx="6" fill="#fffbeb" stroke="#fcd34d" stroke-dasharray="3,2"/>
+    <text x="128" y="212" class="font lbl-bold" fill="#92400e" text-anchor="middle">CPU Host Pool / 二级存储</text>
+    <text x="128" y="229" class="mono tiny" fill="#78350f" text-anchor="middle">format_id (v1-nhd / v1-hnd) + 命名空间</text>
+    <text x="128" y="246" class="font tiny" fill="#78350f" text-anchor="middle">模型/精度/块粒度/缓存组元数据均须匹配</text>
+    <text x="128" y="261" class="font tiny" fill="#78350f" text-anchor="middle">下游存储层仅执行字节 CopyRun 搬运</text>
+  </g>
+
+  <!-- ==================== RIGHT: Reader Instance B (MLA, TP=2, DCP=1, local bs=8) ==================== -->
+  <g transform="translate(586, 66)">
+    <rect x="0" y="0" width="234" height="278" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="22" class="font sec-title">同模型读方 MLA 实例 B</text>
+    <text x="14" y="38" class="mono tiny" fill="#6d28d9">TP=2, DCP=1, bs=8（同逻辑块 8 Token）</text>
+    <text x="14" y="52" class="font tiny">各 TP Rank 持有完整复制 Latent（零 CP 切分）</text>
+
+    <!-- Reader Rank 0 -->
+    <rect x="12" y="62" width="210" height="88" rx="6" fill="#f5f3ff" stroke="#c4b5fd"/>
+    <text x="22" y="78" class="mono lbl-bold" fill="#6d28d9">Rank 0（完整 Latent 副本）</text>
+    <text x="22" y="92" class="font tiny" fill="#5b21b6">整页连续读取 [0, 8 × row_bytes)</text>
+    <rect x="22" y="100" width="190" height="26" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="117" y="117" class="mono tiny" fill="#5b21b6" font-weight="700" text-anchor="middle">T0, T1, T2, T3, T4, T5, T6, T7</text>
+    <text x="22" y="140" class="mono tiny" fill="#334155">_coalesce_runs 合并为 1 条整页 CopyRun</text>
+
+    <!-- Reader Rank 1 -->
+    <rect x="12" y="160" width="210" height="88" rx="6" fill="#f5f3ff" stroke="#c4b5fd"/>
+    <text x="22" y="176" class="mono lbl-bold" fill="#6d28d9">Rank 1（完整 Latent 副本）</text>
+    <text x="22" y="190" class="font tiny" fill="#5b21b6">与 Rank 0 读取相同规范字节页</text>
+    <rect x="22" y="198" width="190" height="26" rx="4" fill="#ede9fe" stroke="#7c3aed"/>
+    <text x="117" y="215" class="mono tiny" fill="#5b21b6" font-weight="700" text-anchor="middle">T0, T1, T2, T3, T4, T5, T6, T7</text>
+    <text x="22" y="238" class="mono tiny" fill="#334155">GQA 跨 TP 场景则按各自 head 区间切读</text>
+
+    <text x="14" y="266" class="font tiny" fill="#475569">0c81a0371 跨实例共享当前要求 DCP=PCP=1</text>
+  </g>
+
+  <!-- Connecting Arrows Left -> Center -> Right -->
+  <path d="M 254 172 L 288 186" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-b)"/>
+  <path d="M 254 270 L 288 214" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-g)"/>
+  <path d="M 548 186 L 582 172" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-p)"/>
+  <path d="M 548 214 L 582 270" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-p)"/>
+
+  <!-- ==================== BOTTOM INVARIANT BAR ==================== -->
+  <g transform="translate(20, 356)">
+    <rect x="0" y="0" width="800" height="86" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="16" y="21" class="font sec-title">启动期严格校验、命名空间边界与 Fail-Closed 降级（_verify_tiling &amp; _opaque_fallback_mapping）</text>
+    <text x="16" y="40" class="font tiny" fill="#334155">1. 双重精确划分：各 Rank 的 CopyRun 必须无重叠无遗漏覆盖 [0, local_page_size)；各块选出写方集合必须精确铺满 [0, canonical_page_size)。</text>
+    <text x="16" y="57" class="font tiny" fill="#334155">2. 复用前提（0c81a0371）：须匹配 format_id、模型/精度/块粒度/缓存组元数据及兼容页几何；跨拓扑 parallelism_agnostic 命名空间当前仅在 DCP=PCP=1 放开。</text>
+    <text x="16" y="74" class="font tiny" fill="#334155">3. Fail-Closed 兜底：逐 token-head 量化、Mamba/SSM 或未识别布局降级为不透明页（canonical_offset = rank × page_size, parallelism_agnostic = False）。</text>
+  </g>
+</svg>

@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="548" viewBox="0 0 840 548">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 12px; fill: #64748b; }
+      .sec-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .lbl-bold { font-size: 11px; font-weight: 700; }
+      .tiny { font-size: 10px; fill: #475569; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="547" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="30" class="font title">NIXL 异构 TP 切片映射与增量页展开（tp_mapping.py）</text>
+  <text x="24" y="49" class="font subtitle">以 H_kv = 4（无复制、无 CP）、LBHNC (HND) 布局的通用 GQA 为例；蓝色/绿色箭头均表示字节数据流向（P → D）</text>
+
+  <!-- ==================== TOP PANEL: TP_P=2 -> TP_D=4 ==================== -->
+  <g transform="translate(20, 62)">
+    <rect x="0" y="0" width="800" height="232" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="16" y="23" class="font sec-title">一、TP 放大（TP_P = 2 → TP_D = 4）：D 侧发起单边 READ 按头切片，源块 Notify 倍增</text>
+
+    <!-- Column Titles -->
+    <text x="128" y="44" class="font tiny" font-weight="700" text-anchor="middle">Prefill 源实例（TP_P = 2）</text>
+    <text x="392" y="44" class="font tiny" font-weight="700" text-anchor="middle">数据流 P → D（由 D 发起单边 NIXL READ）</text>
+    <text x="664" y="44" class="font tiny" font-weight="700" text-anchor="middle">Decode 目的实例（TP_D = 4）</text>
+
+    <!-- P-Rank 0 -->
+    <rect x="16" y="54" width="224" height="70" rx="7" fill="#eff6ff" stroke="#93c5fd"/>
+    <text x="26" y="70" class="mono lbl-bold" fill="#1d4ed8">P-Rank 0</text>
+    <text x="230" y="70" class="font tiny" fill="#1e40af" text-anchor="end">等 2 份 Notify 后释放</text>
+    <rect x="26" y="78" width="96" height="36" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="74" y="94" class="mono lbl-bold" fill="#1e40af" text-anchor="middle">KV Head 0</text>
+    <text x="74" y="108" class="mono tiny" fill="#1e40af" text-anchor="middle">offset = 0</text>
+    <rect x="132" y="78" width="96" height="36" rx="5" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="180" y="94" class="mono lbl-bold" fill="#1e3a8a" text-anchor="middle">KV Head 1</text>
+    <text x="180" y="108" class="mono tiny" fill="#1e3a8a" text-anchor="middle">offset = 1</text>
+
+    <!-- P-Rank 1 -->
+    <rect x="16" y="134" width="224" height="70" rx="7" fill="#ecfdf5" stroke="#6ee7b7"/>
+    <text x="26" y="150" class="mono lbl-bold" fill="#047857">P-Rank 1</text>
+    <text x="230" y="150" class="font tiny" fill="#065f46" text-anchor="end">等 2 份 Notify 后释放</text>
+    <rect x="26" y="158" width="96" height="36" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="74" y="174" class="mono lbl-bold" fill="#065f46" text-anchor="middle">KV Head 2</text>
+    <text x="74" y="188" class="mono tiny" fill="#065f46" text-anchor="middle">offset = 0</text>
+    <rect x="132" y="158" width="96" height="36" rx="5" fill="#a7f3d0" stroke="#059669"/>
+    <text x="180" y="174" class="mono lbl-bold" fill="#064e3b" text-anchor="middle">KV Head 3</text>
+    <text x="180" y="188" class="mono tiny" fill="#064e3b" text-anchor="middle">offset = 1</text>
+
+    <!-- Decode 4 Ranks -->
+    <rect x="548" y="54" width="234" height="30" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="558" y="73" class="mono lbl-bold" fill="#1e40af">D-Rank 0</text>
+    <text x="638" y="73" class="mono tiny" fill="#1e40af">读 P0[H0]</text>
+    <text x="774" y="73" class="font tiny" fill="#be123c" text-anchor="end">完成后 Notify → P0</text>
+
+    <rect x="548" y="94" width="234" height="30" rx="5" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="558" y="113" class="mono lbl-bold" fill="#1e3a8a">D-Rank 1</text>
+    <text x="638" y="113" class="mono tiny" fill="#1e3a8a">读 P0[H1]</text>
+    <text x="774" y="113" class="font tiny" fill="#be123c" text-anchor="end">完成后 Notify → P0</text>
+
+    <rect x="548" y="134" width="234" height="30" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="558" y="153" class="mono lbl-bold" fill="#065f46">D-Rank 2</text>
+    <text x="638" y="153" class="mono tiny" fill="#065f46">读 P1[H2]</text>
+    <text x="774" y="153" class="font tiny" fill="#be123c" text-anchor="end">完成后 Notify → P1</text>
+
+    <rect x="548" y="174" width="234" height="30" rx="5" fill="#a7f3d0" stroke="#059669"/>
+    <text x="558" y="193" class="mono lbl-bold" fill="#064e3b">D-Rank 3</text>
+    <text x="638" y="193" class="mono tiny" fill="#064e3b">读 P1[H3]</text>
+    <text x="774" y="193" class="font tiny" fill="#be123c" text-anchor="end">完成后 Notify → P1</text>
+
+    <!-- Arrows P -> D (routed clearly above/below center badge) -->
+    <path d="M 240 76 C 320 76, 460 69, 544 69" fill="none" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+    <path d="M 240 102 C 300 102, 480 109, 544 109" fill="none" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+    <path d="M 240 156 C 300 156, 480 149, 544 149" fill="none" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-green)"/>
+    <path d="M 240 182 C 320 182, 460 189, 544 189" fill="none" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-green)"/>
+
+    <!-- Center Callout Badge (positioned cleanly between blue/green curves) -->
+    <rect x="274" y="112" width="236" height="36" rx="6" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="392" y="127" class="mono tiny" fill="#0f172a" font-weight="700" text-anchor="middle">head_offset = tp_d % (TP_D / TP_P)</text>
+    <text x="392" y="141" class="font tiny" fill="#475569" text-anchor="middle">HND 布局按头连续，单边直读对应头切片</text>
+
+    <text x="16" y="222" class="font tiny">local_consumers = 2：P-Rank 0 需收齐 D0、D1 共 2 份 Notify 才释放源块；复制型 MLA 组跳过按头切片，按对等源 rank 直接拉取完整页。</text>
+  </g>
+
+  <!-- ==================== BOTTOM PANEL: TP_P=4 -> TP_D=2 & Prefix Deduct ==================== -->
+  <g transform="translate(20, 306)">
+    <!-- Left Box: TP_P=4 -> TP_D=2 -->
+    <rect x="0" y="0" width="388" height="222" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="23" class="font sec-title">二、TP 缩小（TP_P = 4 → TP_D = 2）：多源汇聚</text>
+    <text x="14" y="38" class="font tiny">每个 D Rank 并发向多个 P Rank 发起 READ，拼入本地分槽</text>
+
+    <!-- P0 & P1 -->
+    <rect x="14" y="48" width="110" height="32" rx="5" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="69" y="68" class="mono lbl-bold" fill="#1e40af" text-anchor="middle">P-Rank 0 [H0]</text>
+    <rect x="14" y="88" width="110" height="32" rx="5" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="69" y="108" class="mono lbl-bold" fill="#1e3a8a" text-anchor="middle">P-Rank 1 [H1]</text>
+
+    <!-- P2 & P3 -->
+    <rect x="14" y="130" width="110" height="28" rx="5" fill="#d1fae5" stroke="#059669"/>
+    <text x="69" y="148" class="mono lbl-bold" fill="#065f46" text-anchor="middle">P-Rank 2 [H2]</text>
+    <rect x="14" y="164" width="110" height="28" rx="5" fill="#a7f3d0" stroke="#059669"/>
+    <text x="69" y="182" class="mono lbl-bold" fill="#064e3b" text-anchor="middle">P-Rank 3 [H3]</text>
+
+    <!-- D0 split handle -->
+    <rect x="196" y="50" width="178" height="68" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+    <text x="206" y="66" class="mono lbl-bold" fill="#1d4ed8">D-Rank 0 (split handle)</text>
+    <rect x="206" y="74" width="74" height="34" rx="4" fill="#dbeafe" stroke="#2563eb"/>
+    <text x="243" y="90" class="mono tiny" fill="#1e40af" font-weight="700" text-anchor="middle">fa_slot 0</text>
+    <text x="243" y="102" class="mono tiny" fill="#1e40af" text-anchor="middle">← P0[H0]</text>
+    <rect x="288" y="74" width="76" height="34" rx="4" fill="#bfdbfe" stroke="#2563eb"/>
+    <text x="326" y="90" class="mono tiny" fill="#1e3a8a" font-weight="700" text-anchor="middle">fa_slot 1</text>
+    <text x="326" y="102" class="mono tiny" fill="#1e3a8a" text-anchor="middle">← P1[H1]</text>
+
+    <!-- D1 split handle -->
+    <rect x="196" y="130" width="178" height="62" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+    <text x="206" y="146" class="mono lbl-bold" fill="#047857">D-Rank 1 (split handle)</text>
+    <rect x="206" y="154" width="74" height="28" rx="4" fill="#d1fae5" stroke="#059669"/>
+    <text x="243" y="172" class="mono tiny" fill="#065f46" font-weight="700" text-anchor="middle">slot 0 ← H2</text>
+    <rect x="288" y="154" width="76" height="28" rx="4" fill="#a7f3d0" stroke="#059669"/>
+    <text x="326" y="172" class="mono tiny" fill="#064e3b" font-weight="700" text-anchor="middle">slot 1 ← H3</text>
+
+    <!-- Arrows (data flow P -> D) -->
+    <path d="M 124 64 L 192 80" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+    <path d="M 124 104 L 192 94" fill="none" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+    <path d="M 124 144 L 192 158" fill="none" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+    <path d="M 124 178 L 192 172" fill="none" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+
+    <text x="14" y="212" class="font tiny">P 端存在复制 KV 头时，D 端按 np.unique 去重只读 1 份；SSM 按全子分片拉取。</text>
+
+    <!-- Right Box: Prefix Deduct + Logical-to-Kernel Expansion -->
+    <rect x="404" y="0" width="396" height="222" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="418" y="23" class="font sec-title">三、增量前缀扣除与物理页展开（ratio = 2）</text>
+
+    <!-- Logical Positions vs Physical Block IDs -->
+    <text x="418" y="44" class="font tiny" font-weight="700">① 请求逻辑位置（Pos 0–1 本地命中跳过；Pos 2–3 对应物理块 12, 19）</text>
+    <rect x="418" y="52" width="78" height="36" rx="5" fill="#e2e8f0" stroke="#94a3b8" stroke-dasharray="3,2"/>
+    <text x="457" y="67" class="mono tiny" fill="#64748b" font-weight="700" text-anchor="middle">Pos 0 (blk 3)</text>
+    <text x="457" y="81" class="font tiny" fill="#64748b" text-anchor="middle">本地命中跳过</text>
+
+    <rect x="504" y="52" width="78" height="36" rx="5" fill="#e2e8f0" stroke="#94a3b8" stroke-dasharray="3,2"/>
+    <text x="543" y="67" class="mono tiny" fill="#64748b" font-weight="700" text-anchor="middle">Pos 1 (blk 7)</text>
+    <text x="543" y="81" class="font tiny" fill="#64748b" text-anchor="middle">本地命中跳过</text>
+
+    <rect x="590" y="52" width="94" height="36" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="637" y="67" class="mono tiny" fill="#92400e" font-weight="700" text-anchor="middle">Pos 2 (blk 12)</text>
+    <text x="637" y="81" class="font tiny" fill="#92400e" text-anchor="middle">增量远端传输</text>
+
+    <rect x="692" y="52" width="94" height="36" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="739" y="67" class="mono tiny" fill="#92400e" font-weight="700" text-anchor="middle">Pos 3 (blk 19)</text>
+    <text x="739" y="81" class="font tiny" fill="#92400e" text-anchor="middle">增量远端传输</text>
+
+    <!-- Expansion Arrows -->
+    <path d="M 637 88 L 614 118" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+    <path d="M 637 88 L 660 118" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+    <path d="M 739 88 L 716 118" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+    <path d="M 739 88 L 762 118" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+
+    <text x="418" y="104" class="font tiny" font-weight="700">② _logical_to_kernel_block_ids</text>
+    <text x="418" y="117" class="font tiny" fill="#475569">物理页展开（id × 2 + {0, 1}）</text>
+
+    <!-- Kernel Pages -->
+    <rect x="418" y="124" width="164" height="38" rx="5" fill="#fff1f2" stroke="#fda4af"/>
+    <text x="500" y="140" class="mono tiny" fill="#9f1239" font-weight="700" text-anchor="middle">Mamba / SSM 组</text>
+    <text x="500" y="154" class="font tiny" fill="#9f1239" text-anchor="middle">独立状态槽，不按 ratio 展开</text>
+
+    <rect x="592" y="124" width="42" height="38" rx="4" fill="#fde68a" stroke="#d97706"/>
+    <text x="613" y="147" class="mono lbl-bold" fill="#92400e" text-anchor="middle">k24</text>
+
+    <rect x="640" y="124" width="42" height="38" rx="4" fill="#fde68a" stroke="#d97706"/>
+    <text x="661" y="147" class="mono lbl-bold" fill="#92400e" text-anchor="middle">k25</text>
+
+    <rect x="694" y="124" width="42" height="38" rx="4" fill="#fde68a" stroke="#d97706"/>
+    <text x="715" y="147" class="mono lbl-bold" fill="#92400e" text-anchor="middle">k38</text>
+
+    <rect x="742" y="124" width="42" height="38" rx="4" fill="#fde68a" stroke="#d97706"/>
+    <text x="763" y="147" class="mono lbl-bold" fill="#92400e" text-anchor="middle">k39</text>
+
+    <!-- Post-process note -->
+    <rect x="418" y="172" width="368" height="38" rx="5" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="428" y="187" class="font tiny" fill="#0f172a" font-weight="700">③ 接收后处理（post_process_device_kv_on_receive）</text>
+    <text x="428" y="202" class="font tiny" fill="#475569">块大小比 &gt; 1 或 HND↔NHD 布局转换时就地整理，并清零未覆盖尾部子块。</text>
+  </g>
+</svg>

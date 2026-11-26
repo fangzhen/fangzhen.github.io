@@ -322,43 +322,13 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 
 ### 3. 外部 KV 交接调度状态机（PD 分离与缓存卸载）
 
-PD 分离（Prefill 实例向 Decode 实例交接状态）与外部 KV 缓存卸载共用同一套 **V1 KV Connector** 框架（`vllm/distributed/kv_transfer/kv_connector/v1/base.py::KVConnectorBase_V1`）。P 与 D 各自独立管理物理块池，块号仅在本地有效；调度器通过如下跨进程状态机编排外部查询、目的块分配、Worker 加载保存与延迟释放：
+PD 分离（Prefill 实例向 Decode 实例交接状态）与外部 KV 缓存卸载共用同一套 **V1 KV Connector** 框架（`vllm/distributed/kv_transfer/kv_connector/v1/base.py::KVConnectorBase_V1`）。在调度器视角，外部传输被收敛为准入、分配、回填与释放四个切入点：
 
-```text
-[Scheduler 侧：查询、分配与下发传输元数据]
-Scheduler.schedule()（WAITING / 恢复请求）
-  ├─ KVCacheManager.get_computed_blocks()                    # 1. 先查本地前缀命中
-  ├─ connector.get_num_new_matched_tokens(req, local_hit)    # 2. 查外部可额外提供的长度与是否异步加载（返回 None 则推迟）
-  ├─ KVCacheManager.allocate_slots(..., delay_cache_blocks=load_kv_async)
-  │    └─ 锁定本地命中块并分配外部接收物理块；异步加载时暂缓前缀哈希登记
-  ├─ connector.update_state_after_alloc(req, blocks, num_external_tokens) # 3. 交接目的块表（必要时延迟至 _drain_deferred_loads）
-  ├─ 若异步加载且本步无计算：置状态 WAITING_FOR_REMOTE_KVS，暂不进入前向批次
-  └─ connector.build_connector_meta(scheduler_output)        # 4. 写入 SchedulerOutput.kv_connector_metadata
+1. **查询与异步分流（`schedule()`）**：先调用 `KVCacheManager.get_computed_blocks()` 获取本地前缀命中，再经 `connector.get_num_new_matched_tokens()` 查询外部可追加的连续长度与加载模式。返回 `(None, False)` 时本步推迟查询；命中且异步加载（`load_async=True`）时，以 `delay_cache_blocks=True` 分配目的块（暂缓公开前缀哈希以防其他请求误命中脏页），交接块表（必要时经 `deferred_loads` 等待 `processed_step_seq` 栅栏后由 `_drain_deferred_loads()` 提交）并将请求置为 `WAITING_FOR_REMOTE_KVS`，暂不入前向批次；同步路径则直接随本步前向执行。随后由 `build_connector_meta()` 生成本步 `SchedulerOutput.kv_connector_metadata` 下发 Worker。
+2. **终态回填与源块保留（`update_from_output()`）**：主循环之前优先消费 Worker 聚合上报的 `failed_recving`（`_handle_failed_recving()`）与单组 `invalid_block_ids`（`_handle_invalid_blocks()`），按 `kv_load_failure_policy` 中止或回退重算；请求完成时调用 `_connector_finished()`（多组走 `SupportsHMA.request_finished_all_groups()`），若需等待异步发送则暂缓释放源块直至后续 `finished_sending` 到达；步尾 `_update_from_kv_xfer_finished()` 登记接收就绪集合并解除已完成发送的源块锁定。
+3. **就绪恢复与 HMA 重放判定（下次 `schedule()`）**：`_update_waiting_for_remote_kv()` 为已就绪请求登记前缀哈希，并通过 `_load_restores_replay_window()` 比对重放组 ID 与 `connector.get_loaded_kv_cache_group_ids()`。以 DeepSeek-V4.1 Flash 为例，若外部存储仅恢复了 `G2` 长历史而未恢复滑窗组，调度器自动触发 128 Token 的 SWA bounded replay 重建 `G0`/`G1` 与 `G3`，随后将请求转回 `WAITING` / `PREEMPTED` 再次准入计算。多组布局同时要求请求级失败统一通过 `failed_recving` 上报，拒绝使用扁平的 `invalid_block_ids`。
 
-[Worker 侧：加载、逐层流水与保存（V2 ActiveKVConnector）]
-GPUModelRunner.execute_model() / sample_tokens()
-  ├─ kv_connector.pre_forward() → 同步路径立即启动 _start_load_kv()
-  ├─ 模型前向 → wait_for_layer_load() → Attention 计算 → save_kv_layer()
-  └─ kv_connector.post_forward() → 异步路径启动 _start_load_kv()，汇总 KVConnectorOutput
-
-[Scheduler 侧：失败处理、延迟释放与接收完成通知]
-Scheduler.update_from_output()
-  ├─ 主循环前处理加载失败：
-  │    ├─ failed_recving → _handle_failed_recving()（按 kv_load_failure_policy 报错或回退重算）
-  │    └─ invalid_block_ids → _handle_invalid_blocks()（单组/扁平块 ID 路径）
-  ├─ 请求结束时：_connector_finished()（多组走 SupportsHMA.request_finished_all_groups()）
-  │    └─ 若需异步发送完再释放，延迟保留源块至 finished_sending 到达
-  └─ 步尾完成通知：_update_from_kv_xfer_finished()
-       ├─ finished_recving：标记就绪；下次 schedule() 在 _update_waiting_for_remote_kv() 中登记缓存块、
-       │    按 get_loaded_kv_cache_group_ids() 判断是否仍需 SWA bounded replay，再转回 WAITING/PREEMPTED
-       └─ finished_sending：解除源块锁定并归还块池
-```
-
-在 Flash 这类多缓存组（HMA）模型上接入外部 KV Connector 时，调度侧强制校验两个契约边界：
-- **按组声明恢复范围**：Scheduler 通过 `_load_restores_replay_window()` 比对重放组 ID 与 `connector.get_loaded_kv_cache_group_ids()`；若外部传输仅搬运了 `G2` 长历史，接收完成后仍自动触发 128 Token 的 SWA bounded replay 重建 `G0`/`G1` 与 `G3`。
-- **请求级失败上报与多组释放接口**：多组布局要求 Connector 实现 `SupportsHMA.request_finished_all_groups()`，并在加载异常时通过 `KVConnectorOutput.failed_recving` 按请求上报失败（基线拒绝多组路径使用扁平的 `invalid_block_ids`）。
-
-`KVConnectorBase_V1` 完整双侧协议、NIXL Pull/Push、异构 TP 切片映射、`OffloadingConnector` 多级卸载与 `MultiConnector` 编排见专门展开的[外部 KV 传输、PD 分离与分层卸载篇]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})。
+完整的单步控制闭环、`KVConnectorBase_V1` 双侧契约、V2 `ActiveKVConnector` 钩子次序、NIXL Pull/Push 异构映射、`OffloadingConnector` 多级卸载以及 `MultiConnector` 容错语义，均在专门的[外部 KV 传输、PD 分离与分层卸载篇]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %}#connector-step-loop)中系统展开（HMA 重放与失败策略详见[第五章]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %}#connector-multi-fault)）。
 
 ### 4. 投机解码的 Lookahead 预留与回滚
 
