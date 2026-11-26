@@ -3,7 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：KV Cache 管理与核心算法"
 tags: llm vllm architecture distributed-systems memory-management
 date: 2026-11-23
-update: 2026-11-24
+update: 2026-11-26
 featured: false
 ---
 
@@ -61,6 +61,8 @@ state_idx = block_offset // tokens_per_state  # 物理块内对应层页面中�
 ```
 
 环形工作状态（`CircularBufferSpec`）按独立规则访问：每请求在该组恒定持有一块，在块内按固定工作行数循环覆写。
+
+单引擎多卡下的[全局组编号与块号对齐]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-kv-planning)和 [DCP 交错寻址]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-dcp)，见单引擎分布式并行篇。
 
 ### 2. 核心数据结构、四层分工与实例化调用链
 
@@ -239,7 +241,7 @@ flowchart TB
 | **写 2：借新块与选择性登记** | `allocate_slots()` 步骤 D（阶段 2）、E → `cache_blocks()` | 队头借出物理块；经 `reachable_block_mask()` 过滤不可达中间块并补录 `replay_boundaries` 与 `shared_prefix_boundary` | 第二章 2.2、第三章 3.2、第四章 4.2 |
 | **写 3：释放分流与反馈闭环** | `free()` / `pop_blocks_for_free()` → `BlockPool.free_blocks()` | 逆序归还保护公共前缀；无哈希块回队头 LIFO 速收，已缓存块入队尾 LRU 等待后续读路径复活 | 第二章 2.1 / 2.2 |
 
-后文第二章先向下夯实 `BlockPool` 的物理块状态机与双端队列底座，第三章展开链式哈希、索引及细粒度 Partial Block / CoW 扩展，第四章聚焦多组异构场景下的收敛算法、稀疏掩码与专用 Manager 策略，第五章将整套逻辑映射扩展到分布式并行拓扑。
+后文第二章先向下夯实 `BlockPool` 的物理块状态机与双端队列底座，第三章展开链式哈希、索引及细粒度 Partial Block / CoW 扩展，第四章聚焦多组异构场景下的收敛算法、稀疏掩码与专用 Manager 策略。
 
 ---
 
@@ -802,87 +804,32 @@ Attention 与 Mamba / 线性注意力混合架构（如 Qwen3-Next、Kimi-Linear
 
 ---
 
-## 五、分布式并行下的 KV 块映射与对齐 {#kv-distributed}
-
-在多卡分布式部署中，核心设计目标是**让 EngineCore 调度侧始终面对单一、统一的逻辑块号空间，将切分与重排细节封装在规划期与 Worker 侧**。本章聚焦控制面契约与块映射规则；单引擎内 TP、PP、PCP 与 DCP 的数据面计算与集合通信闭环见[单引擎分布式并行篇]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-cp-kv)，多引擎 DP 各自维护独立 KV 池的跨引擎协同机制见[大规模 MoE 分布式并行篇]({% link _drafts/vllm_v1_distributed_moe.md %}#moe-dp-lockstep)。
-
-### 1. TP 与 PP 的全局组统一与容量对齐
-
-启动规划阶段（`vllm/v1/core/kv_cache_planning.py`）通过三步抹平多卡拓扑差异：
-
-1. **全局组并集与本地投影**：`get_global_kv_cache_groups()` 汇总所有 Worker 上报的层规格——同名层在 TP 间断言规格完全一致，不同 PP stage 的层取并集后统一完成分组编号；随后 `_project_kv_cache_groups_to_worker()` 为每个 rank 保留完全一致的全局组编号与顺序，仅过滤保留本 rank 实际持有的层名（不含本地层的组允许为空组）。
-2. **跨 Rank 容量木桶对齐**：各 rank 按本地显存与张量布局独立测算可用块数（扣除 1 个 `null_block`），全局取最小值 $N = \min_r N_r$，并对显存更充裕的 rank 按统一的 $N$ 重新规划张量步幅与偏移。最终 `generate_scheduler_kv_cache_config()` 校验所有 rank 的 GPU/Host 容量一致，抽取代表规格交付调度器。
-3. **TP 副本数识别**：`kv_cache_groups_tp_replicas()` 按各层 KV 头切分上限计算每组持有完全相同 KV 副本的连续 TP rank 数（取各层 `max(1, tp // max_tp_shards)` 的最大公约数；在 DCP 切分组上强制为 1），供外部 KV Connector 避免冗余传输。
-
-### 2. DCP 与 PCP 的块粒度映射差异
-
-上下文并行在 Decode 阶段（DCP）与 Prefill 阶段（PCP）采用截然不同的块视图策略，二者的边界需严格区分：
-
-#### （1）DCP（Decode Context Parallel）：调度侧虚拟块扩张 + Worker 侧交错切分
-
-对于开启 DCP 切分（`dcp_sharded=True`）的缓存组，涉及单卡物理块跨度 `block_size`、DCP 并行度 `dcp_world_size` 与交错粒度 `cp_kv_cache_interleave_size`：
-
-- **控制面虚拟块跨度**：`resolve_dcp_kv_block_size()` 将单个物理块号在调度侧与各 Manager 中的逻辑跨度扩张为：
-
-  ```python
-  virtual_block_size = block_size * dcp_world_size  # dcp_sharded=True 时
-  ```
-
-  所有 DCP rank 共享同一整数块号 `block_id`，调度器与前缀缓存按虚拟块跨度 `virtual_block_size` 分配与对齐（`resolve_dcp_kv_cache_spec()` 仅构造逻辑规格副本供外部存储等组件查询，不改变 Worker 物理张量尺寸）。
-- **Worker 侧物理归属与本地偏移**：每个 DCP rank（`0 <= dcp_rank < dcp_world_size`）在本地显存中仍只保存物理长度 `block_size` 的页。给定全局原始位置 `pos`，Worker 在 `_COMPUTE_SLOT_MAPPING_KERNEL` 中计算其逻辑块下标、归属 rank 与本地块内偏移：
-
-  ```python
-  virtual_block_idx = pos // virtual_block_size
-  virtual_block_offset = pos % virtual_block_size
-  owner_rank = (virtual_block_offset // cp_kv_cache_interleave_size) % dcp_world_size
-  local_block_offset = (
-      virtual_block_offset // (dcp_world_size * cp_kv_cache_interleave_size)
-  ) * cp_kv_cache_interleave_size + (
-      virtual_block_offset % cp_kv_cache_interleave_size
-  )
-  ```
-
-  仅当 `owner_rank == dcp_rank` 时，该 rank 将该 Token 写入物理块 `block_table[virtual_block_idx]` 的本地槽位 `local_block_offset`（最终槽位号 `block_id * block_size + local_block_offset`）；其余 rank 写入 `PAD_SLOT_ID = -1` 跳过。未启用 DCP 切分的复制组直接按原位置本地写入。
-
-**数值示例**：设 `block_size = 16`、`dcp_world_size = 2`、`cp_kv_cache_interleave_size = 4`，则控制面单个虚拟块跨度 `virtual_block_size = 32`：
-- 位置 `[0, 3]`、`[8, 11]`、`[16, 19]`、`[24, 27]` 归属 rank 0，紧凑映射到 rank 0 物理块的 `[0, 15]`；
-- 位置 `[4, 7]`、`[12, 15]`、`[20, 23]`、`[28, 31]` 归属 rank 1，紧凑映射到 rank 1 物理块的 `[0, 15]`。
-
-#### （2）PCP（Prefill Context Parallel）：不扩张调度块跨度
-
-与 DCP 不同，**PCP 不会把调度侧的逻辑块跨度乘以 PCP 并行度**。`Scheduler` 虽然持有实际的 `pcp_world_size` 用于批次协同，但在构造 `KVCacheManager` 时显式传入 `pcp_world_size=1`，使各组 Manager 的块长公式始终只受 DCP 影响。
-
-Prefill 阶段的上下文并行切分完全在 Worker Runner 侧由 `PCPManager` 完成（负责按 rank 切分 Prefill 计算片段、收集并重排 slot mapping 与隐藏状态，当前主要面向 MLA，与 DCP 组合时面向稀疏 MLA），从而避免了调度块表与前缀哈希跨度在 Prefill 与 Decode 阶段之间发生不兼容变换。
-
----
-
-## 六、设计总结与源码导航
+## 五、设计总结与源码导航
 
 vLLM V1 的 KV Cache 控制面由四层抽象协同管理异构缓存，各层的关键设计如下：
 - **对象与契约层**：以统一逻辑块表寻址（`block_idx` → `block_id` → `state_idx`）、`KVCacheSpecRegistry` 策略路由与 `KVCacheManager` 五步编排，向上屏蔽不同注意力与压缩架构差异；
 - **物理块池层**：以 `ref_cnt == 0` 队列互斥、双端 LIFO/LRU 分流、逆序归还和两阶段防自驱逐，实现 $O(1)$ 分配与零拷贝前缀复活；
 - **前缀缓存层**：以链式哈希 + `extra_keys` 隔离多维上下文，沿整块主干完成索引读写；并在大块混合线性注意力场景下以 Partial Block Caching、消费端 CoW 与 Mamba 生产端反向 CoW 支持块内续写与状态导出；
-- **异构协调与分布式层**：由 `KVCacheCoordinator` 对上以 `hit_length` 与 `num_blocks_to_allocate` 标量契约屏蔽异构性、对下通过 `SpecGroup` 归并、单调递减不动点收敛与写读留存闭环裁决跨组冲突，由 `SingleTypeKVCacheManager` 聚焦全历史与有限窗口两类主流范式并可扩展至单维特化、Mamba 非位置稳定状态与 HiSparse 异池协同，再经全局组编号、跨 rank 最小 `num_blocks` 对齐与 DCP 虚拟块扩张将多卡内存布局隐藏在单一整数块号空间之后。
+- **异构协调层**：由 `KVCacheCoordinator` 对上以 `hit_length` 与 `num_blocks_to_allocate` 标量契约屏蔽异构性、对下通过 `SpecGroup` 归并、单调递减不动点收敛与写读留存闭环裁决跨组冲突，由 `SingleTypeKVCacheManager` 聚焦全历史与有限窗口两类主流范式并可扩展至单维特化、Mamba 非位置稳定状态与 HiSparse 异池协同。
 
 ### 源码导航
 
 | 主题 | 固定基线（`0c81a0371`）中的关键入口 |
 | --- | --- |
 | 规格映射与管理器注册表 | `vllm/v1/kv_cache_spec_registry.py::KVCacheSpecRegistry` |
-| 块对象、空闲队列与链式哈希 | `vllm/v1/core/kv_cache_utils.py::{KVCacheBlock,FreeKVCacheBlockQueue,hash_block_tokens,generate_block_hash_extra_keys,resolve_dcp_kv_block_size,resolve_cache_hit_alignment_tokens}` |
+| 块对象、空闲队列与链式哈希 | `vllm/v1/core/kv_cache_utils.py::{KVCacheBlock,FreeKVCacheBlockQueue,hash_block_tokens,generate_block_hash_extra_keys,resolve_cache_hit_alignment_tokens}` |
 | 物理块池与前缀索引 | `vllm/v1/core/block_pool.py::{BlockPool,BlockHashToBlockMap}` |
 | 准入水位、预留块与顶层契约 | `vllm/v1/core/kv_cache_manager.py::KVCacheManager` |
 | 多组不动点收敛与两阶段防自驱逐 | `vllm/v1/core/kv_cache_coordinator.py::{KVCacheCoordinator,HybridKVCacheCoordinator,get_kv_cache_coordinator,replay_boundaries}` |
 | 全谱系专用管理器与 CoW | `vllm/v1/core/single_type_kv_cache_manager.py::{SingleTypeKVCacheManager,FullAttentionManager,SlidingWindowManager,RSWAManager,ChunkedLocalAttentionManager,CircularBufferManager,MambaManager,SinkFullAttentionManager,CrossAttentionManager,HiSparseSourceManager,HiSparseHotManager,HiSparseResidentManager}` |
 | 分层稀疏 Host/GPU 三元协调 | `vllm/v1/hisparse/coordinator.py::HiSparseCoordinator` |
-| 全局分组、容量对齐与 TP 副本数 | `vllm/v1/core/kv_cache_planning.py::{get_global_kv_cache_groups,kv_cache_groups_tp_replicas}` |
 
 ### 系列前后衔接
 
 - [启动与模型抽象]({% link _drafts/vllm_v1_startup.md %})：上游静态规划过程，完成 51 份 `KVCacheSpec` 收集、分组、Page Size 对齐、物理显存张量绑定并交付 `scheduler_kv_cache_config`。
 - [调度器与单步执行闭环]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：下游控制面消费方，围绕 `Scheduler.schedule()` / `update_from_output()` 追踪执行预算、队列状态机、DeepSeek-V4.1 Flash 运行切片、异步调度与抢占。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：数据面执行闭环，追踪 V2 `GPUModelRunner` 如何通过 `BlockTables` 同步增量块号、屏蔽滑窗前缀、计算物理槽位并执行块清零与 CoW 物理拷贝。
-- [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，承接本章第五章的全局组编号、TP 副本数与 DCP 虚拟块契约，展开单 `EngineCore` 内的通信底座、Executor 指令下发与 TP/PP/PCP/DCP 数据面执行。
+- [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：展开单 `EngineCore` 内的通信底座、Executor 指令下发、全局 KV 规划与 TP/PP/PCP/DCP 数据面执行。
 - [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开多个各自持有独立 `KVCacheManager` 与块池的 DP `EngineCore` 如何通过 Wave 协议与 Wide-EP 协同执行。
 - [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：横向扩展篇，深入 KV Cache 超出单实例 GPU 显存边界后的 Connector 协议、NIXL PD 分离与多级分层卸载。
 - [请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})：串联 Frontend、EngineCore、Scheduler 与 Worker 的端到端流式生成主线。

@@ -3,6 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：大规模 MoE 分布式并行（跨引擎 DP 协同、Wide-EP、DBO 与弹性伸缩）"
 tags: llm vllm architecture distributed-systems moe
 date: 2026-11-24
+update: 2026-11-26
 featured: false
 ---
 
@@ -654,5 +655,5 @@ flowchart LR
 
 - [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，讲清五维 Rank 网格、通信原语、Executor 控制面广播下发以及引擎内的 TP/SP/PP/PCP/DCP，是本文跨引擎 Wide-EP 与 MoE SP 的前置基础。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：单卡与单引擎 V2 `GPUModelRunner` 数据面主线，本文的 `sync_cudagraph_and_dp_padding`、DBO 微批执行与 `EplbState` 均挂载在其前向执行周期中。
-- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)：多引擎 DP 下每个 `EngineCore` 独立持有各自的 `KVCacheManager` 与块池，第五章交代了单引擎内分布式 KV 规划与外部传输对接契约。
+- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-block-table)：多引擎 DP 下每个 `EngineCore` 独立持有各自的 `KVCacheManager` 与块池；引擎内部的多卡布局见[单引擎分布式并行篇的 KV 规划]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-kv-planning)。
 - [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面）；大规模 MoE 可按需与 PD 分离组合（例如 P 池与 D 池采用不同 All-to-All 后端），经由 `KVConnector` 在两池之间交接 KV 状态。

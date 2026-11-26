@@ -3,6 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：单引擎分布式并行（通信底座、Executor、TP/PP 与上下文并行）"
 tags: llm vllm architecture distributed-systems
 date: 2026-11-24
+update: 2026-11-26
 featured: false
 ---
 
@@ -105,17 +106,18 @@ broadcast.resp -> control.exec
 
 分布式推理的起点，是把参与计算的进程编号组织成正交的通信子群，并为 GPU 张量通信与 CPU 控制面广播匹配各自的传输底座。
 
-### 1. 基础概念：Rank、通信原语与逻辑拓扑边界
+### 1. 基础概念：Rank、通信组、通信原语与拓扑边界
 
-进入源码细节前，先明确三个贯穿全文的基础概念：
+进入源码细节前，先明确四个贯穿全文的基础概念：
 
-- **全局 rank 与组内 rank（`rank_in_group`）**：系统内每个 Worker 进程拥有唯一的全局编号 `0 .. world_size - 1`。当若干进程划入某个并行通信组（如 TP 组或 PP 组）后，每个成员在该组内还拥有从 `0` 开始的局部编号 `rank_in_group`。例如在 8 卡例（$\text{PP}=2, \text{TP}=4$）中，全局 Rank 5 在 PP 组中是 `pp_rank = 1`，在所属 TP 组 `[4, 5, 6, 7]` 中是 `tp_rank = 1`。
-- **四类核心集合通信原语**：
-  - **AllReduce**：每张卡各持有一份局部张量（如部分和），通信后所有卡都拿到按元素求和（或其他规约）后的完整结果；
-  - **AllGather**：每张卡各持有一块切片，通信后所有卡都按指定维度拼出全组完整张量；
-  - **ReduceScatter**：先像 AllReduce 一样对所有卡的张量求和，再把结果均匀切成多份，每张卡只保留属于自己的那一份（等价于 AllReduce 后切片，但通信量与显存占用更低）；
-  - **All-to-All**：每张卡把自己的数据按目标 rank 拆成若干块，与其他卡一对一互换，常用于转置并行维度（例如把“按词表切分”转为“按请求切分”，或把“按 KV 序列切分”转为“按注意力头切分”）。
-- **逻辑通信组与物理硬件拓扑解耦**：下文的五维网格决定的是**软件通信组的成员划分顺序**；逻辑编号相邻的 rank 是否真的落在同一台物理机的 NVLink 域内，仍取决于进程拉起方式、GPU 绑定顺序以及多机编排（如 Ray Placement Group 或节点内 rank 分配）。通信组轴序的意义在于：当按常规顺序逐节点填满 GPU 时，最内层轴自然优先落入同一节点内部。
+- **全局 rank**：系统内每个承担模型计算的 Worker 进程（通常绑定一张 GPU）拥有唯一的全局编号 `0 .. world_size - 1`，用于在全局视角下标识参与者。
+- **通信组（`ProcessGroup`）与组内 rank（`rank_in_group`）**：通信组是把需要协同交换数据的若干进程划入同一通信域的逻辑分组，对应 PyTorch Distributed 的 `ProcessGroup`（类似 MPI 的 Communicator）。每个通信组维护固定的成员列表、传输后端（如 GPU 间使用 NCCL、CPU 间使用 Gloo）与独立通信通道；发起集合通信或点对点收发时，数据交换与同步仅限定在该组成员内部，与其他通信组相互隔离。在混合并行中，同一个进程可同时加入多个正交通信组，并在每个组内按成员顺序获得从 `0` 开始的局部编号 `rank_in_group`，用于决定各自承担的计算或权重切片。例如在 8 卡例（$\text{PP}=2, \text{TP}=4$）中，全局 Rank 5 同时属于负责层内归约的 TP 组 `[4, 5, 6, 7]`（组内 `tp_rank = 1`）与负责层段接力的 PP 组 `[1, 5]`（组内 `pp_rank = 1`）。
+- **四类核心集合通信原语**（均在指定通信组内执行）：
+  - **AllReduce**：组内每张卡各持有一份局部张量（如部分和），通信后所有成员都拿到按元素求和（或其他规约）后的完整结果；
+  - **AllGather**：组内每张卡各持有一块切片，通信后所有成员都按指定维度拼出全组完整张量；
+  - **ReduceScatter**：先对组内所有卡的张量按元素求和，再把结果均匀切成多份，每张卡只保留属于自己的那一份（等价于 AllReduce 后切片，但通信量与显存占用更低）；
+  - **All-to-All**：组内每张卡把自己的数据按目标 rank 拆成若干块，与其他成员一对一互换，常用于转置并行维度（例如把“按词表切分”转为“按请求切分”，或把“按 KV 序列切分”转为“按注意力头切分”）。
+- **逻辑通信组与物理硬件拓扑解耦**：下文的五维网格决定的是**软件通信组的成员划分顺序**；逻辑编号相邻的 rank 是否落在同一台物理机的 NVLink 域内，仍取决于进程拉起方式、GPU 绑定顺序以及多机编排（如 Ray Placement Group 或节点内 rank 分配）。通信组轴序的意义在于：当按常规顺序逐节点填满 GPU 时，最内层轴自然优先落入同一节点内部。
 
 ![四类核心集合通信原语]({{ '/assets/static/vllm_v1/collective_ops.svg' | relative_url }})
 
@@ -141,7 +143,7 @@ all_ranks = torch.arange(world_size).reshape(
 | 通信组 | `group_name` | 切片规则（基于 `all_ranks`） | 关键属性与作用域 |
 | --- | --- | --- | --- |
 | `_WORLD` | `"world"` | `[0 .. world_size - 1]` | 全局基础组，`use_device_communicator=False` |
-| `_INNER_DP_WORLD` | `"inner_dp_world"` | 仅 `nnodes_within_dp > 1` 创建，按单个 DP 副本内的 $\text{PP} \times \text{PCP} \times \text{TP}$ 分组 | 启用 `mq_broadcaster`，多机 `mp` 模式下传递广播队列句柄 |
+| `_INNER_DP_WORLD` | `"inner_dp_world"` | 仅 `nnodes_within_dp > 1` 创建，按单个 DP 副本内的 $\text{PP} \times \text{PCP} \times \text{TP}$ 分组 | 启用 `mq_broadcaster`，原生多机 `mp`（multiprocessing）模式下传递广播队列句柄 |
 | `_TP` | `"tp"` | `all_ranks.view(-1, TP).unbind(0)` | 步长 $1$；启用设备通信器与 `mq_broadcaster` |
 | `_PCP` | `"pcp"` | `all_ranks.transpose(3, 4).reshape(-1, PCP).unbind(0)` | 步长 $\text{TP}$；同 `(ExtDP, DP, PP, TP)` 构成一组 |
 | `_PP` | `"pp"` | `all_ranks.transpose(2, 4).reshape(-1, PP).unbind(0)` | 步长 $\text{PCP} \times \text{TP}$；层段接力 P2P 传输 |
@@ -244,22 +246,24 @@ all_ranks = torch.arange(world_size).reshape(
 | Executor 实现 | `supports_pp` | 进程组织方式 | 典型场景 |
 | --- | --- | --- | --- |
 | `UniProcExecutor` | `False` | `EngineCore` 进程内直接持有唯一 `WorkerWrapperBase(rpc_rank=0)` | 单卡部署（`world_size_across_dp == 1`）或 TPU SPMD |
-| `ExecutorWithExternalLauncher` | `False` | 继承 `UniProcExecutor`，按外部 `RANK`/`LOCAL_RANK`（`env://`）启动单进程 Worker | `torchrun` 或外部作业编排（需 `VLLM_ENABLE_V1_MULTIPROCESSING=0`） |
-| `MultiprocExecutor` | `True` | `multiprocessing` 子进程 `WorkerProc`，支持单机与原生多机 `nnodes` | 单机多卡默认后端，以及无需 Ray 的多机 `mp` 部署 |
-| `RayExecutorV2` | `True` | **直接继承 `MultiprocExecutor`**，以 Ray Placement Group 托管 `RayWorkerProc` Actor | 多机集群编排与异构节点调度 |
+| `ExecutorWithExternalLauncher` | `False` | 继承 `UniProcExecutor`，由外部启动器以 SPMD 模式拉起多个对等进程，各进程按 `RANK`/`LOCAL_RANK`（`env://`）仅持 1 个本地 Worker，依托相同输入与确定性调度（`VLLM_ENABLE_V1_MULTIPROCESSING=0`）协同完成 TP | `torchrun` / Slurm 发起的离线批量推理，或 RLHF 等训练框架同进程复用 |
+| `MultiprocExecutor` | `True` | 通过 Python `multiprocessing`（简称 **`mp`**）拉起本机 `WorkerProc` 子进程，支持单机与原生多机（`--nnodes`） | 单机多卡默认后端，以及无需 Ray 的同构多机部署 |
+| `RayExecutorV2` | `True` | **直接继承 `MultiprocExecutor`**，以 Ray Placement Group 托管 `RayWorkerProc` Actor | 已有 Ray 集群、单入口多机调度、细粒度放置或 TPU 分布式 |
 
-两项设计让单机、多机 `mp` 与 Ray 共享同一条热路径：
+单机 `mp`、原生多机 `mp` 与 Ray 通过以下设计汇流到同一条热路径：
 
-1. **原生多机 `mp` 主从汇流（`nnodes_within_dp > 1`）**：Leader 节点（`node_rank_within_dp == 0`）创建跨节点 `rpc_broadcast_mq`（本地 Worker 走 SHM，远端 Worker 走 ZMQ TCP），Follower 节点仅启动本机对应的 `WorkerProc` 子进程。各 Worker 完成 `init_device()` 后，经 `_INNER_DP_WORLD` 的 Gloo `cpu_group` 交换队列句柄：远端 Worker 订阅 Leader 的广播队列，每个 Worker 的单读端 `worker_response_mq` 句柄汇总给 rank 0 转交 Leader `EngineCore`。
+1. **原生多机 `mp`（multiprocessing）主从汇流（`nnodes_within_dp > 1`）**：
+   - **进程生命周期按节点本地托管**：各节点分别通过 `--nnodes`、`--node-rank`、`--master-addr` 启动 `vllm serve`。Leader 节点（`node_rank_within_dp == 0`）运行 API Server、唯一 `EngineCore` 与完整 `MultiprocExecutor`，负责拉起并监控本机前 `local_world_size` 个 `WorkerProc`，同时创建跨节点 `rpc_broadcast_mq`（本机 Worker 走 SHM，远端 Worker 走 ZMQ TCP）。Follower 节点（`node_rank_within_dp > 0`，附加 `--headless`）跳过 API Server 与 `EngineCore`，仅经 `run_headless()` 实例化轻量化 `MultiprocExecutor(monitor_workers=False)`，按 `global_start_rank = local_world_size * node_rank_within_dp` 拉起本机 `WorkerProc` 子进程并阻塞在 `start_worker_monitor(inline=True)` 看护其存活。
+   - **跨机统一通信组与控制面汇流**：全部节点的 `WorkerProc` 在 `init_device()` 中通过共享的 `master_addr:master_port` 加入同一个全局 `WORLD`，并按统一的五维网格切分通信组——并行通信组天然支持跨主机（例如 2 台 8 卡机跑 $\text{PP}=2, \text{TP}=8$ 时，TP 组 `[0..7]`、`[8..15]` 留在各自机内走 NVLink，PP 组 `[0, 8]`、…、`[7, 15]` 跨主机经网络执行 NCCL P2P）。随后所有 Worker 经 `_INNER_DP_WORLD` 的 Gloo `cpu_group` 交换队列句柄：远端 Worker 通过 ZMQ TCP 订阅 Leader 的广播队列，各 Worker 的单读端 `worker_response_mq` 句柄汇总给 Rank 0 转交 Leader `MultiprocExecutor.response_mqs`。握手完成后，Leader `EngineCore` 统一向跨多机的全部 `world_size` 个 Rank 广播调度指令，并直接回收远端 `output_rank` 的输出。
 2. **`RayExecutorV2` 复用 `MultiprocExecutor` 协议栈**：`RayExecutorV2`（`vllm/v1/executor/ray_executor_v2.py`）仅在启动期使用 Ray 编排 Placement Group、发现各节点物理卡与 `TCPStore` 地址并挂载 `MessageQueue`；随后 `RayWorkerProc` 调用继承自 `WorkerProc` 的 `worker_busy_loop()`。运行期所有步内调度绕过 Ray GCS，完全复用 `MultiprocExecutor` 的广播队列、`FutureWrapper` 与 `output_rank` 收敛机制。
+3. **原生多机 `mp` 与 Ray 的选型边界**：两者运行期热路径一致、通信性能相当，差异集中在编排与运维侧。原生多机 `mp` 省去 Ray 集群部署与维护，适合由 K8s（如 LeaderWorkerSet）、Slurm 或脚本拉起的同构多机部署（要求各节点卡数均分，`world_size % nnodes_within_dp == 0`）；`RayExecutorV2` 适合已有 Ray 集群、需要单入口自动跨机拉起 Worker、依赖 Placement Group 做细粒度资源放置，以及 TPU 分布式部署场景。
 
-### 2. 启动期桥接：分布式 Worker 到统一逻辑 KV 视图
+### 2. 启动期桥接：分布式 Worker 到统一逻辑 KV 视图 {#dist-kv-planning}
 
-在模型加载完成后、`Scheduler` 启动前，`EngineCore` 借助 `Executor.collective_rpc("get_kv_cache_spec")` 与 `determine_available_memory` 收集全部 Worker 的显存余量与本地 `KVCacheSpec`。即便在 PP 下不同 stage 持有的模型层完全不同、或在 TP/DCP 下每张卡持有的 KV 头数与序列分片各不相同，`EngineCore` 侧仍会在规划阶段完成三步收敛（详见[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)）：
+在模型加载完成后、`Scheduler` 启动前，`EngineCore` 通过 `Executor.collective_rpc("get_kv_cache_spec")` 与 `determine_available_memory` 收集各 Worker 的本地 `KVCacheSpec` 和显存余量。规划逻辑用这些输入生成统一的 `scheduler_kv_cache_config` 交给调度器，并为各 Worker 生成本地缓存配置。
 
-1. **全局缓存组并集与本地投影**：把所有 Worker 上报的层按注意力规格归并为统一的全局逻辑 `KVCacheGroup` 编号，再回发各 Worker 所需的本地组映射；
-2. **跨 rank 容量木桶对齐**：取所有 Worker 可容纳块数的最小值作为全局 `num_blocks`，保证任意逻辑块号在每张卡上都有对应物理槽位；
-3. **保存并行布局元信息**：记录 TP KV 头复制倍数（`kv_cache_groups_tp_replicas()`）与 DCP 虚拟块跨度，向上对 `Scheduler` 暴露稳定的逻辑组号与统一块容量。
+- **统一缓存组编号**：规划侧汇总各 Worker 的层规格，为 TP rank 和 PP stage 建立同一套全局缓存组编号和顺序。每个 Worker 只绑定自己持有的层；某组在本地没有层时，保留该组编号，组内层列表为空。
+- **统一块号范围**：`num_blocks` 取各 rank 可容纳块数的最小值。调度侧按请求和缓存组统一分配 `block_id`，持有对应缓存的 Worker 用同一块号定位各自的本地页。
 
 ### 3. 运行期指令广播、唯一 `output_rank` 汇聚与异步回传
 
@@ -319,7 +323,7 @@ sequenceDiagram
 
 在单个 `EngineCore` 与 `Executor` 之下，模型计算沿三个正交维度切分：层内宽度切分（TP）、层内 token 维切分（SP）以及层间深度切分（PP）。
 
-### 1. Tensor Parallel（TP）：层内切分、KV 头复制与分片采样
+### 1. Tensor Parallel（TP）：层内切分、KV 头复制与分片采样 {#dist-tp}
 
 #### 直观原理
 
@@ -390,7 +394,7 @@ $$
 - **GQA / MQA 下的 KV 头复制边界**：
   - 当 $\text{TP} \le H_{\mathrm{kv}}$ 时，每张卡分得 $H_{\mathrm{kv}} / \text{TP}$ 个互不重复的 KV 头（当 $\text{TP} = H_{\mathrm{kv}}$ 时每卡恰好 1 个头，复制倍数为 1）；
   - 当 $\text{TP} > H_{\mathrm{kv}}$ 时，`QKVParallelLinear` 将每卡设为 `num_kv_heads = 1`，并设定复制倍数 `num_kv_head_replicas = TP // total_num_kv_heads`（$> 1$）。权重加载期按 `shard_rank = tp_rank // num_kv_head_replicas` 映射，每组相邻的 `num_kv_head_replicas` 张 TP 卡持有相同的 KV 投影权重与物理 KV Cache 副本；
-  - 该复制倍数经 `kv_cache_groups_tp_replicas()`（详见[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)）透传给外部 KV Connector，以便 PD 分离在兼容布局下跳过同一副本的冗余传输。
+  - **组级副本数**：`kv_cache_groups_tp_replicas()` 识别一个缓存组整体有多少个连续 TP rank 持有相同的 KV 副本；DCP 切分组按副本数 `1` 处理。传输侧如何使用该信息见[外部 KV 传输篇]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %}#kv-nixl-layout)。
 - **词表并行与分片采样（Batch-Sharded Sampling）**：
   - **词表嵌入与 LM Head**（`vllm/model_executor/layers/vocab_parallel_embedding.py`）：`VocabParallelEmbedding` 将基础词表与 LoRA 扩展词表各自按 64 对齐后沿词表行切分，查表时对越界 token ID 掩码清零，再经一次 `all_reduce` 汇总。`ParallelLMHead` 沿词表列切分输出；常规路径下，`LogitsProcessor._get_logits()` 局部算出 `[num_logits, vocab_shard]` 后通过 `all_gather` 拼出完整词表 logits，再由各 TP rank 执行采样逻辑。
   - **可选分片采样（`enable_batch_sharded_sampling`）**：面对超大词表、高并发批次或开销较大的语法掩码/logprobs 计算时，V2 `GPUModelRunner` 对实现了 `compute_logits_local` 的模型（如 Llama、Qwen3.5、GPT-OSS）支持按请求分摊采样（`vllm/v1/worker/gpu/sample/batch_shard.py`）：
@@ -569,7 +573,7 @@ vLLM V1 针对这两个阶段分别设计了 **PCP（Prefill Context Parallel）
 
 需要强调的是，拓扑配置公式通过并不代表任意模型都能开启 PCP 或 PCP+DCP；实际可用组合由 `PCPManager.validate_config()` 在启动期按模型类型、稀疏 MLA 属性、投机解码类型与 CUDA Graph 模式（PCP 仅支持 decode-only 全图或分段图）逐项把关。
 
-### 2. PCP（Prefill Context Parallel）：双块交错切分与全收集写缓存
+### 2. PCP（Prefill Context Parallel）：双块交错切分与全收集写缓存 {#dist-pcp}
 
 #### 直观原理
 
@@ -618,7 +622,7 @@ $$
 
 #### vLLM V1 工程实现
 
-PCP 的切分、映射与还原逻辑全部收口在 Worker 侧的 `PCPManager`（`vllm/v1/worker/gpu/pcp_manager.py`），向上对 `Scheduler` 与 `KVCacheManager` 保持透明。
+PCP 的切分、映射与还原逻辑全部收口在 Worker 侧的 `PCPManager`（`vllm/v1/worker/gpu/pcp_manager.py`），向上对 `Scheduler` 与 `KVCacheManager` 保持透明。`Scheduler` 按实际 PCP 并行度协同批次，但构造 `KVCacheManager` 时传入 `pcp_world_size=1`，所以 Prefill 的计算切分不会改变调度块长或前缀哈希跨度。
 
 ```mermaid
 flowchart LR
@@ -637,13 +641,14 @@ flowchart LR
   - **纯 PCP（$\text{PCP} > 1, \text{DCP} = 1$）**：`pcp_shard_decode_requests = True`。由于每个 PCP rank 都持有完整 KV 副本，Decode 请求按紧凑序号 `decode_ordinal % P` 轮询分摊给单个归属 rank 计算，再在 `update_kv_cache` 中将所有 token（Decode + Prefill）一并 AllGather 写入，维持各卡 KV 副本一致。
   - **PCP + DCP（$\text{PCP} > 1, \text{DCP} > 1$）**：`pcp_shard_decode_requests = False`。此时 KV Cache 按 DCP 切分，所有参与 rank 共同执行 Decode 请求；`update_kv_cache` 仅对 Prefill 段执行 `pcp_group.all_gather`，Decode 段留在本地按 DCP 归属槽位写入。
 
-### 3. DCP（Decode Context Parallel）：虚拟块映射与低集合通信合并
+### 3. DCP（Decode Context Parallel）：虚拟块映射与低集合通信合并 {#dist-dcp}
 
 #### 直观原理
 
-超长上下文 Decode 每步都要读取全部历史 KV Cache，单卡显存容量与 HBM 带宽会迅速饱和。DCP 将同一序列的历史 KV 沿序列维交错分散到 $N_{\mathrm{dcp}}$ 张卡上，同时解决两个核心问题：
-1. **统一编址（虚拟块交错）**：控制面把每张卡上的物理块打包成跨度扩大 $N_{\mathrm{dcp}}$ 倍的逻辑虚拟块，让 `Scheduler` 继续维护单一块表；数据面再按交错粒度 $I$ 把 token 映射到归属卡的物理页（$I = 1$ 逐 token 交错以极致均衡访存，$I = B$ 按块连续以对齐外部块级传输）。
-2. **精确合并（在线 LSE 归约）**：每张卡仅读取本地 KV 分片 $S_r$，算出局部注意力输出 $O_r$；因为各卡本地 Softmax 的分母规模 $e^{m_r}$ 随关键 token 分布差异很大，合并时随输出一并传递局部对数和指数 $m_r = \mathrm{LSE}_r$，按真实分母占比 $\exp(m_r - m)$ 加权求和，得到与单卡全量 KV 数学完全等价的结果。
+超长上下文 Decode 每步都要读取全部历史 KV Cache，单卡显存容量与 HBM 带宽会迅速饱和。DCP 沿序列维把历史 KV 分散到 $N_{\mathrm{dcp}}$ 张卡上：
+
+1. **统一编址（虚拟块交错）**：调度器把多张卡上对应的物理块视为一个虚拟块，继续用一张块表管理序列；Worker 再按交错粒度 $I$ 决定每个 token 的 KV 由哪张卡存、写到哪个槽。比如两张卡的物理块各能放 4 个 token，**虚拟块 0 就覆盖序列位置 `0–7`**。取 $I = 2$，每两个位置换一张卡：Rank 0 存 `0, 1, 4, 5`，Rank 1 存 `2, 3, 6, 7`。因此位置 `5` 属于虚拟块 0，落在 Rank 0 对应物理块的第 4 个槽。$I = 1$ 时逐 token 轮转，让逐步增长的 KV 更均匀；$I = B$ 时每张卡先填满一个物理块，便于对齐外部块级传输。
+2. **精确合并（在线 LSE 归约）**：对同一个查询头，每张卡只读本地 KV，算出局部输出 $O_r$。本地 Softmax 已把本卡看到的 token 权重归一化到 100%，所以即使两张卡存的 token 一样多，直接平均也可能给错权重。**合并权重取决于本卡 Softmax 分母占全局分母的比例**：若两卡分母分别为 2 和 8，局部输出就应按 20% 和 80% 加权求和。LSE 是分母的对数；对同一个查询头的各卡 LSE 再做一次 Softmax，就能得到这些比例。合并只需各卡的局部输出和 LSE，无需拼回完整 KV。
 
 ![DCP 虚拟块交错布局与在线 LSE 合并]({{ '/assets/static/vllm_v1/dcp_interleave_lse.svg' | relative_url }})
 
@@ -700,10 +705,10 @@ $$
 
 #### vLLM V1 工程实现
 
-**控制面虚拟块扩张、交错槽位与 NIXL 本地配置对齐**（[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)已以 $B=16, N_{\mathrm{dcp}}=2, I=4$ 数值例展开控制面块跨度）
+**控制面虚拟块扩张、交错槽位与 NIXL 本地配置对齐**
 
-- **控制面（统一逻辑块号）**：对 `dcp_sharded=True` 的缓存组，`resolve_dcp_kv_block_size()` 将每个逻辑块号在 `Scheduler` 与 `KVCacheManager` 中的逻辑跨度扩大为 $B_{\mathrm{virt}} = B \cdot N_{\mathrm{dcp}}$；所有 DCP rank 共享同一份块表编号，单卡物理页仍按 $B$ 分配。
-- **Worker 数据面（交错槽位与本地长度内核）**：`_COMPUTE_SLOT_MAPPING_KERNEL`（`vllm/v1/worker/gpu/block_table.py`）按上述 $(r(p), u(p))$ 映射写入归属 rank 的物理槽位，非归属 rank 置 `PAD_SLOT_ID = -1` 跳过；`_dcp_local_seq_lens_kernel`（`vllm/v1/worker/gpu/cp_utils.py`）计算每张卡的 $L_{\mathrm{local}}(r)$。
+- **控制面（统一逻辑块号）**：对 `dcp_sharded=True` 的缓存组，`resolve_dcp_kv_block_size()` 将 `Scheduler` 与 `KVCacheManager` 使用的逻辑块跨度扩大为 $B_{\mathrm{virt}} = B \cdot N_{\mathrm{dcp}}$；块分配与前缀缓存对齐使用扩张后的逻辑视图，单卡物理页仍按 $B$ 分配。`resolve_dcp_kv_cache_spec()` 提供逻辑规格副本，不改变 Worker 的物理张量尺寸。
+- **Worker 数据面（块表查询与交错写槽）**：`_COMPUTE_SLOT_MAPPING_KERNEL`（`vllm/v1/worker/gpu/block_table.py`）用虚拟块下标 $k$ 查 `block_table[k]` 得到 `block_id`。只有归属 rank $r(p)$ 将本地槽位号算为 `block_id * block_size + local_block_offset`；其余 rank 对该位置设 `PAD_SLOT_ID = -1`，跳过写入。沿用前面的两卡例子：位置 `5` 的虚拟块下标为 `0`，归属 Rank 0，块内偏移为 `3`。若 `block_table[0] = 9`，Rank 0 的本地槽位号就是 `9 × 4 + 3 = 39`。未启用 DCP 切分的复制组按原位置写入；读取侧由 `_dcp_local_seq_lens_kernel`（`vllm/v1/worker/gpu/cp_utils.py`）计算每张卡的本地 KV 长度。
 - **两种典型交错粒度与 NIXL 本地配置解析**：$I = 1$（默认，Token 级交错）使任意两卡的本地 KV 长度差不超过 $1$、Decode 访存最均衡；$I = B$（块级对齐）先写满 `(rank 0, block j)` 再写 `(rank 1, block j)`。当实例启用 `NixlConnector` 且用户未显式指定 `--cp-kv-cache-interleave-size` 时，`VllmConfig.adjust_dcp_kv_cache_interleave_size()`（`vllm/config/vllm.py`）会在本实例 Profiling 前自动把 $I$ 解析为各缓存组物理 `block_size` 的最小值，使 DCP 物理页与 NIXL 块级传输直接对齐；该逻辑属于满足条件时的单实例本地配置解析。
 
 **MLA Decode 通信路径与 `dcp_q_replicate` 优化**
@@ -711,8 +716,9 @@ $$
 以 **代表性 MLA 模型、`PCP = 1`** 的 Decode 路径（`vllm/v1/attention/ops/dcp.py` 与 `vllm/model_executor/layers/attention/mla_attention.py`）为例，围绕在线 LSE 公式有两条核心通信后端及一项权重复制优化，每层集合通信次数可从 **3 次压减至 1 次**：
 
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph Path1["路径 A：ag_rs（代表 MLA、PCP=1 默认，3 次集合通信 / 层）"]
+        direction TB
         A1["① Q AllGather<br/>收集组内全部 Q 头"] --> A2["局部 MQA<br/>产出 (O_r, LSE_r)"]
         A2 --> A3["② LSE AllGather<br/>汇总全组 LSE"]
         A3 --> A4["Triton CorrectAttnCPOut<br/>按 exp(m_r - m) 重标定 O_r"]
@@ -720,11 +726,14 @@ flowchart TB
     end
 
     subgraph Path2["路径 B：a2a + dcp_q_replicate（代表 MLA、PCP=1，1 次集合通信 / 层）"]
+        direction TB
         B1["DCPGroupColumnParallelLinear<br/>加载期复制 Q 权重，本地直出全组 Q 头<br/>(省去 Q AllGather)"] --> B2["局部 MQA<br/>产出 (O_r, LSE_r)"]
         B2 --> B3["Triton Pack<br/>将 (O_r, fp32 LSE_r) 按目标头归属打包"]
         B3 --> B4["① 单次 all_to_all_single<br/>各 rank 收齐己方头的全部 KV 分片贡献"]
         B4 --> B5["Triton Unpack & Combine<br/>数值稳定 LSE 加权归约"]
     end
+
+    Path1 ~~~ Path2
 ```
 
 下表汇总 **代表性 MLA 模型在 `PCP = 1` 下** 的 Decode 通信配置：
@@ -767,12 +776,13 @@ flowchart TB
 | TP 线性层、词表并行与分片采样 | `vllm/model_executor/layers/{linear.py::{ColumnParallelLinear,QKVParallelLinear,RowParallelLinear},vocab_parallel_embedding.py::{VocabParallelEmbedding,ParallelLMHead}}`、`vllm/v1/worker/gpu/sample/batch_shard.py::BatchSharder` |
 | PP 层切分、流水线队列与侧流回传 | `vllm/distributed/utils.py::get_pp_indices`、`vllm/v1/engine/core.py::EngineCore.step_with_batch_queue`、`vllm/v1/core/sched/async_scheduler.py::AsyncScheduler`、`vllm/v1/worker/gpu/pp_utils.py::PPHandler` |
 | PCP 双块切分与全收集 | `vllm/v1/worker/gpu/pcp_manager.py::PCPManager`、`vllm/v1/attention/ops/pcp.py` |
+| 全局 KV 分组、容量对齐与 TP 副本识别 | `vllm/v1/core/kv_cache_planning.py::{get_global_kv_cache_groups,generate_scheduler_kv_cache_config,kv_cache_groups_tp_replicas}` |
 | DCP 虚拟块、交错槽位与 MLA/GQA 合并 | `vllm/v1/worker/gpu/{block_table.py,cp_utils.py}`、`vllm/v1/attention/ops/dcp.py::{cp_lse_ag_out_rs,dcp_a2a_lse_reduce}`、`vllm/model_executor/layers/attention/mla_attention.py`、`vllm/v1/attention/backends/{flash_attn.py,flashinfer.py}`、`vllm/config/vllm.py::VllmConfig.adjust_dcp_kv_cache_interleave_size` |
 
 ### 系列前后衔接
 
 - [启动流程与模型抽象]({% link _drafts/vllm_v1_startup.md %})：上游配置解析与静态规划流程，本文的分布式通信组、TP/PP 权重切分与全局 KV 规划在其阶段内完成初始化。
-- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)：控制面逻辑块表与物理块池实现，第五章从控制面视角交代了 TP/PP 全局组对齐、容量木桶对齐与 DCP 虚拟块跨度，与本文第四章的数据面执行与通信闭环互为补充。
+- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-block-table)：介绍控制面的逻辑块表、物理块池与前缀缓存管理，是本文统一块号与 DCP 虚拟块的基础。
 - [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：V2 `GPUModelRunner` 数据面主线，本文的 `PPHandler`、`PCPManager` 与 `BatchSharder` 均挂接在其 `execute_model` / `sample_tokens` 生命周期中。
 - [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面），通过 `kv_cache_groups_tp_replicas()` 与 `cp_kv_cache_interleave_size` 在支持的布局兼容边界与本文单引擎并行对接。
 - [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 `DP` 锁步协同、Wide-EP、MoE SP、All-to-All 后端谱系、DBO 微批重叠与 EPLB / Elastic EP。

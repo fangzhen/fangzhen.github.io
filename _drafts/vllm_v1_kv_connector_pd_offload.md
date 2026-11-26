@@ -3,6 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：外部 KV 传输、PD 分离与分层卸载（KV Connector）"
 tags: llm vllm architecture distributed-systems memory-management
 date: 2026-11-23
+update: 2026-11-26
 featured: false
 ---
 
@@ -121,13 +122,13 @@ sequenceDiagram
 - **Pull 模式**解耦了 P 与 D 的调度节奏，P 只需持有源块等待远端拉取通知；
 - **Push 模式**让 P 端更精细地掌控发送队列与写带宽节奏，适合发送侧网络拥塞控制或 P 完成后尽快推走数据释放显存的场景。
 
-### 2. OOB 元数据握手与异构 TP / 布局页映射算法
+### 2. OOB 元数据握手与异构 TP / 布局页映射算法 {#kv-nixl-layout}
 
 跨实例传输前，D 的 Worker 后台线程通过 ZMQ `REQ` 向 P 侧 Scheduler 的 ZMQ `ROUTER` 按 `(PP rank, TP rank)` 拉取远端元数据（msgpack 封装，先校验 `compatibility_hash`，再核对运行时 TP、块大小与内存布局），据此注册远端 NIXL agent 与预备传输描述符。
 
-当 P 与 D 在**受支持的兼容布局边界内**存在并行度、注意力架构或缓存布局差异时，NIXL 通过三层几何映射完成精确搬运（单引擎内 TP 副本与 DCP 交错布局定义见[KV Cache 篇第五章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-distributed)与[单引擎分布式并行篇]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-cp-kv)）：
+当 P 与 D 在**受支持的兼容布局边界内**存在并行度、注意力架构或缓存布局差异时，NIXL 通过三层几何映射完成精确搬运（单引擎内的布局见分布式篇的 [TP 副本说明]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-tp)与 [DCP 交错寻址]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-dcp)）：
 
-1. **异构 TP 切片映射（`tp_mapping.py`）**：按缓存组分别计算目标 rank 需要对接的源 rank 集合、head 切片范围（offset/length）以及每个 P 源块预期的消费者计数：
+1. **异构 TP 切片映射（`tp_mapping.py`）**：按缓存组分别计算目标 rank 需要对接的源 rank 集合、head 切片范围（offset/length）以及每个 P 源块预期的消费者计数。布局兼容时，Connector 可根据 `kv_cache_groups_tp_replicas()` 提供的组级副本数选择源 rank，避免重复传输相同的 KV：
    - **$\text{TP}_D > \text{TP}_P$**：多个 D rank 从同一个 P rank 拉取不同的 KV head 子切片，P 源块的预期完成通知数相应倍增；
    - **$\text{TP}_P > \text{TP}_D$**：单个 D rank 从多个 P rank 汇集各自持有的 KV head 分片并拼回本地页；
    - **复制型 MLA 组**：各 TP rank 持有完整副本，不按 head 切分，按组直接选择对等源 rank 传输；packed 或压缩成员则按各自注册的 region 几何结构映射。
