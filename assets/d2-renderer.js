@@ -1,3 +1,5 @@
+import { initializeImageViewer } from './media-viewer.js';
+
 const blocks = document.querySelectorAll('pre > code.language-d2');
 
 function showError(block, message, error) {
@@ -25,6 +27,7 @@ async function displayDiagram(engine, block, defaults) {
   figure.className = 'd2-diagram';
   figure.append(image);
   block.parentElement.replaceWith(figure);
+  initializeImageViewer(image, { width: Math.ceil(width), height: Math.ceil(height) });
 }
 
 async function renderDiagrams() {
