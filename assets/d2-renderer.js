@@ -1,18 +1,34 @@
 import { initializeImageViewer } from './media-viewer.js';
 
-const blocks = document.querySelectorAll('pre > code.language-d2');
+const blocks = document.querySelectorAll('.post-content pre > code.language-d2');
 
-function showError(block, message, error) {
-  const notice = document.createElement('p');
-  notice.textContent = message;
+function showPending(block) {
   const source = block.parentElement;
-  source.classList.remove('d2-pending');
-  source.querySelector('.d2-placeholder')?.remove();
-  source.before(notice);
-  console.error(message, error);
+  const status = document.createElement('div');
+  status.className = 'd2-status d2-status--pending';
+  status.setAttribute('role', 'status');
+
+  const icon = document.createElement('span');
+  icon.className = 'd2-status__icon';
+  icon.setAttribute('aria-hidden', 'true');
+  const message = document.createElement('span');
+  message.className = 'd2-status__message';
+  message.textContent = '正在渲染 D2 图表…';
+  status.append(icon, message);
+  source.before(status);
+  source.hidden = true;
+  return { block, source, status, icon, message };
 }
 
-async function displayDiagram(engine, block, defaults) {
+function showError({ source, status, icon, message }, text, error) {
+  status.classList.replace('d2-status--pending', 'd2-status--error');
+  icon.textContent = '!';
+  message.textContent = text;
+  source.hidden = false;
+  console.error(text, error);
+}
+
+async function displayDiagram(engine, { block, source, status }, defaults) {
   const { diagram, renderOptions } = await engine.compile(`${defaults}\n${block.textContent}`);
   const svg = await engine.render(diagram, renderOptions);
   const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
@@ -26,11 +42,17 @@ async function displayDiagram(engine, block, defaults) {
   const figure = document.createElement('figure');
   figure.className = 'd2-diagram';
   figure.append(image);
-  block.parentElement.replaceWith(figure);
-  initializeImageViewer(image, { width: Math.ceil(width), height: Math.ceil(height) });
+  status.replaceWith(figure);
+  source.remove();
+  try {
+    initializeImageViewer(image, { width: Math.ceil(width), height: Math.ceil(height) });
+  } catch (error) {
+    console.error('D2 图表查看器初始化失败。', error);
+  }
 }
 
 async function renderDiagrams() {
+  const pending = Array.from(blocks, showPending);
   let engine;
   let defaults;
   try {
@@ -42,16 +64,16 @@ async function renderDiagrams() {
     defaults = await response.text();
     engine = new D2();
   } catch (error) {
-    for (const block of blocks) showError(block, 'D2 加载失败，以下为图表源码。', error);
+    for (const entry of pending) showError(entry, 'D2 渲染器加载失败，下方为图表源码。', error);
     return;
   }
 
   try {
-    for (const block of blocks) {
+    for (const entry of pending) {
       try {
-        await displayDiagram(engine, block, defaults);
+        await displayDiagram(engine, entry, defaults);
       } catch (error) {
-        showError(block, 'D2 图表渲染失败，以下为源码。', error);
+        showError(entry, 'D2 图表渲染失败，下方为图表源码。', error);
       }
     }
   } finally {
