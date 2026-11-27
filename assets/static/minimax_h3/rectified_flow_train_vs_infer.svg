@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="412" viewBox="0 0 840 412">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 15.5px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.8px; fill: #64748b; }
+      .panel-title { font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .label { font-size: 11px; fill: #334155; }
+      .small { font-size: 10.2px; fill: #475569; }
+      .badge { font-size: 10.5px; font-weight: 700; }
+    </style>
+    <marker id="arr-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#ea580c"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="411" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="29" class="font title">Rectified Flow：训练期直线速度监督与推理期多步 Euler 积分</text>
+  <text x="24" y="48" class="font subtitle">训练沿噪声到数据的直线学习条件平均速度场；推理从纯噪声沿预测速度分步数值积分，逐步收束到干净潜表示</text>
+
+  <!-- ==================== LEFT PANEL: TRAINING ==================== -->
+  <g transform="translate(20, 64)">
+    <rect x="0" y="0" width="390" height="302" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="12" y="10" width="108" height="22" rx="4" fill="#ede9fe" stroke="#c4b5fd"/>
+    <text x="66" y="25" class="font badge" fill="#6d28d9" text-anchor="middle">训练阶段（通用）</text>
+    <text x="128" y="25" class="font panel-title">直线加噪与条件速度场学习</text>
+
+    <!-- Time axis top -->
+    <line x1="56" y1="48" x2="334" y2="48" stroke="#94a3b8" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+    <text x="56" y="61" class="mono small" fill="#64748b" text-anchor="middle">t = 0 (σ=1)</text>
+    <text x="195" y="61" class="mono small" fill="#7c3aed" text-anchor="middle">随机时刻 t</text>
+    <text x="334" y="61" class="mono small" fill="#059669" text-anchor="middle">t = 1 (σ=0)</text>
+
+    <!-- Left distribution: Gaussian noise -->
+    <ellipse cx="56" cy="146" rx="22" ry="62" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <text x="56" y="224" class="font small" fill="#475569" text-anchor="middle">纯噪声 ε</text>
+
+    <!-- Right distribution: Clean latents -->
+    <path d="M 334 86 C 356 86, 362 114, 352 136 C 344 152, 360 166, 354 190 C 348 210, 320 212, 314 190 C 308 168, 322 152, 314 134 C 306 112, 314 86, 334 86 Z" fill="#ecfdf5" stroke="#34d399" stroke-width="1.3"/>
+    <text x="334" y="224" class="font small" fill="#047857" text-anchor="middle">干净潜变量 z_clean</text>
+
+    <!-- Two intersecting training lines -->
+    <line x1="56" y1="108" x2="334" y2="184" stroke="#fdba74" stroke-width="2" stroke-dasharray="5 3"/>
+    <line x1="56" y1="184" x2="334" y2="108" stroke="#93c5fd" stroke-width="2" stroke-dasharray="5 3"/>
+
+    <!-- Endpoints -->
+    <circle cx="56" cy="108" r="4" fill="#ea580c"/>
+    <circle cx="334" cy="184" r="4" fill="#ea580c"/>
+    <circle cx="56" cy="184" r="4" fill="#2563eb"/>
+    <circle cx="334" cy="108" r="4" fill="#2563eb"/>
+    <text x="34" y="106" class="mono small" fill="#c2410c" text-anchor="end">ε₁</text>
+    <text x="34" y="188" class="mono small" fill="#1d4ed8" text-anchor="end">ε₂</text>
+    <text x="344" y="110" class="mono small" fill="#1d4ed8" text-anchor="start">z₂</text>
+    <text x="344" y="188" class="mono small" fill="#c2410c" text-anchor="start">z₁</text>
+
+    <!-- Target velocity vectors at intersection (195, 146) -->
+    <line x1="195" y1="146" x2="255" y2="162.4" stroke="#ea580c" stroke-width="2" marker-end="url(#arr-orange)"/>
+    <line x1="195" y1="146" x2="255" y2="129.6" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+    <!-- Learned expected velocity (purple) -->
+    <line x1="195" y1="146" x2="270" y2="146" stroke="#7c3aed" stroke-width="3" marker-end="url(#arr-purple)"/>
+
+    <!-- Intersection point -->
+    <circle cx="195" cy="146" r="5" fill="#7c3aed" stroke="#ffffff" stroke-width="1.5"/>
+    <text x="195" y="128" class="mono badge" fill="#6d28d9" text-anchor="middle">z(t)</text>
+
+    <!-- Vector labels (clear of dashed lines) -->
+    <text x="242" y="104" class="mono small" fill="#1d4ed8">v₂ = z₂ − ε₂</text>
+    <text x="236" y="185" class="mono small" fill="#c2410c">v₁ = z₁ − ε₁</text>
+    <rect x="130" y="196" width="150" height="22" rx="4" fill="#f5f3ff" stroke="#c4b5fd"/>
+    <text x="205" y="211" class="font small" fill="#5b21b6" text-anchor="middle">网络学到交点处的平均速度</text>
+
+    <!-- Bottom formula box -->
+    <rect x="12" y="236" width="366" height="56" rx="6" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="22" y="253" class="mono small" fill="#0f172a">直线合成：z(t) = t·z_clean + (1 − t)·ε</text>
+    <text x="22" y="270" class="mono small" fill="#6d28d9">速度目标：min E[ ‖ f_θ(z(t), t, C) − (z_clean − ε) ‖² ]</text>
+    <text x="22" y="285" class="font small" fill="#64748b">带噪区多条直线相交 → 单步平均速度不足以一步直达清晰样本</text>
+  </g>
+
+  <!-- ==================== RIGHT PANEL: INFERENCE ==================== -->
+  <g transform="translate(430, 64)">
+    <rect x="0" y="0" width="390" height="302" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="12" y="10" width="108" height="22" rx="4" fill="#d1fae5" stroke="#6ee7b7"/>
+    <text x="66" y="25" class="font badge" fill="#047857" text-anchor="middle">推理阶段（H3）</text>
+    <text x="128" y="25" class="font panel-title">50 步确定性 Euler ODE 积分</text>
+
+    <!-- Time axis top -->
+    <line x1="56" y1="48" x2="334" y2="48" stroke="#94a3b8" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+    <text x="56" y="61" class="mono small" fill="#64748b" text-anchor="middle">k = 0 (σ=1)</text>
+    <text x="195" y="61" class="mono small" fill="#059669" text-anchor="middle">k = 1 → 49 逐步推进</text>
+    <text x="334" y="61" class="mono small" fill="#059669" text-anchor="middle">k = 50 (σ=0)</text>
+
+    <!-- Left distribution -->
+    <ellipse cx="56" cy="146" rx="22" ry="62" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <text x="56" y="224" class="font small" fill="#475569" text-anchor="middle">起点 z₀ = ε</text>
+
+    <!-- Right distribution -->
+    <path d="M 334 86 C 356 86, 362 114, 352 136 C 344 152, 360 166, 354 190 C 348 210, 320 212, 314 190 C 308 168, 322 152, 314 134 C 306 112, 314 86, 334 86 Z" fill="#ecfdf5" stroke="#34d399" stroke-width="1.3"/>
+    <text x="334" y="224" class="font small" fill="#047857" text-anchor="middle">终态 z₅₀ ≈ z_clean</text>
+
+    <!-- Exact tangent extrapolation from z_k=(110,162) along z_k->z_{k+1} (174,142) slope=-20/64=-0.3125 to x=334 => y=162-70=92 -->
+    <line x1="174" y1="142" x2="334" y2="92" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <circle cx="334" cy="92" r="3.8" fill="#ffffff" stroke="#64748b" stroke-width="1.5"/>
+    <text x="322" y="84" class="mono small" fill="#475569" text-anchor="end">ẑ_clean（切线外推）</text>
+
+    <!-- Multi-step curved Euler trajectory: z0=(56,184) -> z_k=(110,162) -> z_{k+1}=(174,142) -> z3=(246,134) -> z50=(334,132) -->
+    <line x1="56" y1="184" x2="105.5" y2="163.8" stroke="#059669" stroke-width="2.5" marker-end="url(#arr-emerald)"/>
+    <line x1="110" y1="162" x2="169" y2="143.6" stroke="#059669" stroke-width="2.5" marker-end="url(#arr-emerald)"/>
+    <line x1="174" y1="142" x2="241" y2="134.5" stroke="#059669" stroke-width="2.5" marker-end="url(#arr-emerald)"/>
+    <line x1="246" y1="134" x2="328.5" y2="132.1" stroke="#059669" stroke-width="2.5" marker-end="url(#arr-emerald)"/>
+
+    <!-- Step dots -->
+    <circle cx="56" cy="184" r="4.5" fill="#475569" stroke="#ffffff" stroke-width="1.5"/>
+    <circle cx="110" cy="162" r="4.5" fill="#059669" stroke="#ffffff" stroke-width="1.5"/>
+    <circle cx="174" cy="142" r="4.5" fill="#059669" stroke="#ffffff" stroke-width="1.5"/>
+    <circle cx="246" cy="134" r="4.5" fill="#059669" stroke="#ffffff" stroke-width="1.5"/>
+    <circle cx="334" cy="132" r="5" fill="#047857" stroke="#ffffff" stroke-width="1.5"/>
+
+    <!-- Step annotations (well separated) -->
+    <text x="64" y="198" class="mono small" fill="#334155">z₀</text>
+    <text x="114" y="180" class="mono small" fill="#047857" text-anchor="middle">z_k</text>
+    <text x="178" y="160" class="mono small" fill="#047857" text-anchor="middle">z_{k+1}</text>
+    <text x="134" y="142" class="mono small" fill="#059669" text-anchor="middle">Δt·v_k</text>
+    <text x="278" y="154" class="font small" fill="#047857" text-anchor="middle">噪声渐小，方向聚焦</text>
+
+    <!-- Callout pill -->
+    <rect x="118" y="196" width="174" height="22" rx="4" fill="#ecfdf5" stroke="#6ee7b7"/>
+    <text x="205" y="211" class="font small" fill="#065f46" text-anchor="middle">每步仅前进 Δt = σ_k − σ_{k+1}</text>
+
+    <!-- Bottom formula box -->
+    <rect x="12" y="236" width="366" height="56" rx="6" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="22" y="253" class="mono small" fill="#0f172a">切线外推：ẑ_clean = z_k + σ_k·v_k</text>
+    <text x="22" y="270" class="mono small" fill="#047857">Euler 更新：z_{k+1} = z_k + (σ_k − σ_{k+1})·v_k</text>
+    <text x="22" y="285" class="font small" fill="#64748b">CFG 蒸馏权重每步仅需调用 1 次 DiT，50 轮同步收敛</text>
+  </g>
+
+  <!-- Footer boundary bar -->
+  <rect x="20" y="376" width="800" height="26" rx="5" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="420" y="393" class="font small" fill="#475569" text-anchor="middle">口径说明：左图展示通用 Rectified Flow 训练原理（H3 内部损失权重与时间采样分布未公开）；右图对应 H3-Base 开源推理路径</text>
+</svg>
