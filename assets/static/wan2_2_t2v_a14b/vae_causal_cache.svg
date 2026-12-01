@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="390" viewBox="0 0 840 390">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 15.5px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.6px; fill: #64748b; }
+      .sec { font-size: 11.8px; font-weight: 700; fill: #0f172a; }
+      .label { font-size: 11px; fill: #334155; }
+      .small { font-size: 10px; fill: #475569; }
+      .badge { font-size: 10.2px; font-weight: 700; }
+    </style>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#ea580c"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="389" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="29" class="font title">AutoencoderKLWan（4×8×8）流式因果解码与 CACHE_T = 2 特征缓存（81 帧样例）</text>
+  <text x="24" y="48" class="font subtitle">T2V 推理仅在去噪后执行一次 FP32 解码：逐潜帧（T_l = 21）推进，首帧不作时间上采样（输出 1 帧），后续 20 潜帧各经两次 2× 时间上采样输出 4 帧</text>
+
+  <!-- Step 0: Latent Input Row -->
+  <rect x="24" y="66" width="792" height="58" rx="7" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="38" y="85" class="font sec">① 输入去噪潜变量（反标准化 + post_quant_conv 后）</text>
+  <text x="410" y="85" class="mono small" fill="#64748b">shape: (16, 21, 90, 160) · FP32</text>
+
+  <!-- Latent frame boxes -->
+  <rect x="38" y="93" width="96" height="23" rx="4" fill="#fff7ed" stroke="#ea580c" stroke-width="1.4"/>
+  <text x="86" y="108.5" class="mono small" fill="#9a3412" text-anchor="middle">z_0（首帧）</text>
+
+  <rect x="150" y="93" width="108" height="23" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="204" y="108.5" class="mono small" fill="#1d4ed8" text-anchor="middle">z_1（第 2 潜帧）</text>
+
+  <rect x="274" y="93" width="108" height="23" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="328" y="108.5" class="mono small" fill="#1d4ed8" text-anchor="middle">z_2（第 3 潜帧）</text>
+
+  <text x="424" y="109" class="mono sec" fill="#94a3b8" text-anchor="middle">· · ·</text>
+
+  <rect x="466" y="93" width="124" height="23" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="528" y="108.5" class="mono small" fill="#1d4ed8" text-anchor="middle">z_20（第 21 潜帧）</text>
+
+  <rect x="614" y="93" width="188" height="23" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="708" y="108.5" class="font small" fill="#334155" text-anchor="middle">循环 i = 0 … 20，每次 1 潜帧</text>
+
+  <!-- Arrows down from latent frames -->
+  <line x1="86" y1="124" x2="86" y2="148" stroke="#ea580c" stroke-width="1.6" marker-end="url(#arrow-orange)"/>
+  <line x1="204" y1="124" x2="204" y2="148" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <line x1="328" y1="124" x2="328" y2="148" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <line x1="528" y1="124" x2="528" y2="148" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+
+  <!-- Step 1: Causal Decoder & Rolling Feature Cache -->
+  <!-- Left box: First Chunk i=0 -->
+  <rect x="24" y="152" width="136" height="120" rx="7" fill="#fff7ed" stroke="#fdba74" stroke-width="1.4"/>
+  <text x="92" y="171" class="font badge" fill="#c2410c" text-anchor="middle">i = 0（first_chunk）</text>
+  <rect x="34" y="180" width="116" height="26" rx="4" fill="#ffffff" stroke="#fed7aa"/>
+  <text x="92" y="196.5" class="mono small" fill="#9a3412" text-anchor="middle">左侧时间零填充</text>
+  <rect x="34" y="212" width="116" height="26" rx="4" fill="#ffffff" stroke="#fed7aa"/>
+  <text x="92" y="228.5" class="mono small" fill="#9a3412" text-anchor="middle">upsample3d: "Rep"</text>
+  <text x="92" y="255" class="font small" fill="#7c2d12" text-anchor="middle">跳过 2 次时间翻倍</text>
+  <text x="92" y="267" class="mono small" fill="#9a3412" text-anchor="middle">仅空间 8× 上采样</text>
+
+  <!-- Rolling cache arrow i=0 -> i=1 -->
+  <line x1="160" y1="196" x2="176" y2="196" stroke="#ea580c" stroke-width="1.6" marker-end="url(#arrow-orange)"/>
+
+  <!-- Middle-Right box: Subsequent Chunks i=1..20 -->
+  <rect x="180" y="152" width="424" height="120" rx="7" fill="#f0f9ff" stroke="#93c5fd" stroke-width="1.4"/>
+  <text x="392" y="171" class="font badge" fill="#1d4ed8" text-anchor="middle">i = 1 … 20（常规流式块：32 个因果 3D 卷积共享滚动缓存）</text>
+
+  <!-- Internal pipeline inside i>=1 -->
+  <rect x="192" y="182" width="124" height="44" rx="5" fill="#ffffff" stroke="#bfdbfe"/>
+  <text x="254" y="199" class="mono small" fill="#1e40af" text-anchor="middle">WanCausalConv3d</text>
+  <text x="254" y="215" class="font small" fill="#475569" text-anchor="middle">左拼 CACHE_T=2 历史</text>
+
+  <line x1="316" y1="204" x2="334" y2="204" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+
+  <rect x="338" y="182" width="122" height="44" rx="5" fill="#ffffff" stroke="#bfdbfe"/>
+  <text x="399" y="199" class="mono small" fill="#1e40af" text-anchor="middle">UpBlock 0 &amp; 1</text>
+  <text x="399" y="215" class="font small" fill="#475569" text-anchor="middle">time_conv 两次 2×</text>
+
+  <line x1="460" y1="204" x2="478" y2="204" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+
+  <rect x="482" y="182" width="110" height="44" rx="5" fill="#ffffff" stroke="#bfdbfe"/>
+  <text x="537" y="199" class="mono small" fill="#1e40af" text-anchor="middle">UpBlock 2 &amp; 3</text>
+  <text x="537" y="215" class="font small" fill="#475569" text-anchor="middle">空间上采样 → RGB</text>
+
+  <!-- Rolling cache loop bar -->
+  <rect x="192" y="236" width="400" height="26" rx="4" fill="#dbeafe" stroke="#60a5fa"/>
+  <text x="392" y="253" class="font small" fill="#1e3a8a" text-anchor="middle">feat_cache 滚动更新：每层保留末 2 帧激活（pad=(1,1,1,1,2,0)），严格无未来帧泄露</text>
+
+  <!-- Right callout box: Channel & Resolution progression -->
+  <rect x="618" y="152" width="198" height="120" rx="7" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="717" y="171" class="font badge" fill="#0f172a" text-anchor="middle">解码器四级通道与倍率</text>
+  <text x="630" y="191" class="mono small" fill="#334155">Mid: 384ch + 空间自注意</text>
+  <text x="630" y="208" class="mono small" fill="#1d4ed8">Up0: 384→384  T×2, HW×2</text>
+  <text x="630" y="225" class="mono small" fill="#1d4ed8">Up1: 192→384  T×2, HW×2</text>
+  <text x="630" y="242" class="mono small" fill="#334155">Up2: 192→192  HW×2</text>
+  <text x="630" y="259" class="mono small" fill="#334155">Up3:  96→96 → conv(3)</text>
+
+  <!-- Arrows down to Output RGB row -->
+  <line x1="92" y1="272" x2="92" y2="296" stroke="#ea580c" stroke-width="1.6" marker-end="url(#arrow-orange)"/>
+  <line x1="254" y1="272" x2="254" y2="296" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <line x1="399" y1="272" x2="399" y2="296" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <line x1="537" y1="272" x2="537" y2="296" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+
+  <!-- Step 2: Output RGB Video Row -->
+  <rect x="24" y="300" width="792" height="54" rx="7" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="38" y="318" class="font sec">② 沿时间维拼接输出 RGB 视频帧（clamp 至 [−1, 1]）</text>
+  <text x="410" y="318" class="mono small" fill="#64748b">总帧数 F = 1 + 20 × 4 = 81 · (3, 81, 720, 1280)</text>
+
+  <rect x="38" y="325" width="108" height="22" rx="4" fill="#fff7ed" stroke="#ea580c" stroke-width="1.4"/>
+  <text x="92" y="340" class="mono small" fill="#9a3412" text-anchor="middle">F_0（1 帧）</text>
+
+  <rect x="160" y="325" width="136" height="22" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="228" y="340" class="mono small" fill="#1d4ed8" text-anchor="middle">F_1..4（4 帧）</text>
+
+  <rect x="310" y="325" width="136" height="22" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="378" y="340" class="mono small" fill="#1d4ed8" text-anchor="middle">F_5..8（4 帧）</text>
+
+  <text x="470" y="340" class="mono sec" fill="#94a3b8" text-anchor="middle">· · ·</text>
+
+  <rect x="494" y="325" width="152" height="22" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="570" y="340" class="mono small" fill="#1d4ed8" text-anchor="middle">F_77..80（4 帧）</text>
+
+  <rect x="660" y="325" width="142" height="22" rx="4" fill="#ecfdf5" stroke="#10b981"/>
+  <text x="731" y="340" class="mono small" fill="#065f46" text-anchor="middle">16 FPS → 5.0625 s</text>
+
+  <!-- Footer note -->
+  <text x="420" y="376" class="font small" fill="#64748b" text-anchor="middle">注：解码器共 33 个 WanCausalConv3d，其中 1 个 1×1×1 残差旁路无需时间缓存，其余 32 个使用 CACHE_T = 2 滚动槽位；总参数 126.89M（解码器 73.30M）</text>
+</svg>

@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="444" viewBox="0 0 840 444">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 15.5px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.6px; fill: #64748b; }
+      .axis-title { font-size: 11.4px; font-weight: 700; fill: #334155; }
+      .tick { font-size: 10.5px; fill: #475569; }
+      .label { font-size: 11px; fill: #334155; }
+      .badge { font-size: 10.4px; font-weight: 700; }
+      .small { font-size: 10px; fill: #475569; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="839" height="443" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="24" y="29" class="font title">40 步 UniPC 时间偏移调度与 SNR 双专家路由阈值（boundary_ratio = 0.875）</text>
+  <text x="24" y="48" class="font subtitle">t_k = floor(1000·σ_k) ≥ 875 路由至高噪声专家（transformer, w = 4.0）；t_k &lt; 875 切换至低噪声专家（transformer_2, w = 3.0）</text>
+
+  <!-- Shaded regions inside plot -->
+  <rect x="76" y="84" width="620" height="32.5" fill="#fff7ed" opacity="0.85"/>
+  <rect x="76" y="116.5" width="620" height="227.5" fill="#f0f9ff" opacity="0.45"/>
+
+  <!-- Top annotation strip -->
+  <text x="250" y="75" class="font badge" fill="#c2410c" text-anchor="middle">上方浅橙区（σ ≥ 0.875）：高噪声专家 transformer（定全局结构与运动）</text>
+  <text x="568" y="75" class="font badge" fill="#0369a1" text-anchor="middle">下方浅蓝区（σ &lt; 0.875）：低噪声专家 transformer_2</text>
+
+  <!-- Grid lines -->
+  <line x1="76" y1="344.0" x2="696" y2="344.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="66" y="348.0" class="mono tick" text-anchor="end">0.00</text>
+  <text x="706" y="348.0" class="mono tick" text-anchor="start">0</text>
+  <line x1="76" y1="279.0" x2="696" y2="279.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="66" y="283.0" class="mono tick" text-anchor="end">0.25</text>
+  <text x="706" y="283.0" class="mono tick" text-anchor="start">250</text>
+  <line x1="76" y1="214.0" x2="696" y2="214.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="66" y="218.0" class="mono tick" text-anchor="end">0.50</text>
+  <text x="706" y="218.0" class="mono tick" text-anchor="start">500</text>
+  <line x1="76" y1="149.0" x2="696" y2="149.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="66" y="153.0" class="mono tick" text-anchor="end">0.75</text>
+  <text x="706" y="153.0" class="mono tick" text-anchor="start">750</text>
+  <line x1="76" y1="84.0" x2="696" y2="84.0" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="66" y="88.0" class="mono tick" text-anchor="end">1.00</text>
+  <text x="706" y="88.0" class="mono tick" text-anchor="start">1000</text>
+  <line x1="76.0" y1="84" x2="76.0" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="76.0" y="360" class="mono tick" text-anchor="middle">0</text>
+  <text x="76.0" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=1.00</text>
+  <line x1="153.5" y1="84" x2="153.5" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="153.5" y="360" class="mono tick" text-anchor="middle">5</text>
+  <text x="153.5" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=0.88</text>
+  <line x1="231.0" y1="84" x2="231.0" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="231.0" y="360" class="mono tick" text-anchor="middle">10</text>
+  <text x="231.0" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=0.75</text>
+  <line x1="308.5" y1="84" x2="308.5" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="308.5" y="360" class="mono tick" text-anchor="middle">15</text>
+  <text x="308.5" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=0.63</text>
+  <line x1="386.0" y1="84" x2="386.0" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="386.0" y="360" class="mono tick" text-anchor="middle">20</text>
+  <text x="386.0" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=0.50</text>
+  <line x1="463.5" y1="84" x2="463.5" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="463.5" y="360" class="mono tick" text-anchor="middle">25</text>
+  <text x="463.5" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=0.38</text>
+  <line x1="541.0" y1="84" x2="541.0" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="541.0" y="360" class="mono tick" text-anchor="middle">30</text>
+  <text x="541.0" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=0.25</text>
+  <line x1="618.5" y1="84" x2="618.5" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="618.5" y="360" class="mono tick" text-anchor="middle">35</text>
+  <text x="618.5" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">b=0.13</text>
+  <line x1="696.0" y1="84" x2="696.0" y2="344" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="696.0" y="360" class="mono tick" text-anchor="middle">40</text>
+  <text x="696.0" y="374" class="mono small" fill="#94a3b8" text-anchor="middle">σ=0</text>
+
+  <!-- Plot border -->
+  <rect x="76" y="84" width="620" height="260" fill="none" stroke="#cbd5e1" stroke-width="1.2"/>
+
+  <!-- Boundary horizontal threshold line at sigma = 0.875 -->
+  <line x1="76" y1="116.5" x2="696" y2="116.5" stroke="#dc2626" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="66" y="120.5" class="mono badge" fill="#dc2626" text-anchor="end">0.875</text>
+  <text x="706" y="120.5" class="mono badge" fill="#dc2626" text-anchor="start">875</text>
+
+  <!-- Threshold pill on right side of boundary line -->
+  <rect x="448" y="94.5" width="240" height="19" rx="4" fill="#fef2f2" stroke="#fca5a5"/>
+  <text x="568" y="107.5" class="mono small" fill="#b91c1c" text-anchor="middle">阈值 t = 875 · SNR = 1/49 ≈ 0.0204 · λ = −1.946</text>
+
+  <!-- Vertical drop lines at exact switching boundaries -->
+  <line x1="262.0" y1="116.5" x2="262.0" y2="344" stroke="#2563eb" stroke-width="1.1" stroke-dasharray="3 3" opacity="0.65"/>
+  <line x1="324.0" y1="114.5" x2="324.0" y2="344" stroke="#ea580c" stroke-width="1.1" stroke-dasharray="3 3" opacity="0.65"/>
+
+  <!-- Axis titles -->
+  <text x="20" y="214.0" class="font axis-title" text-anchor="middle" transform="rotate(-90 20 214.0)">噪声水平 σ_k（纯噪 1 → 干净 0）</text>
+  <text x="766" y="214.0" class="font axis-title" text-anchor="middle" transform="rotate(90 766 214.0)">离散时间步 t_k = floor(1000·σ_k)</text>
+  <text x="386.0" y="393" class="font axis-title" text-anchor="middle">去噪步索引 k（上行，共 40 步）与均匀基础刻度 b_k（下行）</text>
+
+  <!-- Curves -->
+  <polyline points="76.0,84.0 91.5,90.5 107.0,97.0 122.5,103.5 138.0,110.0 153.5,116.5 169.0,123.0 184.5,129.5 200.0,135.9 215.5,142.4 231.0,148.9 246.5,155.4 262.0,161.9 277.5,168.4 293.0,174.9 308.5,181.4 324.0,187.9 339.5,194.4 355.0,200.9 370.5,207.4 386.0,213.9 401.5,220.4 417.0,226.9 432.5,233.4 448.0,239.8 463.5,246.3 479.0,252.8 494.5,259.3 510.0,265.8 525.5,272.3 541.0,278.8 556.5,285.3 572.0,291.8 587.5,298.3 603.0,304.8 618.5,311.3 634.0,317.8 649.5,324.3 665.0,330.8 680.5,337.2 696.0,344.0" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="6 5"/>
+  <polyline points="76.0,84.0 91.5,86.2 107.0,88.5 122.5,90.8 138.0,93.3 153.5,95.8 169.0,98.4 184.5,101.2 200.0,104.0 215.5,106.9 231.0,110.0 246.5,113.1 262.0,116.5 277.5,119.9 293.0,123.5 308.5,127.3 324.0,131.2 339.5,135.3 355.0,139.6 370.5,144.2 386.0,148.9 401.5,153.9 417.0,159.1 432.5,164.7 448.0,170.5 463.5,176.7 479.0,183.2 494.5,190.2 510.0,197.5 525.5,205.4 541.0,213.7 556.5,222.7 572.0,232.3 587.5,242.5 603.0,253.6 618.5,265.6 634.0,278.5 649.5,292.6 665.0,307.9 680.5,324.7 696.0,344.0" fill="none" stroke="#2563eb" stroke-width="2.8" stroke-linejoin="round"/>
+  <polyline points="76.0,84.0 91.5,85.3 107.0,86.7 122.5,88.1 138.0,89.6 153.5,91.2 169.0,92.9 184.5,94.6 200.0,96.4 215.5,98.3 231.0,100.2 246.5,102.3 262.0,104.5 277.5,106.8 293.0,109.2 308.5,111.8 324.0,114.5 339.5,117.4 355.0,120.5 370.5,123.8 386.0,127.3 401.5,131.0 417.0,135.0 432.5,139.3 448.0,143.9 463.5,148.9 479.0,154.3 494.5,160.1 510.0,166.5 525.5,173.5 541.0,181.3 556.5,189.8 572.0,199.2 587.5,209.8 603.0,221.7 618.5,235.2 634.0,250.5 649.5,268.3 665.0,289.0 680.5,313.4 696.0,344.0" fill="none" stroke="#ea580c" stroke-width="3.0" stroke-linejoin="round"/>
+
+  <!-- Highlight points -->
+  <circle cx="262.0" cy="116.5" r="4.5" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="324.0" cy="114.5" r="4.5" fill="#ea580c" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="680.5" cy="324.7" r="4.2" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+  <circle cx="680.5" cy="313.4" r="4.2" fill="#ea580c" stroke="#ffffff" stroke-width="1.5"/>
+
+  <!-- Callout: s=3.0 switching point (placed below s1 in left-middle clear area) -->
+  <rect x="88" y="182" width="172" height="36" rx="5" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="174" y="197" class="font small" fill="#1e40af" text-anchor="middle">s = 3.0 切换点（13 高 + 27 低）</text>
+  <text x="174" y="211" class="mono small" fill="#1d4ed8" text-anchor="middle">k=12: t=875 → k=13: t=861</text>
+  <line x1="234" y1="182" x2="260.0" y2="121.0" stroke="#2563eb" stroke-width="1.2"/>
+
+  <!-- Callout: s=5.0 switching point (placed in clear upper-right space above s5, below threshold) -->
+  <rect x="508" y="126" width="176" height="36" rx="5" fill="#fff7ed" stroke="#fdba74"/>
+  <text x="596" y="141" class="font small" fill="#9a3412" text-anchor="middle">s = 5.0 切换点（17 高 + 23 低）</text>
+  <text x="596" y="155" class="mono small" fill="#c2410c" text-anchor="middle">k=16: t=882 → k=17: t=871</text>
+  <line x1="508" y1="134" x2="329.0" y2="115.0" stroke="#ea580c" stroke-width="1.2"/>
+
+  <!-- Callout: k=39 terminal jump (placed below s1, right of legend) -->
+  <rect x="378" y="296" width="190" height="36" rx="5" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="473" y="311" class="font small" fill="#0f172a" text-anchor="middle">k = 39 末步归零跨度（σ_39 → 0）</text>
+  <text x="473" y="325" class="mono small" fill="#334155" text-anchor="middle">s=5: Δσ=0.118 / s=3: Δσ=0.074</text>
+  <line x1="568" y1="308" x2="676.0" y2="313.4" stroke="#ea580c" stroke-width="1.1" stroke-dasharray="3 2"/>
+  <line x1="568" y1="320" x2="676.0" y2="324.7" stroke="#2563eb" stroke-width="1.1" stroke-dasharray="3 2"/>
+
+  <!-- Legend box inside bottom-left of plot -->
+  <g transform="translate(88, 254)">
+    <rect x="0" y="0" width="268" height="76" rx="6" fill="#ffffff" fill-opacity="0.95" stroke="#cbd5e1"/>
+    <line x1="12" y1="19" x2="36" y2="19" stroke="#ea580c" stroke-width="3"/>
+    <text x="44" y="23" class="font label" fill="#0f172a">flow_shift = 5.0（720P 推荐 / vLLM-Omni 默认）</text>
+    <line x1="12" y1="40" x2="36" y2="40" stroke="#2563eb" stroke-width="2.8"/>
+    <text x="44" y="44" class="font label" fill="#0f172a">flow_shift = 3.0（Diffusers 配置默认）</text>
+    <line x1="12" y1="61" x2="36" y2="61" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="6 5"/>
+    <text x="44" y="65" class="font label" fill="#64748b">flow_shift = 1.0（无偏移线性基准）</text>
+  </g>
+
+  <!-- Footer formula bar -->
+  <rect x="24" y="406" width="792" height="26" rx="5" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="420" y="423" class="font small" fill="#334155" text-anchor="middle">偏移公式：σ_k = s·b_k / (1 + (s − 1)·b_k)，首步 σ_0 = 1 − 10⁻⁶（防 log-SNR 发散），末步 σ_40 = 0；每步双路 CFG 共 80 次 DiT 前向</text>
+</svg>
