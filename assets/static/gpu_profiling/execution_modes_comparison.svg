@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="540" viewBox="0 0 840 540">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.8px; fill: #64748b; }
+      .sec-title { font-size: 12.2px; font-weight: 700; fill: #0f172a; }
+      .track { font-size: 11px; font-weight: 700; fill: #334155; }
+      .block-txt { font-size: 10.6px; font-weight: 700; }
+      .small { font-size: 9.8px; fill: #475569; }
+      .pill { font-size: 9.6px; font-weight: 700; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0.5" y="0.5" width="839" height="539" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="22" y="29" class="font title">多个独立 Kernel、CUDA Graph 与算子融合的执行对比（CPU 侧 vs GPU 侧）</text>
+  <text x="22" y="48" class="font subtitle">以 3 步连续轻量算子（K1 残差加 → K2 RMSNorm → K3 量化）为例，沿统一时间轴对比发射开销、GPU 气泡与显存读写</text>
+
+  <!-- ==================== MODE 1: MULTIPLE KERNELS (EAGER) ==================== -->
+  <g transform="translate(20, 64)">
+    <rect x="0" y="0" width="800" height="144" rx="8" fill="#fff1f2" fill-opacity="0.35" stroke="#fda4af" stroke-width="1.3"/>
+    <rect x="12" y="9" width="224" height="20" rx="4" fill="#e11d48"/>
+    <text x="124" y="23" class="font pill" fill="#ffffff" text-anchor="middle">1. 多个独立 Kernel（Eager 逐算子派发）</text>
+    <text x="248" y="23" class="font small" fill="#9f1239">CPU 逐个发射慢于短核执行，GPU 产生明显空隙，且每步落回 Global Memory</text>
+
+    <!-- Track Labels -->
+    <text x="16" y="55" class="font track">CPU 侧</text>
+    <text x="16" y="102" class="font track">GPU 侧</text>
+    <line x1="68" y1="36" x2="68" y2="115" stroke="#e2e8f0"/>
+
+    <!-- CPU Track -->
+    <rect x="78" y="39" width="136" height="26" rx="5" fill="#eff6ff" stroke="#3b82f6"/>
+    <text x="146" y="55.5" class="font block-txt" fill="#1d4ed8" text-anchor="middle">Python + Launch K1</text>
+
+    <rect x="226" y="39" width="136" height="26" rx="5" fill="#eff6ff" stroke="#3b82f6"/>
+    <text x="294" y="55.5" class="font block-txt" fill="#1d4ed8" text-anchor="middle">Python + Launch K2</text>
+
+    <rect x="374" y="39" width="136" height="26" rx="5" fill="#eff6ff" stroke="#3b82f6"/>
+    <text x="442" y="55.5" class="font block-txt" fill="#1d4ed8" text-anchor="middle">Python + Launch K3</text>
+
+    <!-- Async Launch Arrows -->
+    <line x1="208" y1="65" x2="218" y2="83" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="3,2" marker-end="url(#arr-blue)"/>
+    <line x1="356" y1="65" x2="366" y2="83" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="3,2" marker-end="url(#arr-blue)"/>
+    <line x1="504" y1="65" x2="514" y2="83" stroke="#2563eb" stroke-width="1.3" stroke-dasharray="3,2" marker-end="url(#arr-blue)"/>
+
+    <!-- GPU Track -->
+    <rect x="218" y="85" width="70" height="26" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="253" y="101.5" class="mono block-txt" fill="#92400e" text-anchor="middle">K1</text>
+
+    <rect x="292" y="85" width="70" height="26" rx="5" fill="#ffe4e6" stroke="#f43f5e" stroke-dasharray="4,2"/>
+    <text x="327" y="101.5" class="font pill" fill="#be123c" text-anchor="middle">气泡(等CPU)</text>
+
+    <rect x="366" y="85" width="70" height="26" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="401" y="101.5" class="mono block-txt" fill="#92400e" text-anchor="middle">K2</text>
+
+    <rect x="440" y="85" width="70" height="26" rx="5" fill="#ffe4e6" stroke="#f43f5e" stroke-dasharray="4,2"/>
+    <text x="475" y="101.5" class="font pill" fill="#be123c" text-anchor="middle">气泡(等CPU)</text>
+
+    <rect x="514" y="85" width="70" height="26" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="549" y="101.5" class="mono block-txt" fill="#92400e" text-anchor="middle">K3</text>
+
+    <!-- Bottom Dataflow Note -->
+    <text x="78" y="131" class="font small" fill="#9f1239">访存路径：K1 写 Global Mem → K2 读/写 Global Mem → K3 读/写 Global Mem（3 次完整读写）</text>
+
+    <!-- Right Summary Card -->
+    <rect x="606" y="38" width="182" height="96" rx="6" fill="#ffffff" stroke="#fda4af"/>
+    <text x="618" y="57" class="font pill" fill="#be123c">• CPU 开销：3 次独立发射</text>
+    <text x="618" y="76" class="font pill" fill="#be123c">• GPU 空洞：明显等待气泡</text>
+    <text x="618" y="95" class="font pill" fill="#be123c">• 显存流量：高（中间落盘）</text>
+    <text x="618" y="117" class="font small" fill="#64748b">适用：动态形状 / 调试期</text>
+  </g>
+
+  <!-- ==================== MODE 2: CUDA GRAPH ==================== -->
+  <g transform="translate(20, 222)">
+    <rect x="0" y="0" width="800" height="144" rx="8" fill="#eff6ff" fill-opacity="0.45" stroke="#93c5fd" stroke-width="1.3"/>
+    <rect x="12" y="9" width="224" height="20" rx="4" fill="#2563eb"/>
+    <text x="124" y="23" class="font pill" fill="#ffffff" text-anchor="middle">2. CUDA Graph 重放（整图一次提交）</text>
+    <text x="248" y="23" class="font small" fill="#1e40af">不改 Kernel 代码，提前录制 DAG；消除 CPU 发射气泡，但仍执行 3 个独立 Kernel</text>
+
+    <!-- Track Labels -->
+    <text x="16" y="55" class="font track">CPU 侧</text>
+    <text x="16" y="102" class="font track">GPU 侧</text>
+    <line x1="68" y1="36" x2="68" y2="115" stroke="#cbd5e1"/>
+
+    <!-- CPU Track -->
+    <rect x="78" y="39" width="132" height="26" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+    <text x="144" y="55.5" class="mono block-txt" fill="#1d4ed8" text-anchor="middle">cudaGraphLaunch()</text>
+    <text x="222" y="55.5" class="font small" fill="#2563eb">← 单次提交后 CPU 立即空闲，可提前准备下一步调度</text>
+
+    <!-- Launch Arrow -->
+    <line x1="204" y1="65" x2="218" y2="83" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+
+    <!-- GPU Track -->
+    <rect x="218" y="85" width="70" height="26" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="253" y="101.5" class="mono block-txt" fill="#92400e" text-anchor="middle">K1</text>
+
+    <line x1="294" y1="84" x2="294" y2="112" stroke="#64748b" stroke-width="1.5" stroke-dasharray="2,2"/>
+    <rect x="300" y="85" width="70" height="26" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="335" y="101.5" class="mono block-txt" fill="#92400e" text-anchor="middle">K2</text>
+
+    <line x1="376" y1="84" x2="376" y2="112" stroke="#64748b" stroke-width="1.5" stroke-dasharray="2,2"/>
+    <rect x="382" y="85" width="70" height="26" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="417" y="101.5" class="mono block-txt" fill="#92400e" text-anchor="middle">K3</text>
+
+    <!-- Time Saved Region -->
+    <rect x="462" y="85" width="122" height="26" rx="5" fill="#dbeafe" stroke="#60a5fa" stroke-dasharray="4,2"/>
+    <text x="523" y="101.5" class="font pill" fill="#1d4ed8" text-anchor="middle">省去逐算子 CPU 气泡</text>
+
+    <!-- Bottom Dataflow Note -->
+    <text x="78" y="131" class="font small" fill="#1e3a8a">访存路径：节点间仍有 Grid 级硬件栅栏，中间结果仍经 Global Mem（小张量可命中 L2，大张量仍落 HBM）</text>
+
+    <!-- Right Summary Card -->
+    <rect x="606" y="38" width="182" height="96" rx="6" fill="#ffffff" stroke="#93c5fd"/>
+    <text x="618" y="57" class="font pill" fill="#1d4ed8">• CPU 开销：1 次整图提交</text>
+    <text x="618" y="76" class="font pill" fill="#1d4ed8">• GPU 空洞：消除 CPU 气泡</text>
+    <text x="618" y="95" class="font pill" fill="#b45309">• 显存流量：与 Eager 相同</text>
+    <text x="618" y="117" class="font small" fill="#64748b">适用：固定拓扑的小 Batch Decode</text>
+  </g>
+
+  <!-- ==================== MODE 3: KERNEL FUSION ==================== -->
+  <g transform="translate(20, 380)">
+    <rect x="0" y="0" width="800" height="144" rx="8" fill="#ecfdf5" fill-opacity="0.5" stroke="#6ee7b7" stroke-width="1.3"/>
+    <rect x="12" y="9" width="224" height="20" rx="4" fill="#059669"/>
+    <text x="124" y="23" class="font pill" fill="#ffffff" text-anchor="middle">3. 算子融合（Kernel Fusion · 合并为 1 核）</text>
+    <text x="248" y="23" class="font small" fill="#065f46">改写/编译合并为单个 Kernel：消除中间 HBM 读写与 Grid 切换，同时压低发射次数</text>
+
+    <!-- Track Labels -->
+    <text x="16" y="55" class="font track">CPU 侧</text>
+    <text x="16" y="102" class="font track">GPU 侧</text>
+    <line x1="68" y1="36" x2="68" y2="115" stroke="#a7f3d0"/>
+
+    <!-- CPU Track -->
+    <rect x="78" y="39" width="132" height="26" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.3"/>
+    <text x="144" y="55.5" class="font block-txt" fill="#065f46" text-anchor="middle">Launch Fused Kernel</text>
+    <text x="222" y="55.5" class="font small" fill="#047857">← 仅 1 次发射（也可作为单个节点继续编入更大 CUDA Graph）</text>
+
+    <!-- Launch Arrow -->
+    <line x1="204" y1="65" x2="218" y2="83" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+
+    <!-- GPU Track -->
+    <rect x="218" y="85" width="166" height="26" rx="5" fill="#10b981" stroke="#047857" stroke-width="1.3"/>
+    <text x="301" y="101.5" class="font block-txt" fill="#ffffff" text-anchor="middle">Fused (K1 → K2 → K3)</text>
+
+    <!-- Time Saved Region -->
+    <rect x="394" y="85" width="190" height="26" rx="5" fill="#d1fae5" stroke="#34d399" stroke-dasharray="4,2"/>
+    <text x="489" y="101.5" class="font pill" fill="#065f46" text-anchor="middle">省去气泡 + 省去中间 HBM 访存</text>
+
+    <!-- Bottom Dataflow Note -->
+    <text x="78" y="131" class="font small" fill="#065f46">访存路径：仅首尾各访问 1 次 HBM，中间张量全程留在 SM 内 Register / Shared Memory 直接消化</text>
+
+    <!-- Right Summary Card -->
+    <rect x="606" y="38" width="182" height="96" rx="6" fill="#ffffff" stroke="#6ee7b7"/>
+    <text x="618" y="57" class="font pill" fill="#047857">• CPU 开销：1 次发射</text>
+    <text x="618" y="76" class="font pill" fill="#047857">• GPU 空洞：无中间 Grid 切换</text>
+    <text x="618" y="95" class="font pill" fill="#047857">• 显存流量：大幅削减（抬高 I）</text>
+    <text x="618" y="117" class="font small" fill="#64748b">适用：访存受限的连续轻算子/Attn</text>
+  </g>
+</svg>

@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="568" viewBox="0 0 840 568">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.8px; fill: #64748b; }
+      .sec-title { font-size: 12.4px; font-weight: 700; fill: #0f172a; }
+      .card-title { font-size: 11.4px; font-weight: 700; }
+      .small { font-size: 9.8px; fill: #475569; }
+      .edge { font-size: 9.8px; font-weight: 600; }
+      .pill { font-size: 9.4px; font-weight: 700; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-slate-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-amber-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-green-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0.5" y="0.5" width="839" height="567" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="22" y="29" class="font title">NVIDIA GPU 整芯拓扑、存储层次与互联通路（以 Hopper H100 SXM 为例）</text>
+  <text x="22" y="48" class="font subtitle">计算阵列按 GPC → TPC → SM 逐级组织，全卡共享 L2 Cache 作为 SM、HBM 与外部总线的统一一致性汇聚点</text>
+
+  <!-- ==================== HOST LAYER ==================== -->
+  <g transform="translate(20, 62)">
+    <rect x="0" y="0" width="800" height="72" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="14" y="19" class="font sec-title">Host 侧（CPU / 系统内存 / 推理引擎进程）</text>
+
+    <rect x="14" y="27" width="230" height="36" rx="6" fill="#eff6ff" stroke="#93c5fd"/>
+    <text x="129" y="43" class="font card-title" fill="#1e40af" text-anchor="middle">推理引擎与框架</text>
+    <text x="129" y="57" class="mono small" fill="#3b82f6" text-anchor="middle">Scheduler / PyTorch / NVTX</text>
+
+    <line x1="244" y1="45" x2="270" y2="45" stroke="#2563eb" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+    <rect x="274" y="27" width="246" height="36" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/>
+    <text x="397" y="43" class="font card-title" fill="#1d4ed8" text-anchor="middle">CUDA Runtime / Driver</text>
+    <text x="397" y="57" class="font small" fill="#1e40af" text-anchor="middle">异步命令队列 · Stream · CUDA Graph</text>
+
+    <rect x="556" y="27" width="230" height="36" rx="6" fill="#fffbeb" stroke="#f59e0b"/>
+    <text x="671" y="43" class="font card-title" fill="#b45309" text-anchor="middle">Host DRAM（系统内存）</text>
+    <text x="671" y="57" class="font small" fill="#92400e" text-anchor="middle">Pinned 锁页内存 / Pageable 内存</text>
+  </g>
+
+  <!-- ==================== HOST <-> GPU BUS BAND ==================== -->
+  <line x1="417" y1="134" x2="417" y2="171" stroke="#2563eb" stroke-width="1.9" marker-end="url(#arr-blue)"/>
+  <rect x="112" y="143" width="294" height="20" rx="10" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="259" y="156.5" class="font edge" fill="#1d4ed8" text-anchor="middle">经 PCIe 异步提交 Kernel / CUDA Graph 启动命令</text>
+
+  <line x1="772" y1="137" x2="772" y2="170" stroke="#d97706" stroke-width="1.9" marker-start="url(#arr-amber-rev)" marker-end="url(#arr-amber)"/>
+  <rect x="492" y="143" width="268" height="20" rx="10" fill="#fffbeb" stroke="#fde68a"/>
+  <text x="626" y="156.5" class="font edge" fill="#b45309" text-anchor="middle">PCIe Gen5 ×16 (~64 GB/s) · DMA / Zero-Copy</text>
+
+  <!-- ==================== GPU CHIP CONTAINER ==================== -->
+  <g transform="translate(20, 176)">
+    <rect x="0" y="0" width="800" height="376" rx="9" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>
+    <text x="14" y="20" class="font sec-title">NVIDIA GPU 芯片（以 Hopper H100 SXM 80 GB 架构为参考）</text>
+
+    <!-- ===== COMPUTE CLUSTER ARRAY: GPC -> TPC -> SM ===== -->
+    <g transform="translate(14, 29)">
+      <rect x="0" y="0" width="772" height="184" rx="8" fill="#ffffff" stroke="#cbd5e1"/>
+      <text x="12" y="19" class="font card-title" fill="#0f172a">计算集群阵列：8 × GPC · 66 TPC · 132 SM</text>
+      <rect x="278" y="6" width="222" height="18" rx="9" fill="#f5f3ff" stroke="#ddd6fe"/>
+      <text x="389" y="18.5" class="font pill" fill="#6d28d9" text-anchor="middle">硬件层级：GPU → GPC → TPC → SM</text>
+
+      <!-- GPC 0 Expanded (Left) -->
+      <rect x="12" y="28" width="484" height="146" rx="7" fill="#f5f3ff" fill-opacity="0.55" stroke="#7c3aed" stroke-width="1.4"/>
+      <text x="22" y="45" class="font card-title" fill="#5b21b6">GPC 0（图形处理集群，展开视图）</text>
+      <rect x="330" y="32" width="156" height="17" rx="8.5" fill="#ede9fe" stroke="#c4b5fd"/>
+      <text x="408" y="44" class="font pill" fill="#5b21b6" text-anchor="middle">每个 TPC 固定包含 2 个 SM</text>
+
+      <!-- TPC 0 Expanded -->
+      <g transform="translate(22, 54)">
+        <rect x="0" y="0" width="206" height="80" rx="6" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.3"/>
+        <text x="103" y="15" class="mono pill" fill="#5b21b6" text-anchor="middle">TPC 0（纹理处理集群）</text>
+
+        <rect x="10" y="23" width="88" height="48" rx="5" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+        <text x="54" y="42" class="mono card-title" fill="#1d4ed8" text-anchor="middle">SM 0</text>
+        <text x="54" y="57" class="font small" fill="#1e40af" text-anchor="middle">4 Sub-core</text>
+        <text x="54" y="67" class="font small" fill="#3b82f6" text-anchor="middle">详见下图</text>
+
+        <rect x="108" y="23" width="88" height="48" rx="5" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+        <text x="152" y="42" class="mono card-title" fill="#1d4ed8" text-anchor="middle">SM 1</text>
+        <text x="152" y="57" class="font small" fill="#1e40af" text-anchor="middle">4 Sub-core</text>
+        <text x="152" y="67" class="font small" fill="#3b82f6" text-anchor="middle">详见下图</text>
+      </g>
+
+      <!-- TPC 1 Compact -->
+      <g transform="translate(238, 54)">
+        <rect x="0" y="0" width="118" height="80" rx="6" fill="#ffffff" stroke="#a78bfa"/>
+        <text x="59" y="15" class="mono pill" fill="#5b21b6" text-anchor="middle">TPC 1</text>
+        <rect x="10" y="24" width="46" height="46" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+        <text x="33" y="51" class="mono pill" fill="#1e40af" text-anchor="middle">SM 2</text>
+        <rect x="62" y="24" width="46" height="46" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+        <text x="85" y="51" class="mono pill" fill="#1e40af" text-anchor="middle">SM 3</text>
+      </g>
+
+      <!-- TPC 2..N Stacked -->
+      <g transform="translate(366, 54)">
+        <rect x="6" y="6" width="106" height="74" rx="6" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <rect x="3" y="3" width="106" height="74" rx="6" fill="#f8fafc" stroke="#c4b5fd"/>
+        <rect x="0" y="0" width="106" height="74" rx="6" fill="#ffffff" stroke="#a78bfa"/>
+        <text x="53" y="22" class="mono pill" fill="#5b21b6" text-anchor="middle">TPC 2 … TPC n</text>
+        <text x="53" y="41" class="font small" fill="#334155" text-anchor="middle">同构 TPC 阵列</text>
+        <text x="53" y="56" class="font small" fill="#64748b" text-anchor="middle">（每 GPC 最多</text>
+        <text x="53" y="68" class="font small" fill="#64748b" text-anchor="middle">9 TPC / 18 SM）</text>
+      </g>
+
+      <!-- GPC Intra-network bar -->
+      <rect x="22" y="142" width="464" height="24" rx="5" fill="#ede9fe" stroke="#8b5cf6"/>
+      <text x="254" y="158" class="font edge" fill="#4c1d95" text-anchor="middle">GPC 内高速 SM-to-SM 网络（Hopper Thread Block Cluster · 跨 SM DSMEM 直连）</text>
+
+      <!-- GPC 1..7 Overview (Right) -->
+      <rect x="508" y="28" width="252" height="146" rx="7" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+      <text x="634" y="45" class="font card-title" fill="#1e40af" text-anchor="middle">GPC 1 … GPC 7（结构与 GPC 0 相同）</text>
+
+      <!-- 7 mini GPC pills -->
+      <g transform="translate(520, 54)">
+        <rect x="0" y="0" width="53" height="22" rx="4" fill="#ffffff" stroke="#93c5fd"/>
+        <text x="26.5" y="14.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">GPC 1</text>
+
+        <rect x="58" y="0" width="53" height="22" rx="4" fill="#ffffff" stroke="#93c5fd"/>
+        <text x="84.5" y="14.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">GPC 2</text>
+
+        <rect x="116" y="0" width="53" height="22" rx="4" fill="#ffffff" stroke="#93c5fd"/>
+        <text x="142.5" y="14.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">GPC 3</text>
+
+        <rect x="174" y="0" width="53" height="22" rx="4" fill="#ffffff" stroke="#93c5fd"/>
+        <text x="200.5" y="14.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">GPC 4</text>
+
+        <rect x="29" y="28" width="53" height="22" rx="4" fill="#ffffff" stroke="#93c5fd"/>
+        <text x="55.5" y="42.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">GPC 5</text>
+
+        <rect x="87" y="28" width="53" height="22" rx="4" fill="#ffffff" stroke="#93c5fd"/>
+        <text x="113.5" y="42.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">GPC 6</text>
+
+        <rect x="145" y="28" width="53" height="22" rx="4" fill="#ffffff" stroke="#93c5fd"/>
+        <text x="171.5" y="42.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">GPC 7</text>
+      </g>
+
+      <line x1="522" y1="112" x2="746" y2="112" stroke="#bfdbfe"/>
+      <text x="522" y="128" class="font small" fill="#1e3a8a">• 按 TPC 分级：完整 GH100 为 144 SM (72 TPC)</text>
+      <text x="530" y="142" class="font small" fill="#1e3a8a">H100 SXM 启用 132 SM (66 TPC)</text>
+      <text x="522" y="159" class="font small" fill="#334155">• 工作分配器将 Thread Block 派发至各 SM</text>
+    </g>
+
+    <!-- Arrows: Compute Array <-> L2 Cache -->
+    <line x1="274" y1="216" x2="274" y2="241" stroke="#059669" stroke-width="1.8" marker-start="url(#arr-green-rev)" marker-end="url(#arr-green)"/>
+    <line x1="530" y1="216" x2="530" y2="241" stroke="#059669" stroke-width="1.8" marker-start="url(#arr-green-rev)" marker-end="url(#arr-green)"/>
+    <rect x="302" y="218.5" width="200" height="20" rx="10" fill="#ecfdf5" stroke="#a7f3d0"/>
+    <text x="402" y="232" class="font edge" fill="#047857" text-anchor="middle">片上高带宽 Crossbar 互连</text>
+
+    <!-- ===== L2 CACHE COHERENCY HUB ===== -->
+    <g transform="translate(14, 244)">
+      <rect x="0" y="0" width="772" height="46" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+      <text x="16" y="19" class="font card-title" fill="#065f46">全芯片共享 L2 Cache（50 MB · 全卡统一一致性汇聚点 Point of Coherence）</text>
+      <text x="16" y="36" class="font small" fill="#047857">SM、NVLink 与 PCIe 均经此访问显存视图：小块热数据在 L2 命中截流，大块流式数据驱逐落盘 HBM</text>
+      <rect x="580" y="12" width="178" height="22" rx="11" fill="#d1fae5" stroke="#34d399"/>
+      <text x="669" y="27" class="font pill" fill="#065f46" text-anchor="middle">~10–12 TB/s · 延迟 ~200 周期</text>
+    </g>
+
+    <!-- Arrows: L2 <-> HBM -->
+    <line x1="120" y1="293" x2="120" y2="319" stroke="#d97706" stroke-width="1.8" marker-start="url(#arr-amber-rev)" marker-end="url(#arr-amber)"/>
+    <line x1="382" y1="293" x2="382" y2="319" stroke="#d97706" stroke-width="1.8" marker-start="url(#arr-amber-rev)" marker-end="url(#arr-amber)"/>
+    <rect x="142" y="296" width="218" height="20" rx="10" fill="#fffbeb" stroke="#fde68a"/>
+    <text x="251" y="309.5" class="font edge" fill="#b45309" text-anchor="middle">多通道显存控制器（HBM 带宽屋顶）</text>
+
+    <!-- Arrows: L2 <-> Interconnect -->
+    <line x1="544" y1="293" x2="544" y2="319" stroke="#475569" stroke-width="1.8" marker-start="url(#arr-slate-rev)" marker-end="url(#arr-slate)"/>
+    <rect x="562" y="296" width="194" height="20" rx="10" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="659" y="309.5" class="font edge" fill="#334155" text-anchor="middle">NVLink P2P / Copy Engine 经 L2</text>
+
+    <!-- ===== BOTTOM ROW: HBM + INTERCONNECT ===== -->
+    <g transform="translate(14, 322)">
+      <rect x="0" y="0" width="470" height="42" rx="7" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+      <text x="14" y="18" class="font card-title" fill="#92400e">片外高带宽显存 HBM3（80 GB）</text>
+      <text x="14" y="34" class="font small" fill="#b45309">模型权重 · 全量 KV Cache · 大尺寸激活（Decode 主战场）</text>
+      <rect x="304" y="10" width="154" height="22" rx="11" fill="#fef3c7" stroke="#f59e0b"/>
+      <text x="381" y="25" class="font pill" fill="#92400e" text-anchor="middle">~3.35 TB/s · ~500 周期</text>
+
+      <rect x="482" y="0" width="290" height="42" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.3"/>
+      <text x="496" y="18" class="font card-title" fill="#1e293b">外部高速互联：NVLink 4 / NVSwitch · PCIe</text>
+      <text x="496" y="34" class="font small" fill="#475569">900 GB/s 双向（TP AllReduce · EP All-to-All）</text>
+    </g>
+  </g>
+</svg>

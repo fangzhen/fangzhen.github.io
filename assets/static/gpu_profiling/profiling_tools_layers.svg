@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="500" viewBox="0 0 840 500">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.8px; fill: #64748b; }
+      .sec-title { font-size: 12.2px; font-weight: 700; fill: #0f172a; }
+      .card-title { font-size: 11.8px; font-weight: 700; }
+      .mono-sub { font-size: 10.2px; font-weight: 600; }
+      .small { font-size: 9.6px; fill: #475569; }
+      .edge { font-size: 9.4px; font-weight: 600; }
+      .pill { font-size: 9.4px; font-weight: 700; }
+    </style>
+    <linearGradient id="spectrum" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#d1fae5"/>
+      <stop offset="35%" stop-color="#dbeafe"/>
+      <stop offset="68%" stop-color="#ede9fe"/>
+      <stop offset="100%" stop-color="#ffe4e6"/>
+    </linearGradient>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e11d48"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0.5" y="0.5" width="839" height="499" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="22" y="29" class="font title">NVIDIA GPU 四层性能分析工具与底层采集架构</text>
+  <text x="22" y="48" class="font subtitle">从左至右观测粒度逐级细化、定位根因愈加精确，运行时开销与对线上推理服务的侵入性同步递增</text>
+
+  <!-- ==================== SPECTRUM BAR ==================== -->
+  <g transform="translate(20, 62)">
+    <rect x="0" y="0" width="800" height="26" rx="13" fill="url(#spectrum)" stroke="#cbd5e1"/>
+    <text x="16" y="17" class="font pill" fill="#065f46">← 宏观整卡 · 开销 &lt; 1% · 适合生产常驻</text>
+    <text x="400" y="17" class="font pill" fill="#334155" text-anchor="middle">观测粒度与侵入性权衡光谱</text>
+    <text x="784" y="17" class="font pill" fill="#be123c" text-anchor="end">单 Kernel 周期级 · Replay 减速 10–100× · 仅离线复现 →</text>
+  </g>
+
+  <!-- ==================== FOUR TOOL LAYERS ==================== -->
+  <g transform="translate(20, 98)">
+    <!-- Card 1: Device Monitoring -->
+    <rect x="0" y="0" width="191" height="150" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+    <rect x="10" y="10" width="171" height="22" rx="5" fill="#059669"/>
+    <text x="95.5" y="25" class="font card-title" fill="#ffffff" text-anchor="middle">1. 设备与集群监控</text>
+    <text x="95.5" y="48" class="mono mono-sub" fill="#065f46" text-anchor="middle">nvidia-smi / DCGM</text>
+    <text x="95.5" y="62" class="mono small" fill="#047857" text-anchor="middle">dcgmi · dcgm-exporter</text>
+    <line x1="14" y1="71" x2="177" y2="71" stroke="#a7f3d0"/>
+    <text x="14" y="86" class="font small" fill="#065f46">• 粒度：毫秒~秒级·整卡</text>
+    <text x="14" y="100" class="font small" fill="#065f46">• 指标：GRACT / SMACT</text>
+    <text x="24" y="113" class="font small" fill="#065f46">TENSO / DRAMA / NVLink</text>
+    <rect x="14" y="122" width="163" height="20" rx="4" fill="#d1fae5" stroke="#6ee7b7"/>
+    <text x="95.5" y="136" class="font pill" fill="#065f46" text-anchor="middle">定位：生产常驻资源画像</text>
+
+    <!-- Card 2: Framework Profiling -->
+    <rect x="203" y="0" width="191" height="150" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+    <rect x="213" y="10" width="171" height="22" rx="5" fill="#2563eb"/>
+    <text x="298.5" y="25" class="font card-title" fill="#ffffff" text-anchor="middle">2. 框架与应用剖析</text>
+    <text x="298.5" y="48" class="mono mono-sub" fill="#1e40af" text-anchor="middle">PyTorch Profiler</text>
+    <text x="298.5" y="62" class="mono small" fill="#1d4ed8" text-anchor="middle">Kineto · vLLM / Perfetto</text>
+    <line x1="217" y1="71" x2="380" y2="71" stroke="#bfdbfe"/>
+    <text x="217" y="86" class="font small" fill="#1e3a8a">• 粒度：微秒级·算子/步</text>
+    <text x="217" y="100" class="font small" fill="#1e3a8a">• 视角：Python 栈 / ATen</text>
+    <text x="227" y="113" class="font small" fill="#1e3a8a">隐式同步 / 显存峰值</text>
+    <rect x="217" y="122" width="163" height="20" rx="4" fill="#dbeafe" stroke="#93c5fd"/>
+    <text x="298.5" y="136" class="font pill" fill="#1e40af" text-anchor="middle">定位：按需短时算子归因</text>
+
+    <!-- Card 3: System Timeline -->
+    <rect x="406" y="0" width="191" height="150" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+    <rect x="416" y="10" width="171" height="22" rx="5" fill="#7c3aed"/>
+    <text x="501.5" y="25" class="font card-title" fill="#ffffff" text-anchor="middle">3. 系统级时间线</text>
+    <text x="501.5" y="48" class="mono mono-sub" fill="#5b21b6" text-anchor="middle">Nsight Systems (nsys)</text>
+    <text x="501.5" y="62" class="mono small" fill="#6d28d9" text-anchor="middle">+ NVTX 业务区间埋点</text>
+    <line x1="420" y1="71" x2="583" y2="71" stroke="#ddd6fe"/>
+    <text x="420" y="86" class="font small" fill="#4c1d95">• 粒度：纳秒~微秒·全栈</text>
+    <text x="420" y="100" class="font small" fill="#4c1d95">• 视角：气泡 / Graph 节点</text>
+    <text x="430" y="113" class="font small" fill="#4c1d95">NCCL 重叠 / OS 调度</text>
+    <rect x="420" y="122" width="163" height="20" rx="4" fill="#ede9fe" stroke="#c4b5fd"/>
+    <text x="501.5" y="136" class="font pill" fill="#5b21b6" text-anchor="middle">定位：推理优化主力工具</text>
+
+    <!-- Card 4: Kernel Microarchitecture -->
+    <rect x="609" y="0" width="191" height="150" rx="8" fill="#fff1f2" stroke="#e11d48" stroke-width="1.4"/>
+    <rect x="619" y="10" width="171" height="22" rx="5" fill="#e11d48"/>
+    <text x="704.5" y="25" class="font card-title" fill="#ffffff" text-anchor="middle">4. 单 Kernel 微架构</text>
+    <text x="704.5" y="48" class="mono mono-sub" fill="#9f1239" text-anchor="middle">Nsight Compute (ncu)</text>
+    <text x="704.5" y="62" class="mono small" fill="#be123c" text-anchor="middle">SOL · Roofline · Stall</text>
+    <line x1="623" y1="71" x2="786" y2="71" stroke="#fecdd3"/>
+    <text x="623" y="86" class="font small" fill="#881337">• 粒度：时钟周期·单核</text>
+    <text x="623" y="100" class="font small" fill="#881337">• 视角：SM / HBM 屋顶</text>
+    <text x="633" y="113" class="font small" fill="#881337">Warp Stall / 合并访存</text>
+    <rect x="623" y="122" width="163" height="20" rx="4" fill="#ffe4e6" stroke="#fda4af"/>
+    <text x="704.5" y="136" class="font pill" fill="#9f1239" text-anchor="middle">定位：离线单算子剥离</text>
+  </g>
+
+  <!-- ==================== SHARED INFRASTRUCTURE LAYER ==================== -->
+  <!-- Drawn before arrows so arrows land cleanly right on the top border of each sub-card -->
+  <g transform="translate(20, 316)">
+    <rect x="0" y="0" width="800" height="92" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.3"/>
+
+    <!-- Infra 1: NVML (x=34..280, center=157) -->
+    <rect x="14" y="14" width="246" height="50" rx="6" fill="#ffffff" stroke="#059669" stroke-width="1.3"/>
+    <text x="137" y="33" class="mono card-title" fill="#065f46" text-anchor="middle">NVML 与设备遥测（DCP）</text>
+    <text x="137" y="50" class="font small" fill="#334155" text-anchor="middle">驱动级只读管理接口，不侵入进程执行路径</text>
+
+    <!-- Infra 2: CUPTI Trace (x=296..544, center=420) -->
+    <rect x="276" y="14" width="248" height="50" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.3"/>
+    <text x="400" y="33" class="mono card-title" fill="#1d4ed8" text-anchor="middle">CUPTI Callback / Activity API</text>
+    <text x="400" y="50" class="font small" fill="#334155" text-anchor="middle">进程内拦截 CUDA API，记录 GPU 硬件时间戳</text>
+
+    <!-- Infra 3: CUPTI PMU (x=560..806, center=683) -->
+    <rect x="540" y="14" width="246" height="50" rx="6" fill="#ffffff" stroke="#7c3aed" stroke-width="1.3"/>
+    <text x="663" y="33" class="mono card-title" fill="#5b21b6" text-anchor="middle">CUPTI Profiling API / PMU</text>
+    <text x="663" y="50" class="font small" fill="#334155" text-anchor="middle">配置并读取硬件计数器；受物理通道数限制</text>
+
+    <!-- Bottom caption inside shared infrastructure container -->
+    <text x="400" y="81" class="font pill" fill="#64748b" text-anchor="middle">共享底层数据采集基础设施（上层工具的统一数据底座）</text>
+  </g>
+
+  <!-- ==================== CONNECTIONS: TOOLS -> INFRA SUB-CARDS ==================== -->
+  <!-- Card 1 (x=115.5) -> Infra 1 (x=115.5, straight vertical into NVML card y=330) -->
+  <line x1="115" y1="248" x2="115" y2="327" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+  <rect x="44" y="266" width="142" height="18" rx="9" fill="#ecfdf5" stroke="#a7f3d0"/>
+  <text x="115" y="278.5" class="font edge" fill="#047857" text-anchor="middle">周期轮询硬件聚合遥测</text>
+
+  <!-- Card 2 (x=318) -> Infra 2 (x=358, clean L-routing below pill into CUPTI Trace card y=330) -->
+  <path d="M 318 248 L 318 294 L 358 294 L 358 327" stroke="#2563eb" stroke-width="1.8" fill="none" marker-end="url(#arr-blue)"/>
+  <rect x="252" y="266" width="132" height="18" rx="9" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="318" y="278.5" class="font edge" fill="#1d4ed8" text-anchor="middle">绑定 Python / ATen</text>
+
+  <!-- Card 3 left (x=478) -> Infra 2 right (x=478, straight vertical into CUPTI Trace card y=330) -->
+  <line x1="478" y1="248" x2="478" y2="327" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+  <rect x="418" y="266" width="120" height="18" rx="9" fill="#f5f3ff" stroke="#ddd6fe"/>
+  <text x="478" y="278.5" class="font edge" fill="#6d28d9" text-anchor="middle">全栈 API + OS 跟踪</text>
+
+  <!-- Card 3 right (x=568) -> Infra 3 left (x=612, clean L-routing below pill into CUPTI PMU card y=330) -->
+  <path d="M 568 248 L 568 294 L 612 294 L 612 327" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="4,3" fill="none" marker-end="url(#arr-purple)"/>
+  <rect x="546" y="266" width="110" height="18" rx="9" fill="#f5f3ff" stroke="#ddd6fe"/>
+  <text x="601" y="278.5" class="font edge" fill="#6d28d9" text-anchor="middle">低频采样 Metrics</text>
+
+  <!-- Card 4 (x=730) -> Infra 3 right (x=730, straight vertical into CUPTI PMU card y=330) -->
+  <line x1="730" y1="248" x2="730" y2="327" stroke="#e11d48" stroke-width="1.8" marker-end="url(#arr-rose)"/>
+  <rect x="664" y="266" width="132" height="18" rx="9" fill="#fff1f2" stroke="#fecdd3"/>
+  <text x="730" y="278.5" class="font edge" fill="#be123c" text-anchor="middle">单核多轮 Replay 采集</text>
+
+  <!-- Arrows: Infra -> Hardware -->
+  <line x1="157" y1="408" x2="157" y2="429" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+  <line x1="420" y1="408" x2="420" y2="429" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+  <line x1="683" y1="408" x2="683" y2="429" stroke="#64748b" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+
+  <!-- ==================== HARDWARE / SYSTEM SOURCES ==================== -->
+  <g transform="translate(20, 432)">
+    <rect x="0" y="0" width="800" height="54" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="14" y="18" class="font pill" fill="#475569">底层系统与硬件数据源</text>
+
+    <rect x="14" y="24" width="184" height="22" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="106" y="38.5" class="font small" fill="#1e293b" text-anchor="middle">OS 调度器 &amp; CPU 线程栈</text>
+
+    <rect x="210" y="24" width="184" height="22" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="302" y="38.5" class="font small" fill="#1e293b" text-anchor="middle">CUDA 驱动与命令队列</text>
+
+    <rect x="406" y="24" width="184" height="22" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="498" y="38.5" class="font small" fill="#1e293b" text-anchor="middle">SM / Tensor / L2 / HBM PMU</text>
+
+    <rect x="602" y="24" width="184" height="22" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+    <text x="694" y="38.5" class="font small" fill="#1e293b" text-anchor="middle">NVLink / PCIe / 功耗与频率</text>
+  </g>
+</svg>

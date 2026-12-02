@@ -1,0 +1,198 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="476" viewBox="0 0 840 476">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.8px; fill: #64748b; }
+      .axis-title { font-size: 11px; font-weight: 700; fill: #334155; }
+      .tick { font-size: 10px; fill: #64748b; }
+      .label { font-size: 10.2px; font-weight: 700; }
+      .small { font-size: 9.5px; fill: #475569; }
+      .pill { font-size: 9.5px; font-weight: 700; }
+    </style>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-rose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#e11d48"/>
+    </marker>
+    <marker id="arr-rose-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#e11d48"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0.5" y="0.5" width="839" height="475" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="22" y="29" class="font title">Roofline 模型与 LLM 推理优化力学图（以 Hopper H100 SXM 为例，双对数坐标）</text>
+  <text x="22" y="48" class="font subtitle">横轴为算术强度 I（FLOPs/Byte），纵轴为可达算力（TFLOPS）；斜坡受限于 HBM3 带宽，水平段受限于 Tensor Core 峰值</text>
+
+  <!-- ==================== PLOT BACKGROUND ZONES ==================== -->
+  <!-- Plot Box: x in [74, 796] (W=722), y in [82, 386] (H=304) -->
+  <!-- x(I) = 74 + (log10(I)/4)*722 ; y(P) = 386 - (log10(P)/3.9)*304 -->
+  <rect x="74" y="82" width="445.9" height="304" fill="#fffbeb" fill-opacity="0.52"/>
+  <rect x="519.9" y="82" width="54.3" height="304" fill="#f5f3ff" fill-opacity="0.4"/>
+  <rect x="574.2" y="82" width="221.8" height="304" fill="#eff6ff" fill-opacity="0.52"/>
+
+  <!-- Zone Top Banners -->
+  <rect x="86" y="89" width="232" height="20" rx="10" fill="#fef3c7" stroke="#fcd34d"/>
+  <text x="202" y="102.5" class="font pill" fill="#92400e" text-anchor="middle">显存带宽受限区（Memory-Bound · Decode）</text>
+
+  <rect x="586" y="89" width="200" height="20" rx="10" fill="#dbeafe" stroke="#93c5fd"/>
+  <text x="686" y="102.5" class="font pill" fill="#1e40af" text-anchor="middle">算力受限区（Compute-Bound · Prefill）</text>
+
+  <!-- ==================== LOG GRID LINES ==================== -->
+  <!-- Horizontal Grid Lines: P = 10, 100, 1000 -->
+  <line x1="74" y1="308.1" x2="796" y2="308.1" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="74" y1="230.1" x2="796" y2="230.1" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="74" y1="152.2" x2="796" y2="152.2" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Vertical Grid Lines: I = 10, 100, 1000 -->
+  <line x1="254.5" y1="82" x2="254.5" y2="386" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="435.0" y1="82" x2="435.0" y2="386" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="615.5" y1="82" x2="615.5" y2="386" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Plot Border -->
+  <rect x="74" y="82" width="722" height="304" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+
+  <!-- Y Axis Ticks & Labels -->
+  <text x="66" y="389.5" class="mono tick" text-anchor="end">1</text>
+  <text x="66" y="311.5" class="mono tick" text-anchor="end">10</text>
+  <text x="66" y="233.5" class="mono tick" text-anchor="end">100</text>
+  <text x="66" y="155.5" class="mono tick" text-anchor="end">1000</text>
+  <text x="24" y="234" class="font axis-title" text-anchor="middle" transform="rotate(-90, 24, 234)">可达性能 P（TFLOPS，对数刻度）</text>
+
+  <!-- X Axis Ticks & Labels -->
+  <text x="74" y="401" class="mono tick" text-anchor="middle">1</text>
+  <text x="254.5" y="401" class="mono tick" text-anchor="middle">10</text>
+  <text x="435" y="401" class="mono tick" text-anchor="middle">100</text>
+  <text x="615.5" y="401" class="mono tick" text-anchor="middle">1000</text>
+  <text x="796" y="401" class="mono tick" text-anchor="middle">10000</text>
+  <text x="435" y="420" class="font axis-title" text-anchor="middle">算术强度 I = FLOPs / Bytes（FLOPs/Byte，对数刻度）</text>
+
+  <!-- ==================== RIDGE POINT DROP LINES ==================== -->
+  <!-- FP16 Ridge: (519.9, 152.5) ; FP8 Ridge: (574.2, 129.0) -->
+  <line x1="519.9" y1="152.5" x2="519.9" y2="386" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="574.2" y1="129.0" x2="574.2" y2="386" stroke="#7c3aed" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+  <!-- Ridge Point Axis Badges -->
+  <rect x="466" y="362" width="102" height="18" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="517" y="374.5" class="mono pill" fill="#1d4ed8" text-anchor="middle">I* FP16 ≈ 295</text>
+
+  <rect x="578" y="362" width="98" height="18" rx="4" fill="#f5f3ff" stroke="#c4b5fd"/>
+  <text x="627" y="374.5" class="mono pill" fill="#6d28d9" text-anchor="middle">I* FP8 ≈ 590</text>
+
+  <!-- ==================== ROOFLINE CURVES ==================== -->
+  <!-- HBM3 Bandwidth Slope: (74, 345.1) -> (519.9, 152.5) -> (574.2, 129.0) -->
+  <line x1="74" y1="345.1" x2="519.9" y2="152.5" stroke="#d97706" stroke-width="2.8"/>
+  <line x1="519.9" y1="152.5" x2="574.2" y2="129.0" stroke="#7c3aed" stroke-width="2.6" stroke-dasharray="5,3"/>
+
+  <!-- FP16 Compute Ceiling: (519.9, 152.5) -> (796, 152.5) -->
+  <line x1="519.9" y1="152.5" x2="796" y2="152.5" stroke="#2563eb" stroke-width="2.8"/>
+
+  <!-- FP8 Compute Ceiling: (574.2, 129.0) -> (796, 129.0) -->
+  <line x1="574.2" y1="129.0" x2="796" y2="129.0" stroke="#7c3aed" stroke-width="2.8"/>
+
+  <!-- Ridge Point Dots -->
+  <circle cx="519.9" cy="152.5" r="4.2" fill="#ffffff" stroke="#2563eb" stroke-width="2.2"/>
+  <circle cx="574.2" cy="129.0" r="4.2" fill="#ffffff" stroke="#7c3aed" stroke-width="2.2"/>
+
+  <!-- Slope & Ceiling Labels (placed in unobstructed open space) -->
+  <g transform="translate(226, 260) rotate(-23.36)">
+    <rect x="-86" y="-12" width="172" height="19" rx="9.5" fill="#fffbeb" stroke="#f59e0b"/>
+    <text x="0" y="1" class="font pill" fill="#b45309" text-anchor="middle">HBM3 带宽屋顶：3.35 TB/s</text>
+  </g>
+
+  <!-- FP8 Ceiling Badge (cleanly to the left-above of FP8 ridge, zero overlap) -->
+  <rect x="418" y="96" width="144" height="19" rx="4" fill="#f5f3ff" stroke="#c4b5fd"/>
+  <text x="490" y="109" class="font pill" fill="#6d28d9" text-anchor="middle">FP8 峰值：1979 TFLOPS</text>
+  <line x1="562" y1="106" x2="571" y2="124" stroke="#c4b5fd" stroke-width="1.2"/>
+
+  <!-- FP16 Ceiling Badge (cleanly right of FP16 ridge, left of Prefill FP16 point) -->
+  <rect x="526" y="162" width="136" height="19" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="594" y="175" class="font pill" fill="#1d4ed8" text-anchor="middle">FP16 峰值：989 TFLOPS</text>
+
+  <!-- ==================== OPERATOR POINTS & OPTIMIZATION VECTORS ==================== -->
+
+  <!-- Point A: Unfused Elementwise (I=2, P=4.5 -> x=128.3, y=335.1) -->
+  <circle cx="128.3" cy="335.1" r="5" fill="#f59e0b" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="86" y="346" width="152" height="32" rx="5" fill="#ffffff" stroke="#fcd34d"/>
+  <text x="162" y="359" class="font label" fill="#92400e" text-anchor="middle">未融合逐元素算子</text>
+  <text x="162" y="372" class="font small" text-anchor="middle">RMSNorm / RoPE（I 极低）</text>
+
+  <!-- Optimization Arrow 1: Fusion from Point A along below slope (physically stays under ceiling) -->
+  <path d="M 135 332 Q 155 316 184 303" fill="none" stroke="#059669" stroke-width="1.9" marker-end="url(#arr-emerald)"/>
+  <rect x="82" y="218" width="102" height="30" rx="4" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="133" y="231" class="font pill" fill="#047857" text-anchor="middle">算子融合</text>
+  <text x="133" y="243" class="font small" fill="#065f46" text-anchor="middle">消中间 HBM 读写</text>
+  <line x1="133" y1="248" x2="152" y2="314" stroke="#6ee7b7" stroke-width="1.1" stroke-dasharray="2,2"/>
+
+  <!-- Point C: Decode Long-Context Attention (I=6, P=15 -> x=214.4, y=294.3) -->
+  <circle cx="214.4" cy="294.3" r="5" fill="#d97706" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="200" y="305" width="166" height="32" rx="5" fill="#ffffff" stroke="#fcd34d"/>
+  <text x="283" y="318" class="font label" fill="#92400e" text-anchor="middle">Decode 长上下文 Attention</text>
+  <text x="283" y="331" class="font small" text-anchor="middle">流式读 KV（GQA / KV 量化减流）</text>
+
+  <!-- Point B: Decode Linear GEMM (B=16 FP16: I=16, P=42 -> x=291.3, y=259.5) -->
+  <circle cx="291.3" cy="259.5" r="5.5" fill="#ea580c" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="299" y="264" width="132" height="32" rx="5" fill="#ffffff" stroke="#fdba74"/>
+  <text x="365" y="277" class="font label" fill="#9a3412" text-anchor="middle">Decode 线性层（小 Batch）</text>
+  <text x="365" y="290" class="mono small" text-anchor="middle">FP16 · B=16 (I ≈ 16)</text>
+
+  <!-- Optimization Arrow 2: Along slope from Decode small batch toward Ridge -->
+  <line x1="299" y1="255" x2="426" y2="200" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-emerald)"/>
+  <rect x="196" y="130" width="194" height="44" rx="5" fill="#ecfdf5" stroke="#34d399"/>
+  <text x="293" y="144.5" class="font pill" fill="#047857" text-anchor="middle">沿斜坡向右推（增大有效 B）</text>
+  <text x="293" y="157.5" class="font small" fill="#065f46" text-anchor="middle">Continuous Batching · Chunked Prefill</text>
+  <text x="293" y="169" class="font small" fill="#065f46" text-anchor="middle">投机解码 · 权重量化（降低 b_w）</text>
+  <line x1="346" y1="174" x2="366" y2="220" stroke="#34d399" stroke-width="1.1" stroke-dasharray="2,2"/>
+
+  <!-- Point D: Suboptimal Kernel below ceiling (I=110, P=38 -> x=442.5, y=262.8; slope y=185.9) -->
+  <circle cx="442.5" cy="262.8" r="5" fill="#e11d48" stroke="#ffffff" stroke-width="1.5"/>
+  <!-- Vertical Headroom Gap Arrow -->
+  <line x1="442.5" y1="255" x2="442.5" y2="192" stroke="#e11d48" stroke-width="1.7" stroke-dasharray="3,2" marker-start="url(#arr-rose-rev)" marker-end="url(#arr-rose)"/>
+  <rect x="449" y="206" width="122" height="44" rx="5" fill="#fff1f2" stroke="#fda4af"/>
+  <text x="510" y="219.5" class="font pill" fill="#be123c" text-anchor="middle">理论优化余量</text>
+  <text x="510" y="232" class="font small" fill="#9f1239" text-anchor="middle">（Headroom）</text>
+  <text x="510" y="244" class="font small" fill="#9f1239" text-anchor="middle">气泡 / 停顿 / 非合并访存</text>
+
+  <!-- Point E: Prefill GEMM FP16 (I=2048, P=820 -> x=671.7, y=158.9) -->
+  <circle cx="671.7" cy="158.9" r="5.5" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>
+  <rect x="596" y="196" width="150" height="32" rx="5" fill="#ffffff" stroke="#93c5fd"/>
+  <text x="671" y="209" class="font label" fill="#1d4ed8" text-anchor="middle">Prefill GEMM（FP16）</text>
+  <text x="671" y="222" class="mono small" text-anchor="middle">B ≈ 2048 · Tensor Core 饱和</text>
+  <line x1="671.7" y1="196" x2="671.7" y2="166" stroke="#93c5fd" stroke-width="1.2"/>
+
+  <!-- Point F: Prefill GEMM FP8 (I=4096, P=1650 -> x=726.0, y=135.2) -->
+  <circle cx="726.0" cy="135.2" r="5.5" fill="#7c3aed" stroke="#ffffff" stroke-width="1.5"/>
+  <!-- Arrow E -> F -->
+  <line x1="678" y1="156" x2="718" y2="139" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+  <rect x="646" y="242" width="142" height="32" rx="5" fill="#f5f3ff" stroke="#c4b5fd"/>
+  <text x="717" y="255" class="font label" fill="#5b21b6" text-anchor="middle">Prefill GEMM（FP8）</text>
+  <text x="717" y="268" class="font small" fill="#6d28d9" text-anchor="middle">算力屋顶翻倍 · 权重体积减半</text>
+  <path d="M 754 242 L 754 142 L 733 137" fill="none" stroke="#c4b5fd" stroke-width="1.2"/>
+
+  <!-- ==================== FOOTER LEGEND BAR ==================== -->
+  <g transform="translate(20, 434)">
+    <rect x="0" y="0" width="800" height="30" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="14" y="19" class="mono pill" fill="#0f172a">P_attained ≤ min(P_peak, I · BW_HBM)</text>
+    <line x1="258" y1="7" x2="258" y2="23" stroke="#cbd5e1"/>
+
+    <line x1="274" y1="15" x2="296" y2="15" stroke="#d97706" stroke-width="2.6"/>
+    <text x="302" y="19" class="font small" fill="#334155">HBM3 带宽屋顶</text>
+
+    <line x1="392" y1="15" x2="414" y2="15" stroke="#2563eb" stroke-width="2.6"/>
+    <text x="420" y="19" class="font small" fill="#334155">FP16 算力屋顶</text>
+
+    <line x1="506" y1="15" x2="528" y2="15" stroke="#7c3aed" stroke-width="2.6"/>
+    <text x="534" y="19" class="font small" fill="#334155">FP8 算力屋顶</text>
+
+    <line x1="614" y1="15" x2="636" y2="15" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-emerald)"/>
+    <text x="644" y="19" class="font small" fill="#334155">推理优化移动方向</text>
+  </g>
+</svg>

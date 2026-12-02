@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="420" viewBox="0 0 840 420">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.8px; fill: #64748b; }
+      .sec-title { font-size: 12.2px; font-weight: 700; fill: #0f172a; }
+      .card-title { font-size: 11.4px; font-weight: 700; }
+      .small { font-size: 9.8px; fill: #475569; }
+      .edge { font-size: 9.8px; font-weight: 600; }
+      .pill { font-size: 9.4px; font-weight: 700; }
+    </style>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-purple-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-green-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Canvas -->
+  <rect x="0.5" y="0.5" width="839" height="419" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+
+  <!-- Header -->
+  <text x="22" y="29" class="font title">单个 SM（Streaming Multiprocessor）内部微架构（以 Hopper H100 为例）</text>
+  <text x="22" y="48" class="font subtitle">算力均分为 4 个独立 Sub-core，共享 256 KB L1/SMEM 与 TMA 搬运引擎，依靠海量常驻 Warp 零开销切换隐藏访存延迟</text>
+
+  <!-- Top Resource Spec Badges -->
+  <g transform="translate(20, 62)">
+    <rect x="0" y="0" width="248" height="24" rx="12" fill="#eff6ff" stroke="#93c5fd"/>
+    <text x="124" y="15.5" class="font pill" fill="#1d4ed8" text-anchor="middle">常驻上限：64 Warp / SM（2048 线程）</text>
+
+    <rect x="260" y="0" width="276" height="24" rx="12" fill="#f5f3ff" stroke="#c4b5fd"/>
+    <text x="398" y="15.5" class="font pill" fill="#6d28d9" text-anchor="middle">Register File：256 KB（65,536 × 32-bit · ~1 周期）</text>
+
+    <rect x="548" y="0" width="252" height="24" rx="12" fill="#ecfdf5" stroke="#6ee7b7"/>
+    <text x="674" y="15.5" class="font pill" fill="#047857" text-anchor="middle">L1 / SMEM：256 KB 可配置（~20–30 周期）</text>
+  </g>
+
+  <!-- SM Outer Container -->
+  <g transform="translate(20, 96)">
+    <rect x="0" y="0" width="800" height="258" rx="9" fill="#f8fafc" stroke="#7c3aed" stroke-width="1.5"/>
+    <text x="14" y="20" class="font sec-title" fill="#4c1d95">SM 内部执行与片上存储结构</text>
+
+    <!-- 4 Symmetric Sub-cores -->
+    <g transform="translate(14, 30)">
+      <!-- Sub-core 0 -->
+      <rect x="0" y="0" width="184" height="150" rx="7" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+      <rect x="8" y="8" width="168" height="20" rx="4" fill="#7c3aed"/>
+      <text x="92" y="22" class="mono pill" fill="#ffffff" text-anchor="middle">Sub-core 0（Processing Block）</text>
+
+      <rect x="8" y="34" width="168" height="28" rx="4" fill="#f5f3ff" stroke="#c4b5fd"/>
+      <text x="92" y="46" class="font pill" fill="#5b21b6" text-anchor="middle">Warp Scheduler + Dispatch</text>
+      <text x="92" y="58" class="font small" fill="#6d28d9" text-anchor="middle">单周期零开销切换就绪 Warp</text>
+
+      <rect x="8" y="67" width="168" height="24" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+      <text x="92" y="83" class="font pill" fill="#1d4ed8" text-anchor="middle">Register File · 64 KB（私有）</text>
+
+      <rect x="8" y="96" width="168" height="22" rx="4" fill="#fef3c7" stroke="#f59e0b"/>
+      <text x="92" y="110.5" class="font pill" fill="#92400e" text-anchor="middle">Tensor Core（FP8/BF16 MMA）</text>
+
+      <rect x="8" y="122" width="60" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+      <text x="38" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">CUDA</text>
+      <rect x="73" y="122" width="46" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+      <text x="96" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">SFU</text>
+      <rect x="124" y="122" width="52" height="20" rx="4" fill="#ecfdf5" stroke="#6ee7b7"/>
+      <text x="150" y="135.5" class="mono pill" fill="#065f46" text-anchor="middle">LD/ST</text>
+
+      <!-- Sub-core 1 -->
+      <g transform="translate(196, 0)">
+        <rect x="0" y="0" width="184" height="150" rx="7" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+        <rect x="8" y="8" width="168" height="20" rx="4" fill="#7c3aed"/>
+        <text x="92" y="22" class="mono pill" fill="#ffffff" text-anchor="middle">Sub-core 1（Processing Block）</text>
+
+        <rect x="8" y="34" width="168" height="28" rx="4" fill="#f5f3ff" stroke="#c4b5fd"/>
+        <text x="92" y="46" class="font pill" fill="#5b21b6" text-anchor="middle">Warp Scheduler + Dispatch</text>
+        <text x="92" y="58" class="font small" fill="#6d28d9" text-anchor="middle">单周期零开销切换就绪 Warp</text>
+
+        <rect x="8" y="67" width="168" height="24" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+        <text x="92" y="83" class="font pill" fill="#1d4ed8" text-anchor="middle">Register File · 64 KB（私有）</text>
+
+        <rect x="8" y="96" width="168" height="22" rx="4" fill="#fef3c7" stroke="#f59e0b"/>
+        <text x="92" y="110.5" class="font pill" fill="#92400e" text-anchor="middle">Tensor Core（FP8/BF16 MMA）</text>
+
+        <rect x="8" y="122" width="60" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="38" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">CUDA</text>
+        <rect x="73" y="122" width="46" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="96" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">SFU</text>
+        <rect x="124" y="122" width="52" height="20" rx="4" fill="#ecfdf5" stroke="#6ee7b7"/>
+        <text x="150" y="135.5" class="mono pill" fill="#065f46" text-anchor="middle">LD/ST</text>
+      </g>
+
+      <!-- Sub-core 2 -->
+      <g transform="translate(392, 0)">
+        <rect x="0" y="0" width="184" height="150" rx="7" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+        <rect x="8" y="8" width="168" height="20" rx="4" fill="#7c3aed"/>
+        <text x="92" y="22" class="mono pill" fill="#ffffff" text-anchor="middle">Sub-core 2（Processing Block）</text>
+
+        <rect x="8" y="34" width="168" height="28" rx="4" fill="#f5f3ff" stroke="#c4b5fd"/>
+        <text x="92" y="46" class="font pill" fill="#5b21b6" text-anchor="middle">Warp Scheduler + Dispatch</text>
+        <text x="92" y="58" class="font small" fill="#6d28d9" text-anchor="middle">单周期零开销切换就绪 Warp</text>
+
+        <rect x="8" y="67" width="168" height="24" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+        <text x="92" y="83" class="font pill" fill="#1d4ed8" text-anchor="middle">Register File · 64 KB（私有）</text>
+
+        <rect x="8" y="96" width="168" height="22" rx="4" fill="#fef3c7" stroke="#f59e0b"/>
+        <text x="92" y="110.5" class="font pill" fill="#92400e" text-anchor="middle">Tensor Core（FP8/BF16 MMA）</text>
+
+        <rect x="8" y="122" width="60" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="38" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">CUDA</text>
+        <rect x="73" y="122" width="46" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="96" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">SFU</text>
+        <rect x="124" y="122" width="52" height="20" rx="4" fill="#ecfdf5" stroke="#6ee7b7"/>
+        <text x="150" y="135.5" class="mono pill" fill="#065f46" text-anchor="middle">LD/ST</text>
+      </g>
+
+      <!-- Sub-core 3 -->
+      <g transform="translate(588, 0)">
+        <rect x="0" y="0" width="184" height="150" rx="7" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+        <rect x="8" y="8" width="168" height="20" rx="4" fill="#7c3aed"/>
+        <text x="92" y="22" class="mono pill" fill="#ffffff" text-anchor="middle">Sub-core 3（Processing Block）</text>
+
+        <rect x="8" y="34" width="168" height="28" rx="4" fill="#f5f3ff" stroke="#c4b5fd"/>
+        <text x="92" y="46" class="font pill" fill="#5b21b6" text-anchor="middle">Warp Scheduler + Dispatch</text>
+        <text x="92" y="58" class="font small" fill="#6d28d9" text-anchor="middle">单周期零开销切换就绪 Warp</text>
+
+        <rect x="8" y="67" width="168" height="24" rx="4" fill="#eff6ff" stroke="#93c5fd"/>
+        <text x="92" y="83" class="font pill" fill="#1d4ed8" text-anchor="middle">Register File · 64 KB（私有）</text>
+
+        <rect x="8" y="96" width="168" height="22" rx="4" fill="#fef3c7" stroke="#f59e0b"/>
+        <text x="92" y="110.5" class="font pill" fill="#92400e" text-anchor="middle">Tensor Core（FP8/BF16 MMA）</text>
+
+        <rect x="8" y="122" width="60" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="38" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">CUDA</text>
+        <rect x="73" y="122" width="46" height="20" rx="4" fill="#f1f5f9" stroke="#cbd5e1"/>
+        <text x="96" y="135.5" class="mono pill" fill="#334155" text-anchor="middle">SFU</text>
+        <rect x="124" y="122" width="52" height="20" rx="4" fill="#ecfdf5" stroke="#6ee7b7"/>
+        <text x="150" y="135.5" class="mono pill" fill="#065f46" text-anchor="middle">LD/ST</text>
+      </g>
+    </g>
+
+    <!-- SM Shared Storage & TMA Band -->
+    <g transform="translate(14, 190)">
+      <rect x="0" y="0" width="520" height="56" rx="6" fill="#ede9fe" stroke="#8b5cf6" stroke-width="1.3"/>
+      <text x="14" y="19" class="font card-title" fill="#4c1d95">SM 共享片上存储：L1 Data Cache / Shared Memory（共 256 KB，可动态切分）</text>
+      <text x="14" y="35" class="font small" fill="#5b21b6">• 存放 FlashAttention 的 Q/K/V 分块、GEMM Shared Tile 与 Thread Block 内部归约缓冲</text>
+      <text x="14" y="49" class="font small" fill="#5b21b6">• 32 Bank 并行访问（同 Warp 访问撞同 Bank 将触发 Bank Conflict 导致串行化）</text>
+
+      <rect x="532" y="0" width="240" height="56" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.3"/>
+      <text x="652" y="19" class="font card-title" fill="#065f46" text-anchor="middle">TMA（张量内存加速器）</text>
+      <text x="652" y="35" class="font small" fill="#047857" text-anchor="middle">单线程发起多维张量异步搬运</text>
+      <text x="652" y="49" class="font small" fill="#047857" text-anchor="middle">HBM / L2 ↔ SMEM 与 Tensor Core 重叠</text>
+    </g>
+  </g>
+
+  <!-- Bottom External Interfaces -->
+  <line x1="210" y1="357" x2="210" y2="379" stroke="#7c3aed" stroke-width="1.8" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <rect x="20" y="381" width="380" height="26" rx="6" fill="#f5f3ff" stroke="#c4b5fd"/>
+  <text x="210" y="398" class="font edge" fill="#5b21b6" text-anchor="middle">同 GPC 内相邻 SM（Hopper Cluster · DSMEM 跨 SM 共享内存直连）</text>
+
+  <line x1="630" y1="357" x2="630" y2="379" stroke="#059669" stroke-width="1.8" marker-start="url(#arr-green-rev)" marker-end="url(#arr-green)"/>
+  <rect x="440" y="381" width="380" height="26" rx="6" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="630" y="398" class="font edge" fill="#065f46" text-anchor="middle">片上 Crossbar 互连 → 全芯片共享 L2 Cache / HBM3</text>
+</svg>
