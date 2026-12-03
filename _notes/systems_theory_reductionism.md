@@ -1,6 +1,6 @@
 ---
 layout: post
-title: 计算的边界：系统论与还原论的本质分野
+title: 计算的边界：系统论与还原论的一点思考
 tags: ["Systems Theory"]
 featured: true
 date: 2026-07-02
