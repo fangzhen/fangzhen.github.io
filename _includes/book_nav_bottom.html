@@ -1,7 +1,6 @@
 {% assign book = site.data[page.book] %}
 {% if book %}
   {% assign docs = site[book.collection] %}
-  {% assign index_doc = docs | where: "relative_path", book.index_doc | first %}
 
   {% assign found_current = false %}
   {% assign prev_part = nil %}
@@ -39,30 +38,22 @@
       {% assign next_doc = docs | where: "relative_path", next_chapter.doc | first %}
     {% endif %}
 
-    <nav class="book-pager" aria-label="章节翻页">
-      <div class="book-pager-slot book-pager-prev">
+    {% if prev_doc or next_doc %}
+      <nav class="book-pager" aria-label="章节翻页">
         {% if prev_doc %}
-          <a class="book-pager-link" href="{{ prev_doc.url | relative_url }}">
+          <a class="book-pager-link book-pager-prev" href="{{ prev_doc.url | relative_url }}">
             <span class="book-pager-label">← 上一章 · {{ prev_part.number | escape }} {{ prev_chapter.number | escape }}</span>
             <span class="book-pager-title">{{ prev_chapter.short_title | default: prev_doc.title | escape }}</span>
           </a>
         {% endif %}
-      </div>
 
-      <div class="book-pager-slot book-pager-index">
-        {% if index_doc %}
-          <a class="book-pager-home" href="{{ index_doc.url | relative_url }}">全书目录</a>
-        {% endif %}
-      </div>
-
-      <div class="book-pager-slot book-pager-next">
         {% if next_doc %}
-          <a class="book-pager-link" href="{{ next_doc.url | relative_url }}">
+          <a class="book-pager-link book-pager-next" href="{{ next_doc.url | relative_url }}">
             <span class="book-pager-label">下一章 · {{ next_part.number | escape }} {{ next_chapter.number | escape }} →</span>
             <span class="book-pager-title">{{ next_chapter.short_title | default: next_doc.title | escape }}</span>
           </a>
         {% endif %}
-      </div>
-    </nav>
+      </nav>
+    {% endif %}
   {% endif %}
 {% endif %}

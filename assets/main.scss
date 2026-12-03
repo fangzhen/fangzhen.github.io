@@ -1020,34 +1020,20 @@ pre:has(.language-mermaid) {
 
 .book-pager {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
-  gap: 12px;
+  gap: 16px;
   margin-top: 40px;
   padding-top: 20px;
   border-top: 1px solid $grey-color-light;
 }
 
-.book-pager-slot {
-  display: flex;
-}
-
-.book-pager-index {
-  align-items: center;
-  justify-content: center;
-}
-
-.book-pager-next {
-  justify-content: flex-end;
-  text-align: right;
-}
-
-.book-pager-link,
-.book-pager-home {
+.book-pager-link {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 10px 14px;
+  min-width: 0;
+  padding: 12px 16px;
   border: 1px solid $grey-color-light;
   border-radius: 6px;
   text-decoration: none;
@@ -1060,28 +1046,26 @@ pre:has(.language-mermaid) {
   }
 }
 
-.book-pager-link {
-  width: 100%;
+.book-pager-prev {
+  grid-column: 1;
 }
 
-.book-pager-home {
-  font-size: 13px;
-  font-weight: 600;
-  color: $grey-color-dark;
-  white-space: nowrap;
+.book-pager-next {
+  grid-column: 2;
+  text-align: right;
 }
 
 .book-pager-label {
   font-size: 12px;
   color: $grey-color;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .book-pager-title {
   font-size: 14px;
   font-weight: 600;
   color: $text-color;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 @media screen and (max-width: 600px) {
@@ -1096,9 +1080,12 @@ pre:has(.language-mermaid) {
 
   .book-pager {
     grid-template-columns: 1fr;
+    gap: 10px;
   }
 
+  .book-pager-prev,
   .book-pager-next {
+    grid-column: auto;
     text-align: left;
   }
 }
