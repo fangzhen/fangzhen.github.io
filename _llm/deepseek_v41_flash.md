@@ -10,16 +10,6 @@ invisible: true
 * TOC
 {:toc}
 
-## 系列导读
-
-本系列沿着“输入形成表示，损失训练表示变换”的主线展开：
-
-1. [前馈网络、梯度下降与反向传播]({% link _llm/gradient_descent_and_backpropagation.md %})
-2. [循环网络、序列学习与注意力]({% link _llm/rnn_to_attention.md %})
-3. [Decoder-only Transformer 的计算、训练与生成]({% link _llm/decoder_only_attention.md %})
-4. **本文：DeepSeek-V4.1-Flash 的主干结构与条件记忆**
-5. [DSpark 半自回归草拟与推测解码]({% link _llm/dspark_speculative_decoding.md %})
-
 上一篇建立了共同骨架：**token ID → Embedding → 多层 block → 最终归一化 → LM Head → 下一 token 分布**。本文沿用这条计算链，重点解释几个结构选择：表示怎样沿深度传递、历史怎样组织、每个位置使用哪些参数，以及短 token 模式怎样提供额外信息。
 
 实现对象固定为 **DeepSeek-V4.1-Flash-1017**，文本路径是讨论范围。模型也支持视觉输入，视觉编码器与对齐器不在本文展开。正文用符号、发布参数和小算例解释机制，并在对应章节以折叠块提供完整层表、哈希实现及约束推导，版本信息见文末。下文以实数运算描述结构关系，省略量化、并行切分和缓存布局；具体数值常数与离散选择另行说明。[1]—[6]

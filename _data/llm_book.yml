@@ -8,7 +8,7 @@ parts:
   - id: foundations
     number: 第一部分
     title: 神经网络基础与模型架构
-    summary: 从前馈网络、反向传播与序列建模出发，推导 Decoder-only Transformer 的计算与生成机制，再深入 DeepSeek-V4.1-Flash 的主干结构与 DSpark 推测解码。
+    summary: 围绕“输入逐层形成表示、最终损失通过梯度训练表示变换”的主线，聚焦文本模型结构与计算机理（预训练、指令微调与后训练仅交代作用定位）：从前馈网络、反向传播与序列建模出发，推导 Decoder-only Transformer，再深入 DeepSeek-V4.1-Flash 主干结构与 DSpark 推测解码。
     chapters:
       - doc: _llm/gradient_descent_and_backpropagation.md
         number: "01"

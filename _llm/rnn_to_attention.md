@@ -10,16 +10,6 @@ invisible: true
 * TOC
 {:toc}
 
-## 系列导读
-
-本系列围绕两条线索展开：**输入逐层变成适合预测的表示，最终损失通过梯度训练这些表示变换。** 文本模型是主要对象；预训练、指令微调和后训练只交代其作用，不展开完整训练配方。
-
-1. [神经网络原理与架构（一）：前馈网络、梯度下降与反向传播]({% link _llm/gradient_descent_and_backpropagation.md %})
-2. [神经网络原理与架构（二）：循环网络、序列学习与注意力]({% link _llm/rnn_to_attention.md %})
-3. [神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成]({% link _llm/decoder_only_attention.md %})
-4. [神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _llm/deepseek_v41_flash.md %})
-5. [神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码]({% link _llm/dspark_speculative_decoding.md %})
-
 ## 一、从固定输入到序列表示
 
 在[前馈网络与反向传播篇]({% link _llm/gradient_descent_and_backpropagation.md %})中，我们把神经网络的训练分为三个环节：**前向传播得到预测，反向传播计算梯度，梯度下降更新参数**。本文沿用这个思路，只是把输入从一个固定维度的向量，换成按顺序到来的序列。

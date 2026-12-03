@@ -10,16 +10,6 @@ invisible: true
 * TOC
 {:toc}
 
-## 系列导读
-
-本系列沿着“输入形成表示，损失训练表示变换”的主线展开：
-
-1. [前馈网络、梯度下降与反向传播]({% link _llm/gradient_descent_and_backpropagation.md %})
-2. [循环网络、序列学习与注意力]({% link _llm/rnn_to_attention.md %})
-3. [Decoder-only Transformer 的计算、训练与生成]({% link _llm/decoder_only_attention.md %})
-4. [DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _llm/deepseek_v41_flash.md %})
-5. **本文：DSpark 半自回归草拟与推测解码**
-
 上一篇确定了主干网络如何从前缀计算下一 token 的条件概率分布。增量生成在得到一个词后，必须将其加入上下文并再次调用主干模型；受限于自回归的因果依赖，模型每一步前向只能串行确认一个 token，在大模型场景下显著受制于访存带宽和串行延迟。
 
 推测解码（Speculative Decoding）通过引入辅助机制突破这一串行瓶颈：先由轻量草拟模型快速提出一段连续候选，再交由大主干在一次前向中并行评分并无偏验证。本文聚焦 DeepSeek-V4.1 采用的 DSpark 体系，沿着“草拟候选、选择验证前缀、恢复目标分布”的一轮计算，分析半自回归网络、置信度调度与训练方法。[1]—[5]
