@@ -332,7 +332,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | `start_load_kv` 触发时机 | `has_sync_kv_loads=True`，在 `pre_forward()` 阻塞完成 | 纯异步步推迟到 `post_forward()` 提交，避开算子发射关键路径 | `pre_forward()` 初始化逐层加载生成器 |
 | 逐层注意力钩子 | 空实现 | 空实现 | 注意力层装饰器（`kv_transfer_utils.py`）在单层算前调 `wait_for_layer_load()`，算后调 `save_kv_layer()` |
-| 计算/I/O 重叠对象 | 依赖极低延迟（如小字节 DMA），无跨步排队 | 请求 A 的整批远程传输与请求 B 的完整模型前向并发重叠 | 同一请求内部第 $k$ 层前向与第 $k+1$ 层加载、第 $k-1$ 层保存逐层重叠 |
+| 计算/I/O 重叠对象 | 依赖极低延迟（如小字节 DMA），无跨步排队 | 请求 A 的整批远程传输与请求 B 的完整模型前向并发重叠 | 同一请求内部第 $$k$$ 层前向与第 $$k+1$$ 层加载、第 $$k-1$$ 层保存逐层重叠 |
 | CUDA Graph 兼容性 | 兼容 `FULL` 整图与 `PIECEWISE` 分段图 | 兼容 `FULL` 整图与 `PIECEWISE` 分段图 | 依赖层间 Python 钩子推进生成器，强制要求 `PIECEWISE` 分段图（`requires_piecewise_for_cudagraph`） |
 | `wait_for_save()` 语义 | 视具体后端而定 | 后端自定义：NIXL 可做主机中转拷贝，Offloading 仅登记下步 DMA 写队列 | 等待当前步逐层写出完成或推进保存生成器 |
 
@@ -466,14 +466,14 @@ NixlPushWorker.get_transfer_results()                                # vllm/dist
 
 ![NIXL 异构 TP 切片映射与增量页展开]({{ '/assets/static/vllm_v1/kv_nixl_tp_mapping.svg' | relative_url }})
 
-以 **4 个 KV Head（$H\_{\mathrm{kv}} = 4$、无头复制、无 CP）的通用 GQA 模型** 为锚点，可以将 NIXL 的地址映射拆解为四个层次：
+以 **4 个 KV Head（$$H_{\mathrm{kv}} = 4$$、无头复制、无 CP）的通用 GQA 模型** 为锚点，可以将 NIXL 的地址映射拆解为四个层次：
 
 1. **异构 TP 切片与汇聚（`compute_tp_mapping()`）**：
-   - **TP 放大（$\mathrm{TP}\_{P} = 2 \to \mathrm{TP}\_{D} = 4$）**：P-Rank 0 持有 KV Head `{0, 1}`，P-Rank 1 持有 `{2, 3}`。每个 D rank 按 `remote_rank` $= \lfloor \mathrm{tp}\_{d} \cdot \mathrm{TP}\_{P} / \mathrm{TP}\_{D} \rfloor$ 选定唯一源 rank，按 `compute_head_offset()` 计算远端块内的头切片偏移（此处 `tp_d % 2`），从 P-Rank 0/1 拉取各自对应的单个 Head；同时 `local_consumers = 2`，P 侧每个源块须收齐 2 份 Notify 才能释放。
-   - **TP 缩小（$\mathrm{TP}\_{P} = 4 \to \mathrm{TP}\_{D} = 2$）**：D-Rank 0 向 P-Rank 0 和 P-Rank 1 并发发起 READ，分别写入本地 split handle 的 `fa_slot 0` 和 `fa_slot 1` 拼回完整 2 个 Head。当 P 端存在复制 KV 头（$\mathrm{TP}\_{P} > H\_{\mathrm{kv}}$）时，D 端通过 `np.unique` 对唯一头去重，每个逻辑头只读一份源 rank，避免重复网络流量。
-   - **独立边界架构**：复制型 MLA 组各 TP rank 持有完整 Latent，跳过按头切分，直接按对等源 rank 传输；MLA 启用 DCP 交错时走 `TransferTopology.dcp_source_ranks()` 与 `dcp_consumer_count()` 单独计算源 rank 与消费者计数；Mamba Conv/SSM 状态组走独立分片路径，在 $\mathrm{TP}\_{D} < \mathrm{TP}\_{P}$ 时读取全部对应子分片且不做去重。
+   - **TP 放大（$$\mathrm{TP}_{P} = 2 \to \mathrm{TP}_{D} = 4$$）**：P-Rank 0 持有 KV Head `{0, 1}`，P-Rank 1 持有 `{2, 3}`。每个 D rank 按 `remote_rank` $$= \lfloor \mathrm{tp}_{d} \cdot \mathrm{TP}_{P} / \mathrm{TP}_{D} \rfloor$$ 选定唯一源 rank，按 `compute_head_offset()` 计算远端块内的头切片偏移（此处 `tp_d % 2`），从 P-Rank 0/1 拉取各自对应的单个 Head；同时 `local_consumers = 2`，P 侧每个源块须收齐 2 份 Notify 才能释放。
+   - **TP 缩小（$$\mathrm{TP}_{P} = 4 \to \mathrm{TP}_{D} = 2$$）**：D-Rank 0 向 P-Rank 0 和 P-Rank 1 并发发起 READ，分别写入本地 split handle 的 `fa_slot 0` 和 `fa_slot 1` 拼回完整 2 个 Head。当 P 端存在复制 KV 头（$$\mathrm{TP}_{P} > H_{\mathrm{kv}}$$）时，D 端通过 `np.unique` 对唯一头去重，每个逻辑头只读一份源 rank，避免重复网络流量。
+   - **独立边界架构**：复制型 MLA 组各 TP rank 持有完整 Latent，跳过按头切分，直接按对等源 rank 传输；MLA 启用 DCP 交错时走 `TransferTopology.dcp_source_ranks()` 与 `dcp_consumer_count()` 单独计算源 rank 与消费者计数；Mamba Conv/SSM 状态组走独立分片路径，在 $$\mathrm{TP}_{D} < \mathrm{TP}_{P}$$ 时读取全部对应子分片且不做去重。
 2. **增量前缀扣除**：当 D 侧本地 `BlockPool` 已缓存部分前缀块时，传输前会跳过已命中的前缀段，仅拉取缺失增量。常规同构/按组路径直接按本地命中块数裁剪源/目的块表；仅在按区域分别维护块表（`block_ids_by_region`）的受限路径下才走 `_apply_prefix_caching_by_region()` 逐区域扣除。
-3. **逻辑块号到 Kernel 物理页展开（`_logical_to_kernel_block_ids()`）**：当调度器使用的逻辑块大小大于注意力 kernel 物理页大小（分割比 $\text{ratio} > 1$）时，每个待传输的物理全局块号 `blk` 展开为 $\text{ratio}$ 个连续 kernel 页 `blk * ratio + {0, ..., ratio - 1}`（如图三中 `blk 12 → k24, k25`）。Mamba/SSM 状态槽维持 1:1 映射，不按 attention ratio 展开。
+3. **逻辑块号到 Kernel 物理页展开（`_logical_to_kernel_block_ids()`）**：当调度器使用的逻辑块大小大于注意力 kernel 物理页大小（分割比 $$\text{ratio} > 1$$）时，每个待传输的物理全局块号 `blk` 展开为 $$\text{ratio}$$ 个连续 kernel 页 `blk * ratio + {0, ..., ratio - 1}`（如图三中 `blk 12 → k24, k25`）。Mamba/SSM 状态槽维持 1:1 映射，不按 attention ratio 展开。
 4. **接收后处理**：若 P 与 D 的块大小不同、布局方向不同（如 `enable_permute_local_kv` 开启 HND↔NHD 转换）或存在异构注意力层，D 侧在字节落地后调用 `post_process_device_kv_on_receive()` 或 `post_process_device_kv_on_receive_heterogeneous_attn()` 完成就地重排，并将尾部未覆盖的子块清零，随后才将请求标记为 `finished_recving`。
 
 ### 4. 源块租约、心跳续期与防泄漏回收
@@ -511,7 +511,7 @@ Scheduler 侧在每步将外部卸载指令拆分为三类作业随元数据下�
 | **`store_jobs`** | `wait_for_save()` 仅将本步新产出的完整块登记入 `_unsubmitted_store_jobs`，错峰推迟至下一步开头再提交至 `_store_handler`（由 CUDA 流事件保证读到计算流已写完的 KV） | **不经 `finished_sending`**；各 Worker 轮询完成后经 `OffloadingWorkerMetadata.aggregate()` 按 job 聚合 `completed_jobs`，所有预期 Worker 均完成后调度侧调用 `complete_store()` 发布 CPU chunk 索引 |
 | **`jobs_to_flush`** | 调度侧检测到即将新分配的 GPU `block_id` 仍处于未完成的 `store_jobs` 读源集合中 | 在 `pre_forward()` 的 `handle_preemptions()` 中强制提交并同步等待对应 `store` DMA event 完成 |
 
-将三类作业放进连续两步（Step $t$ → Step $t+1$）的执行链，即可看到“**错峰提交写回、按需冲刷复用冲突、多卡聚合后发布索引**”的完整闭环。下述各方法与**第二章单步骨架**一一对应：`OffloadingConnectorScheduler` 三个方法落在**第二章 ① `Scheduler.schedule()`** 的外部查询、块表交接与元数据打包阶段；`OffloadingConnectorWorker` 五个方法依次填入**第二章 ②** 的 `pre_forward()`、`start_load_kv()`（含同步加载时落于 `pre_forward`，纯异步步落于 `post_forward`）、`wait_for_save()`、`get_transfer_results()` 与 `build_connector_worker_meta()`；`KVOutputAggregator.aggregate()` 位于**第二章 ② → ③ 之间**的 Executor 汇总层（创建于第一章第 2 节），`update_connector_output()` 落在**第二章 ③ 步骤 4**：
+将三类作业放进连续两步（Step $$t$$ → Step $$t+1$$）的执行链，即可看到“**错峰提交写回、按需冲刷复用冲突、多卡聚合后发布索引**”的完整闭环。下述各方法与**第二章单步骨架**一一对应：`OffloadingConnectorScheduler` 三个方法落在**第二章 ① `Scheduler.schedule()`** 的外部查询、块表交接与元数据打包阶段；`OffloadingConnectorWorker` 五个方法依次填入**第二章 ②** 的 `pre_forward()`、`start_load_kv()`（含同步加载时落于 `pre_forward`，纯异步步落于 `post_forward`）、`wait_for_save()`、`get_transfer_results()` 与 `build_connector_worker_meta()`；`KVOutputAggregator.aggregate()` 位于**第二章 ② → ③ 之间**的 Executor 汇总层（创建于第一章第 2 节），`update_connector_output()` 落在**第二章 ③ 步骤 4**：
 
 ```text
 # Step t：探测命中、执行加载，并在步尾错峰登记写回
@@ -541,11 +541,11 @@ OffloadingConnectorScheduler.update_connector_output()
 1. **全链路同步与异步边界**：整个 Offloading 数据面默认全异步推进——包括三条 handler 上的 `transfer_async()` 提交、`get_finished()` 的 `end_event.query()` 非阻塞轮询，以及二级存储的 `AsyncLookupManager` 探测、Promotion 提升与 Cascade 级联下沉。整个生命周期内**仅有两处会调用 `worker.wait()`（底层 `event.synchronize()`）阻塞主线程**：
    - `handle_preemptions()` 中的 `wait(jobs_to_flush)`：保护即将被新分配覆写的 GPU 源块；
    - `start_kv_transfers()` 中的 `wait(sync_job_ids)`：等待本步走 `_expedited_load_handler` 的同步小命中加载完毕，确保紧随其后的模型前向直接读到完整 KV。
-2. **`store_jobs` 错峰推迟至 Step $t+1$ 提交的机理**：Step $t$ 步尾 `wait_for_save()` 所处的时间点紧贴模型前向结束与 Token 采样结果 GPU→CPU（D2H）回传。若在此刻立刻发射大块 KV 的 GPU→CPU DMA，会与采样回传争抢同一条 PCIe D2H 通道，直接拉长当步出词延迟。`prepare_store_kv()` 仅将任务入队 `_unsubmitted_store_jobs` 而不发射 DMA，延后至 Step $t+1$ 开头的 `handle_preemptions()` 再调用 `submit_store()`，既避开了 Step $t$ 的采样回传关键路径，又使 Step $t$ 的 KV 回写与 Step $t+1$ 的模型前向计算在独立 stream 上并发重叠。数据安全由两道机制共同守住：
+2. **`store_jobs` 错峰推迟至 Step $$t+1$$ 提交的机理**：Step $$t$$ 步尾 `wait_for_save()` 所处的时间点紧贴模型前向结束与 Token 采样结果 GPU→CPU（D2H）回传。若在此刻立刻发射大块 KV 的 GPU→CPU DMA，会与采样回传争抢同一条 PCIe D2H 通道，直接拉长当步出词延迟。`prepare_store_kv()` 仅将任务入队 `_unsubmitted_store_jobs` 而不发射 DMA，延后至 Step $$t+1$$ 开头的 `handle_preemptions()` 再调用 `submit_store()`，既避开了 Step $$t$$ 的采样回传关键路径，又使 Step $$t$$ 的 KV 回写与 Step $$t+1$$ 的模型前向计算在独立 stream 上并发重叠。数据安全由两道机制共同守住：
    - **GPU 侧流依赖（防提前读）**：`transfer_async()` 提交前调用 `stream.wait_stream(current_platform.current_stream())`（仅在设备侧挂接流事件依赖，不阻塞 CPU），同时 GPU→CPU 写方向保持 `CU_MEMCPY_SRC_ACCESS_ORDER_STREAM`（`is_src_access_order_any=False`），严格保证 DMA 仅在计算流写完 KV 后才启动读取；
-   - **冲突屏障（防复用覆盖）**：若 Step $t+1$ 新分配的块号命中仍在排期或搬运中的源块，调度侧将其列入 `jobs_to_flush`，在 `handle_preemptions()` 强制先提交并同步等完 DMA，再进入本步前向。
+   - **冲突屏障（防复用覆盖）**：若 Step $$t+1$$ 新分配的块号命中仍在排期或搬运中的源块，调度侧将其列入 `jobs_to_flush`，在 `handle_preemptions()` 强制先提交并同步等完 DMA，再进入本步前向。
 3. **异步 `load` 跨步推进与小命中同步快路径的权衡**：
-   - **发射时机（H2D 与 D2H 分离）**：与 `store_jobs` 不同，`load_jobs` 属于 CPU→GPU（H2D）方向，不与步尾采样 D2H 回传竞争带宽。纯异步步中，`ActiveKVConnector` 在 Step $t$ 的 `post_forward()` 立刻调用 `start_kv_transfers()` 发射 H2D DMA（若同一步存在同步加载，则随 `pre_forward()` 一并异步入队 `_load_handler`，`wait()` 仅等待 `sync_job_ids`），既避开前向算子发射关键路径，又尽早启动拷贝。同时，`load` 流同样挂接 `stream.wait_stream(compute_stream)` 以避免与前序步骤的物理块清零发生写竞争，且因源端主机内存不受并发 GPU 写入影响，可安全开启 `CU_MEMCPY_SRC_ACCESS_ORDER_ANY` 允许驱动流水化源端读取。
+   - **发射时机（H2D 与 D2H 分离）**：与 `store_jobs` 不同，`load_jobs` 属于 CPU→GPU（H2D）方向，不与步尾采样 D2H 回传竞争带宽。纯异步步中，`ActiveKVConnector` 在 Step $$t$$ 的 `post_forward()` 立刻调用 `start_kv_transfers()` 发射 H2D DMA（若同一步存在同步加载，则随 `pre_forward()` 一并异步入队 `_load_handler`，`wait()` 仅等待 `sync_job_ids`），既避开前向算子发射关键路径，又尽早启动拷贝。同时，`load` 流同样挂接 `stream.wait_stream(compute_stream)` 以避免与前序步骤的物理块清零发生写竞争，且因源端主机内存不受并发 GPU 写入影响，可安全开启 `CU_MEMCPY_SRC_ACCESS_ORDER_ANY` 允许驱动流水化源端读取。
    - **跨步执行与同步快路径的取舍**：在连续批处理下，大上下文 KV 的 CPU→GPU 拷贝耗时可达毫秒级，若在当步同步等待会拖慢同批全部其他活跃请求；将单个异步加载请求置入 `WAITING_FOR_REMOTE_KVS` 跨步完成，可让其他请求照常前向，把 DMA 隐藏在批次计算之中（若遇到二级存储后台探测/Promotion 未就绪或异步调度 `deferred_loads` 栅栏，加载发射亦顺延至后续步）。反之，当命中字节量很小（落在每步每卡 `sync_load_budget_bytes` 预算内且该请求仍至少有 1 个待算 Token）时，DMA 仅需微秒级，跨步排队反而会凭空增加 1–2 个调度步的 TTFT；此时 `_reserve_sync_load()` 将其切入 `_expedited_load_handler` 同步快路径，以微秒级等待换取同一步即刻前向。
 
 对比 NIXL 与 Offloading 保护源块的两种截然不同的工程取舍：NIXL 在跨机 RDMA 读取期间通过 `keep_blocks=True` 与 `finished_sending` 长期锁定请求级源块；而 Offloading 的 GPU→CPU 带宽远高于网络且属于本机异步缓存，因此允许请求先归还 GPU 块给 `BlockPool`，再以细粒度的 `block_id` 冲突追踪 + `jobs_to_flush` 按需屏障避免覆盖，同时以 `completed_jobs` 聚合确保多卡全部写完后才对外暴露主机缓存。
@@ -586,14 +586,14 @@ tier2 -> cpu: 二级命中先异步 Promotion\n(不直接走二级→GPU) {class
 
 ### 5. 规范化页映射（`CanonicalPageMapping`）与跨拓扑共享
 
-为了让不同并行拓扑的实例能共享二级存储中持久化的 KV 文件，`offloading/canonical_mapping.py` 引入了 `CanonicalPageMapping`：它是整个卸载栈中唯一感知 `(TP, DCP, PCP)` 并行参数的模块，通过字节级描述原语 `CopyRun(local_offset, canonical_offset, fragment_size, num_fragments, local_stride, canonical_stride)` 将每个 Worker 的局部页映射到去并行化的**规范页（Canonical Page）**（涵盖该层全部 KV head 与 $B \times \text{DCP} \times \text{PCP}$ 个连续逻辑 Token），下游存储层仅执行字节搬运。
+为了让不同并行拓扑的实例能共享二级存储中持久化的 KV 文件，`offloading/canonical_mapping.py` 引入了 `CanonicalPageMapping`：它是整个卸载栈中唯一感知 `(TP, DCP, PCP)` 并行参数的模块，通过字节级描述原语 `CopyRun(local_offset, canonical_offset, fragment_size, num_fragments, local_stride, canonical_stride)` 将每个 Worker 的局部页映射到去并行化的**规范页（Canonical Page）**（涵盖该层全部 KV head 与 $$B \times \text{DCP} \times \text{PCP}$$ 个连续逻辑 Token），下游存储层仅执行字节搬运。
 
 ![Offloading 规范化页映射 CanonicalPageMapping]({{ '/assets/static/vllm_v1/kv_offload_canonical_page.svg' | relative_url }})
 
 结合上图纯 MLA 示例（写方 `TP=2, DCP=2, interleave=2, block_size=4` 与同模型读方 `TP=2, DCP=1, block_size=8`，双方覆盖相同的 8 Token 逻辑块与兼容页几何），其核心机制包含四项要点：
 
 1. **字节坐标规约与合并**：`_interleave_cp_tokens()` 按 `interleave` 步幅把各 DCP rank 交错持有的局部字节行放回连续规范位置，再由 `_coalesce_runs()` 合并相邻片段（单 rank 连续读取如读方实例 B 可合并为 1 条整页 `CopyRun`）。图中的 `T0–T7` 仅用于直观示意逻辑位置，实际 `CopyRun` 全程按字节偏移与字节步幅执行。
-2. **多副本写方选举**：当多个 TP rank 持有相同的规范页副本（如 MLA 且 $\text{TP} > \text{DCP}$，或复制 GQA 头）时，通过 `num_writers` 与 `writer_index` 按 `block_id % num_writers` 轮询选出唯一写方，将写带宽分摊到各 rank 且消除重复写入。
+2. **多副本写方选举**：当多个 TP rank 持有相同的规范页副本（如 MLA 且 $$\text{TP} > \text{DCP}$$，或复制 GQA 头）时，通过 `num_writers` 与 `writer_index` 按 `block_id % num_writers` 轮询选出唯一写方，将写带宽分摊到各 rank 且消除重复写入。
 3. **启动期严格校验与 Fail-Closed 降级**：注册显存时，`_verify_tiling()` 对每一层执行双重精确划分断言——每个 rank 的 `CopyRun` 须无重叠无遗漏覆盖 `[0, local_page_size)`，且对任意 `block_id` 选出的写方集合须精确铺满 `[0, canonical_page_size)`。对于逐 token-head 量化、Mamba/SSM 或未识别布局，`_opaque_fallback_mapping()` 采取 Fail-Closed 降级，按 `canonical_offset = rank * page_size` 独立拼接并标记 `parallelism_agnostic=False`，安全退回同拓扑复用。
 4. **基线 `0c81a0371` 的跨实例复用前提**：共享规范页要求两侧不仅具备相同的 `canonical_format_id`（`v1-nhd` 或 `v1-hnd`），还必须匹配模型名称、dtype、`tokens_per_hash`、`kv_cache_groups` 定义以及兼容的页几何。此外，在固定基线 `0c81a0371` 中，`CanonicalPageMapping` 已支持推导出 `DCP/PCP > 1` 的去交错字节映射，但 `FileMapper` 的跨并行拓扑命名空间放开条件 `is_parallelism_agnostic` 目前仍要求 `DCP = PCP = 1` 且 `world_size == tp_size`（即面向异构 TP 的 GQA/MLA 共享；启用 CP 时 `parallelism_agnostic=False`，命名空间仍保留并行参数以保证隔离）。
 

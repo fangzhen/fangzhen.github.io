@@ -42,7 +42,7 @@ featured: false
 进入单个 **SM** 内部，算力资源被对称切分为 4 个 **Sub-core（Processing Block）**。每个 Sub-core 拥有独立的 **Warp Scheduler**（线程束调度器）、指令发射单元、**Register File（寄存器堆）**，以及多条专用执行流水线；4 个 Sub-core 共享同一块可动态切分的 **L1 Cache / Shared Memory** 与异步搬运引擎：
 
 - **Tensor Core**：执行低精度矩阵乘加（MMA / WGMMA）的专用硬件单元，承载 LLM 推理中 GEMM 与 Attention 的绝大部分算力。一个算子能否逼近标称 TFLOPS，首要取决于计算是否命中 Tensor Core 流水线。
-- **CUDA Core（FP32 / INT32）与 SFU（Special Function Unit）**：负责标量浮点、整数地址计算、逐元素运算（残差加、RoPE、RMSNorm）以及指数、倒数、开方等超越函数（如 Softmax 中的 $\exp$ 与激活函数）。
+- **CUDA Core（FP32 / INT32）与 SFU（Special Function Unit）**：负责标量浮点、整数地址计算、逐元素运算（残差加、RoPE、RMSNorm）以及指数、倒数、开方等超越函数（如 Softmax 中的 $$\exp$$ 与激活函数）。
 - **LD/ST 与 TMA**：负责地址翻译、缓存访问以及 Hopper 引入的张量内存加速器（Tensor Memory Accelerator，TMA）——后者支持单线程发起多维张量块在 HBM/L2 与 Shared Memory 间的异步搬运，释放普通线程的地址计算压力。
 
 ![单个 SM 内部微架构（以 Hopper H100 为例）]({{ '/assets/static/gpu_profiling/gpu_sm_architecture.svg' | relative_url }})
@@ -52,7 +52,7 @@ featured: false
 | 存储层级 | 物理位置与共享范围 | 典型容量（H100 参考） | 带宽数量级 | 访问延迟数量级 | 推理中的典型数据角色 |
 | --- | --- | --- | --- | --- | --- |
 | **Register File** | SM 内各 Sub-core 私有，线程独占 | 256 KB / SM（全卡 ~33 MB） | 极高（单周期级，全卡百 TB/s 级） | ~1 周期 | 矩阵乘累加器、当前计算的局部 Tile |
-| **Shared Memory / L1 Cache** | 单 SM 内所有线程块共享（容量可动态切分） | 256 KB / SM（全卡 ~33 MB） | 极高（全卡数十 TB/s 级） | ~20–30 周期 | FlashAttention 的 $Q/K/V$ 分块、GEMM Shared Tile、Block 内归约缓冲 |
+| **Shared Memory / L1 Cache** | 单 SM 内所有线程块共享（容量可动态切分） | 256 KB / SM（全卡 ~33 MB） | 极高（全卡数十 TB/s 级） | ~20–30 周期 | FlashAttention 的 $$Q/K/V$$ 分块、GEMM Shared Tile、Block 内归约缓冲 |
 | **L2 Cache** | 全卡所有 SM 共享（一致性汇聚点） | 50 MB | ~10–12 TB/s | ~200 周期 | 热点小权重、跨 Block 复用激活、高频 KV 块与小包通信数据 |
 | **HBM（Global Memory）** | 片外显存堆栈，全卡共享 | 80 GB | ~3.35 TB/s | ~400–600 周期 | 模型权重、全量 KV Cache、大尺寸中间激活张量 |
 | **NVLink / NVSwitch** | 节点内多卡直连网络 | — | 900 GB/s（双向，H100 NVLink 4） | 微秒级 | 张量并行 AllReduce、节点内 MoE All-to-All |
@@ -146,7 +146,7 @@ GPU 依赖 CPU（Host）发起全部计算与数据搬运任务，两者通过**
 针对小算子密集执行的瓶颈，现代推理引擎广泛采用两种互补机制——**CUDA Graph** 与 **算子融合（Kernel Fusion）**：
 
 - **CUDA Graph（计算图重放）**：保持原有各 Kernel 的实现不变，在预热阶段按若干典型 Batch Size 录制整段前向计算拓扑（包含全部 Kernel 节点、依赖边及预分配的静态显存地址）；运行期将本步输入拷入固定缓冲后，仅通过一次 `cudaGraphLaunch` 将整张图整体交由 GPU 硬件连续调度。数百次 Python 与驱动发射开销被压缩为单次提交，Decode 阶段的 CPU 侧气泡随之大幅消除。
-- **算子融合（Kernel Fusion）**：将相邻多个独立算子的计算代码改写或编译合并为**单个 Kernel**（例如把 `Residual Add + RMSNorm + FP8 Quant` 合并为一核，或把 FlashAttention 中的 $QK^\top$、Softmax 与 $PV$ 合并为一核）。数据只需从 HBM 读入一次，中间张量全程保留在 SM 内部的 **Register / Shared Memory** 中直接消化，最后写回一次 HBM；在大幅削减显存带宽流量的同时，顺带减少了 Kernel Launch 次数。
+- **算子融合（Kernel Fusion）**：将相邻多个独立算子的计算代码改写或编译合并为**单个 Kernel**（例如把 `Residual Add + RMSNorm + FP8 Quant` 合并为一核，或把 FlashAttention 中的 $$QK^\top$$、Softmax 与 $$PV$$ 合并为一核）。数据只需从 HBM 读入一次，中间张量全程保留在 SM 内部的 **Register / Shared Memory** 中直接消化，最后写回一次 HBM；在大幅削减显存带宽流量的同时，顺带减少了 Kernel Launch 次数。
 
 ![多个独立 Kernel、CUDA Graph 与算子融合的执行对比（CPU 侧 vs GPU 侧）]({{ '/assets/static/gpu_profiling/execution_modes_comparison.svg' | relative_url }})
 
@@ -154,9 +154,9 @@ GPU 依赖 CPU（Host）发起全部计算与数据搬运任务，两者通过**
 
 | 观察视角 | 对比维度 | 多个独立 Kernel（Eager） | CUDA Graph（重放多核） | 算子融合（合并为 1 核） |
 | --- | --- | --- | --- | --- |
-| **CPU 侧** | 分发与驱动发射次数 | $N$ 次独立 Launch，小算子下易成为瓶颈 | 整图仅 1 次 `cudaGraphLaunch` | 仅 1 次 Launch（覆盖 $N$ 个算子） |
+| **CPU 侧** | 分发与驱动发射次数 | $$N$$ 次独立 Launch，小算子下易成为瓶颈 | 整图仅 1 次 `cudaGraphLaunch` | 仅 1 次 Launch（覆盖 $$N$$ 个算子） |
 | **CPU 侧** | 动态形状与控制流灵活性 | 最高，原生支持动态 Shape 与分支 | 依赖静态拓扑与固定显存地址（通常按档位预录多张图） | 支持动态 Shape，需手写 CUDA/Triton 或借助编译器生成 |
-| **GPU 侧** | 实际执行的 Kernel 数量 | $N$ 个独立 Kernel | 仍为 **$N$ 个独立 Kernel** | **1 个**融合后的 Kernel |
+| **GPU 侧** | 实际执行的 Kernel 数量 | $$N$$ 个独立 Kernel | 仍为 **$$N$$ 个独立 Kernel** | **1 个**融合后的 Kernel |
 | **GPU 侧** | Kernel 间同步与空隙 | 存在 CPU 发射气泡 + 核间硬件切换 | 消除 CPU 气泡，节点间仍存在 Grid 级硬件栅栏 | 无中间 Grid 级同步，全流程在单次 Grid 调度内完成 |
 | **GPU 侧** | 中间张量存放位置 | 写回 Global Memory（经 L2 落 HBM），下核重读 | 仍经 Global Memory（小张量可命中 L2，大张量落 HBM） | 驻留在 SM 内 **Register / Shared Memory** 直接消费 |
 | **GPU 侧** | 对 Roofline 算术强度的影响 | 算术强度低，HBM 流量最大 | 单个 Kernel 访存量与算术强度基本不变 | 显著降低总 HBM 读写量，**抬高有效算术强度** |
@@ -192,15 +192,15 @@ $$
 T_{\mathrm{step}} = T_{\mathrm{host\_exposed}} + T_{\mathrm{gpu\_exec}} + T_{\mathrm{comm\_exposed}},
 $$
 
-其中 $T_{\mathrm{host\_exposed}}$ 是未能被 GPU 执行隐藏的 CPU 调度、发射与同步开销，$T_{\mathrm{gpu\_exec}}$ 是 GPU 上实际执行计算与访存的时间，$T_{\mathrm{comm\_exposed}}$ 是未能与计算重叠的多卡通信等待时间。
+其中 $$T_{\mathrm{host\_exposed}}$$ 是未能被 GPU 执行隐藏的 CPU 调度、发射与同步开销，$$T_{\mathrm{gpu\_exec}}$$ 是 GPU 上实际执行计算与访存的时间，$$T_{\mathrm{comm\_exposed}}$$ 是未能与计算重叠的多卡通信等待时间。
 
-尽管 Prefill 与 Decode 跑的是同一份模型权重和同一套 Transformer 层结构，它们在硬件眼里却是**两种截然不同的工作负载**。以单层中占比最高的线性投影 $Y = X W$ 为例，设输入激活 $X$ 包含 $B$ 个待处理 Token（隐藏维度 $d_{\mathrm{in}}$），权重矩阵 $W$ 的形状为 $d_{\mathrm{in}} \times d_{\mathrm{out}}$，单参数字节数为 $b_w$（FP16/BF16 时 $b_w = 2$，FP8 时 $b_w = 1$）。忽略偏置项，本次矩阵乘的浮点运算量与需要从 HBM 读取的字节数分别约为：
+尽管 Prefill 与 Decode 跑的是同一份模型权重和同一套 Transformer 层结构，它们在硬件眼里却是**两种截然不同的工作负载**。以单层中占比最高的线性投影 $$Y = X W$$ 为例，设输入激活 $$X$$ 包含 $$B$$ 个待处理 Token（隐藏维度 $$d_{\mathrm{in}}$$），权重矩阵 $$W$$ 的形状为 $$d_{\mathrm{in}} \times d_{\mathrm{out}}$$，单参数字节数为 $$b_w$$（FP16/BF16 时 $$b_w = 2$$，FP8 时 $$b_w = 1$$）。忽略偏置项，本次矩阵乘的浮点运算量与需要从 HBM 读取的字节数分别约为：
 
 $$
 \mathrm{FLOPs} \approx 2 B d_{\mathrm{in}} d_{\mathrm{out}}, \qquad \mathrm{Bytes} \approx b_w d_{\mathrm{in}} d_{\mathrm{out}} + b_a (B d_{\mathrm{in}} + B d_{\mathrm{out}}),
 $$
 
-其中 $b_a$ 为激活张量的单元素字节数。当 Token 数 $B$ 远小于隐藏维度 $d_{\mathrm{in}}, d_{\mathrm{out}}$（典型 LLM 的隐藏维度在 $4096$ 至 $8192$ 以上）时，访存流量几乎完全被权重读取主导，由此得到**算术强度（Arithmetic Intensity，每搬运 1 字节数据所做的浮点运算次数）**：
+其中 $$b_a$$ 为激活张量的单元素字节数。当 Token 数 $$B$$ 远小于隐藏维度 $$d_{\mathrm{in}}, d_{\mathrm{out}}$$（典型 LLM 的隐藏维度在 $$4096$$ 至 $$8192$$ 以上）时，访存流量几乎完全被权重读取主导，由此得到**算术强度（Arithmetic Intensity，每搬运 1 字节数据所做的浮点运算次数）**：
 
 $$
 I = \frac{\mathrm{FLOPs}}{\mathrm{Bytes}} \approx \frac{2 B d_{\mathrm{in}} d_{\mathrm{out}}}{b_w d_{\mathrm{in}} d_{\mathrm{out}}} = \frac{2 B}{b_w}\quad (\mathrm{FLOPs/Byte}).
@@ -208,8 +208,8 @@ $$
 
 这个极简公式直接揭示了两阶段的分野：
 
-- **Prefill 阶段**：单个长 Prompt 或一次 Chunked Prefill 批次包含数百到数千个 Token（$B \sim 512$–$8192$），同一份从 HBM 读出的权重被复用于数千个 Token 的计算，算术强度高达数百至数千 FLOPs/Byte。此时矩阵乘牢牢落在**算力受限（Compute-bound）**区间，Tensor Core 成为决定 TTFT 的核心资源。
-- **Decode 阶段**：每个活跃请求每步仅生成 1 个新 Token，并发 batch size 较小时（例如 $B = 1$–$32$），权重复用率极低，算术强度远低于硬件拐点；与此同时，Attention 算子还需要为每个请求遍历完整的历史 **KV Cache**（长度为 $S$），每处理 1 个查询 Token 就要流式读出整条历史 KV 序列，算术强度基本固定在极低水平（与 $S$ 无关，近似为常数级）。因此 Decode 阶段本质上是**显存带宽受限（Memory-Bandwidth-bound）**与**发射延迟受限（Latency-bound）**的混合体。
+- **Prefill 阶段**：单个长 Prompt 或一次 Chunked Prefill 批次包含数百到数千个 Token（$$B \sim 512$$–$$8192$$），同一份从 HBM 读出的权重被复用于数千个 Token 的计算，算术强度高达数百至数千 FLOPs/Byte。此时矩阵乘牢牢落在**算力受限（Compute-bound）**区间，Tensor Core 成为决定 TTFT 的核心资源。
+- **Decode 阶段**：每个活跃请求每步仅生成 1 个新 Token，并发 batch size 较小时（例如 $$B = 1$$–$$32$$），权重复用率极低，算术强度远低于硬件拐点；与此同时，Attention 算子还需要为每个请求遍历完整的历史 **KV Cache**（长度为 $$S$$），每处理 1 个查询 Token 就要流式读出整条历史 KV 序列，算术强度基本固定在极低水平（与 $$S$$ 无关，近似为常数级）。因此 Decode 阶段本质上是**显存带宽受限（Memory-Bandwidth-bound）**与**发射延迟受限（Latency-bound）**的混合体。
 
 ### 2. Roofline 模型与推理优化的力学解释
 
@@ -219,16 +219,16 @@ $$
 P_{\mathrm{attained}} \le \min\bigl(P_{\mathrm{peak}},\; I \cdot BW_{\mathrm{HBM}}\bigr),
 $$
 
-其中 $P_{\mathrm{peak}}$ 为对应数据精度的硬件计算峰值（FLOPS），$BW_{\mathrm{HBM}}$ 为实测可达的 HBM 显存带宽（Bytes/s），$I$ 为算子的算术强度（FLOPs/Byte）。斜坡段（带宽屋顶）与水平段（算力屋顶）的交点称为**硬件拐点（Ridge Point）**：
+其中 $$P_{\mathrm{peak}}$$ 为对应数据精度的硬件计算峰值（FLOPS），$$BW_{\mathrm{HBM}}$$ 为实测可达的 HBM 显存带宽（Bytes/s），$$I$$ 为算子的算术强度（FLOPs/Byte）。斜坡段（带宽屋顶）与水平段（算力屋顶）的交点称为**硬件拐点（Ridge Point）**：
 
 $$
 I^\ast = \frac{P_{\mathrm{peak}}}{BW_{\mathrm{HBM}}}.
 $$
 
-代入 H100 SXM 的典型规格（FP16 稠密 Tensor Core 峰值约 $989\ \mathrm{TFLOPS}$，HBM3 理论带宽 $3.35\ \mathrm{TB/s}$），可以得到非常直观的数字：
+代入 H100 SXM 的典型规格（FP16 稠密 Tensor Core 峰值约 $$989\ \mathrm{TFLOPS}$$，HBM3 理论带宽 $$3.35\ \mathrm{TB/s}$$），可以得到非常直观的数字：
 
-- **FP16 精度下**：拐点 $I^\ast_{\mathrm{FP16}} \approx 989 / 3.35 \approx 295\ \mathrm{FLOPs/Byte}$。结合前面的线性层近似公式 $I \approx 2B / b_w = B$（$b_w = 2$），这意味着单次线性投影需要至少 **$B \approx 295$ 个有效 Token**，才能跨过拐点，真正把 H100 的 FP16 Tensor Core 算力吃满；在 $B < 295$ 时，无论计算单元多强，算子速度完全受限于 HBM 搬运权重的速度。
-- **FP8 精度下**：Tensor Core 峰值翻倍至约 $1979\ \mathrm{TFLOPS}$，HBM 带宽不变，拐点翻倍至 $I^\ast_{\mathrm{FP8}} \approx 590\ \mathrm{FLOPs/Byte}$；由于权重字节减半（$b_w = 1$），线性层算术强度变为 $2B$，跨过拐点所需的有效 Token 数依然在 $B \approx 295$ 附近——但在拐点左侧的 Decode 访存受限区，FP8 直接将权重搬运体积减半，因而带来接近 2 倍的带宽加速；在拐点右侧的 Prefill 算力受限区，FP8 则利用翻倍的 Tensor Core 峰值获得提速。
+- **FP16 精度下**：拐点 $$I^\ast_{\mathrm{FP16}} \approx 989 / 3.35 \approx 295\ \mathrm{FLOPs/Byte}$$。结合前面的线性层近似公式 $$I \approx 2B / b_w = B$$（$$b_w = 2$$），这意味着单次线性投影需要至少 **$$B \approx 295$$ 个有效 Token**，才能跨过拐点，真正把 H100 的 FP16 Tensor Core 算力吃满；在 $$B < 295$$ 时，无论计算单元多强，算子速度完全受限于 HBM 搬运权重的速度。
+- **FP8 精度下**：Tensor Core 峰值翻倍至约 $$1979\ \mathrm{TFLOPS}$$，HBM 带宽不变，拐点翻倍至 $$I^\ast_{\mathrm{FP8}} \approx 590\ \mathrm{FLOPs/Byte}$$；由于权重字节减半（$$b_w = 1$$），线性层算术强度变为 $$2B$$，跨过拐点所需的有效 Token 数依然在 $$B \approx 295$$ 附近——但在拐点左侧的 Decode 访存受限区，FP8 直接将权重搬运体积减半，因而带来接近 2 倍的带宽加速；在拐点右侧的 Prefill 算力受限区，FP8 则利用翻倍的 Tensor Core 峰值获得提速。
 
 ![Roofline 模型与 LLM 推理优化力学图（以 Hopper H100 SXM 为例）]({{ '/assets/static/gpu_profiling/h100_roofline_model.svg' | relative_url }})
 
@@ -236,12 +236,12 @@ $$
 
 | 推理优化技术 | 在 Roofline / 硬件上的直接作用 | 主要收益阶段 |
 | --- | --- | --- |
-| **Continuous Batching** | 增大单步有效 Token 数 $B$，让线性层在 Roofline 上向右移动，靠近拐点 | 提升 Decode 吞吐（分摊权重访存） |
-| **权重量化（W8A8 / W4A16）** | 降低 $b_w$ 减少权重 HBM 搬运量（访存区直接提速）；配合低精度 Tensor Core 抬高 $P_{\mathrm{peak}}$ | Decode 降延迟，FP8/INT8 亦利好 Prefill |
+| **Continuous Batching** | 增大单步有效 Token 数 $$B$$，让线性层在 Roofline 上向右移动，靠近拐点 | 提升 Decode 吞吐（分摊权重访存） |
+| **权重量化（W8A8 / W4A16）** | 降低 $$b_w$$ 减少权重 HBM 搬运量（访存区直接提速）；配合低精度 Tensor Core 抬高 $$P_{\mathrm{peak}}$$ | Decode 降延迟，FP8/INT8 亦利好 Prefill |
 | **GQA / MLA（注意力架构优化）** | 大幅压缩单个 Token 的 KV Cache 字节数，降低长上下文 Attention 的 HBM 读流量 | 长序列 Decode 吞吐与显存容量 |
 | **算子融合（FlashAttention、Fused Norm/MoE）** | 消除中间结果回写与重读 HBM，抬高复合算子的有效算术强度，同时减少 Launch 次数 | 全阶段降访存、消气泡 |
-| **投机解码（Speculative Decoding）** | 单步并行验证多个草稿 Token，将 Decode 权重读取的复用率从 $1$ 抬高到 $k+1$，把算子沿斜坡向右推 | 小 Batch Decode 显著降 TPOT |
-| **Chunked Prefill（Prefill/Decode 混批）** | 将 Prefill Token 与 Decode Token 拼入同一批次，用 Prefill 的高 $B$ 顺带“搭便车”掩盖 Decode 权重读取 | 平衡 TTFT 与 TPOT，压榨整卡算力 |
+| **投机解码（Speculative Decoding）** | 单步并行验证多个草稿 Token，将 Decode 权重读取的复用率从 $$1$$ 抬高到 $$k+1$$，把算子沿斜坡向右推 | 小 Batch Decode 显著降 TPOT |
+| **Chunked Prefill（Prefill/Decode 混批）** | 将 Prefill Token 与 Decode Token 拼入同一批次，用 Prefill 的高 $$B$$ 顺带“搭便车”掩盖 Decode 权重读取 | 平衡 TTFT 与 TPOT，压榨整卡算力 |
 
 ### 3. 推理系统的四类典型瓶颈画像
 

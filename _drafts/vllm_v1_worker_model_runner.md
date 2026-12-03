@@ -206,7 +206,7 @@ GPUModelRunner.execute_model(scheduler_output, intermediate_tensors)
 
 这条流水线体现出 V2 Runner 的两项核心工程优化：
 
-- **持久槽位与批次索引分离（`idx_mapping`）**：请求 A 一旦登记在 `RequestState` 的第 $k$ 个持久槽位，直到完成或抢占前始终不动；每步 `gather_batch_req_state()` 仅构建一个轻量的整数映射数组 `idx_mapping`，把本批第 $0, 1, \dots$ 个请求指向各自的持久槽位。
+- **持久槽位与批次索引分离（`idx_mapping`）**：请求 A 一旦登记在 `RequestState` 的第 $$k$$ 个持久槽位，直到完成或抢占前始终不动；每步 `gather_batch_req_state()` 仅构建一个轻量的整数映射数组 `idx_mapping`，把本批第 $$0, 1, \dots$$ 个请求指向各自的持久槽位。
 - **图匹配前置到输入构建之前**：在步骤 5 确定 `batch_desc.num_tokens`（含填充尺寸）和 `cg_mode` 后，第二章的 `prepare_inputs()` 才能一次性把真实输入与 padding 槽位写入与该捕获图匹配的静态缓冲区。
 
 #### 数据面块维护机制：差量提交、物理清零与 CoW 拷贝 {#worker-block-ops}
@@ -241,9 +241,9 @@ total_num_scheduled_tokens: 64
 
 | 启动期已捕获候选配置 | 请求 A 首步（1 req、64 Token、含 Prefill） | 匹配结果 |
 | --- | --- | --- |
-| `FULL` 仅限 `uniform_token_count=1`，另有容量 $\ge 64$ 的 `PIECEWISE` 候选 | 每请求长度 64，跳过单步 Decode 整图，命中分段图候选 | `PIECEWISE` |
-| 存在容量 $\ge 64$、允许混合批次形状的 `FULL` 候选 | 满足整图候选全部约束 | `FULL` |
-| 仅捕获单 Token Decode 图，或最大捕获尺寸 $< 64$ | 超出所有已捕获候选范围 | `NONE`（直接执行） |
+| `FULL` 仅限 `uniform_token_count=1`，另有容量 $$\ge 64$$ 的 `PIECEWISE` 候选 | 每请求长度 64，跳过单步 Decode 整图，命中分段图候选 | `PIECEWISE` |
+| 存在容量 $$\ge 64$$、允许混合批次形状的 `FULL` 候选 | 满足整图候选全部约束 | `FULL` |
+| 仅捕获单 Token Decode 图，或最大捕获尺寸 $$< 64$$ | 超出所有已捕获候选范围 | `NONE`（直接执行） |
 
 > **与标准模型的对照**：步骤 1–5 属于 Runner 通用控制面，标准 Llama 与 Flash 执行完全相同的槽位管理、块表提交与图模式派发逻辑；唯一差异在于步骤 2 中 Flash 的 `DeepseekV41ModelState.add_request()` 会额外记录 `replay_start` 等模型专属元信息。
 
@@ -313,8 +313,8 @@ GPUModelRunner.execute_model()（续）
 关于步骤 6–8 有四点底层机制决定运行期正确性：
 
 - **多请求拼接与 Graph padding 隔离**：同一个 `InputBatch` 可无缝拼接 Prefill Chunk 与 Decode 请求（例如 A 的 64 个 Token 拼上 B 在位置 900 的 1 个 Decode Token，则 `query_start_loc=[0, 64, 65]`、`seq_lens=[64, 901]`）。当图尺寸大于真实 Token 数时，补齐位置的 `slot_mapping` 被填为 `PAD_SLOT_ID = -1`，使缓存写入算子直接跳过这些占位行。
-- **滑窗前缀视图屏蔽（`gather_block_tables()`）**：每个 GPU program 负责一对 `(group, batch_row)`，通过 `idx_mapping` 读取持久块表并写入固定地址的批次前向视图 `input_block_tables`。对于具有滑窗保留长度 $R$（即 `sliding_window - 1 + extra_retained_tokens`）的缓存组，给定请求首 query 位置 $p_{\mathrm{first}}$（即 `num_computed_tokens[req_idx]`），内核将前 $\lfloor \max(p_{\mathrm{first}} - R, 0) / B \rfloor$ 个完整逻辑页掩码填充为 `0`（即 `null_block`）。该屏蔽保留绝对列号、仅作用于前向工作视图而不改动持久块表，防止注意力内核跨窗左边界读取已被调度器回收重用的物理块（`cp_size > 1` 时列不再对应连续 Token 区间，禁用该屏蔽）。padding 行及旧 batch 尾行同步清零，实请求仅覆写有效列区间。
-- **通用槽位映射与压缩槽位分层（`compute_slot_mappings()`）**：通用内核直接读取未 gather 的持久块表，按 `query_start_loc` 切分各请求 Token 区间并产出线性槽位 $s = \mathrm{table}[\text{req}, \lfloor p / B \rfloor] \cdot B + (p \bmod B)$。在启用 DCP 切分（并行度 $D$、交错粒度 $I$）的组上，内核计算块内虚拟偏移 $v = p \bmod (B \cdot D)$，仅归属当前 rank（$\lfloor v / I \rfloor \bmod D = \text{rank}$）的 Token 按本地位置 $p_{\text{local}} = \lfloor p / (B \cdot D) \rfloor \cdot B + \lfloor v / (I \cdot D) \rfloor \cdot I + (v \bmod I)$ 写入物理槽位，非本 rank、禁写组与图填充行统一写 `PAD_SLOT_ID = -1`（注意与 `null_block = 0` 概念区分）。需要留意的是，**V2 `BlockTables` 本身不携带 `tokens_per_state` 参数**；压缩层槽位由具体注意力后端（如 MLA 索引器调用 `CompressedSlotMappingKernel`）二次折算：对整数压缩比 $r$ 与页宽 $B_{\text{state}} = B / r$，仅当 $(p + 1) \bmod r = 0$ 且基础槽非 `PAD_SLOT_ID` 时，按 $s_{\text{comp}} = \lfloor p_{\text{local}} / r \rfloor$ 查批次块表得到 $b \cdot B_{\text{state}} + (s_{\text{comp}} \bmod B_{\text{state}})$，其余位置填 `PAD_SLOT_ID`。
+- **滑窗前缀视图屏蔽（`gather_block_tables()`）**：每个 GPU program 负责一对 `(group, batch_row)`，通过 `idx_mapping` 读取持久块表并写入固定地址的批次前向视图 `input_block_tables`。对于具有滑窗保留长度 $$R$$（即 `sliding_window - 1 + extra_retained_tokens`）的缓存组，给定请求首 query 位置 $$p_{\mathrm{first}}$$（即 `num_computed_tokens[req_idx]`），内核将前 $$\lfloor \max(p_{\mathrm{first}} - R, 0) / B \rfloor$$ 个完整逻辑页掩码填充为 `0`（即 `null_block`）。该屏蔽保留绝对列号、仅作用于前向工作视图而不改动持久块表，防止注意力内核跨窗左边界读取已被调度器回收重用的物理块（`cp_size > 1` 时列不再对应连续 Token 区间，禁用该屏蔽）。padding 行及旧 batch 尾行同步清零，实请求仅覆写有效列区间。
+- **通用槽位映射与压缩槽位分层（`compute_slot_mappings()`）**：通用内核直接读取未 gather 的持久块表，按 `query_start_loc` 切分各请求 Token 区间并产出线性槽位 $$s = \mathrm{table}[\text{req}, \lfloor p / B \rfloor] \cdot B + (p \bmod B)$$。在启用 DCP 切分（并行度 $$D$$、交错粒度 $$I$$）的组上，内核计算块内虚拟偏移 $$v = p \bmod (B \cdot D)$$，仅归属当前 rank（$$\lfloor v / I \rfloor \bmod D = \text{rank}$$）的 Token 按本地位置 $$p_{\text{local}} = \lfloor p / (B \cdot D) \rfloor \cdot B + \lfloor v / (I \cdot D) \rfloor \cdot I + (v \bmod I)$$ 写入物理槽位，非本 rank、禁写组与图填充行统一写 `PAD_SLOT_ID = -1`（注意与 `null_block = 0` 概念区分）。需要留意的是，**V2 `BlockTables` 本身不携带 `tokens_per_state` 参数**；压缩层槽位由具体注意力后端（如 MLA 索引器调用 `CompressedSlotMappingKernel`）二次折算：对整数压缩比 $$r$$ 与页宽 $$B_{\text{state}} = B / r$$，仅当 $$(p + 1) \bmod r = 0$$ 且基础槽非 `PAD_SLOT_ID` 时，按 $$s_{\text{comp}} = \lfloor p_{\text{local}} / r \rfloor$$ 查批次块表得到 $$b \cdot B_{\text{state}} + (s_{\text{comp}} \bmod B_{\text{state}})$$，其余位置填 `PAD_SLOT_ID`。
 - **注意力后端（Attention Backend）的三阶段贯通**：启动期决定兼容的内核实现与缓存布局，步骤 8 通过各自的 `MetadataBuilder` 把通用 `CommonAttentionMetadata` 翻译为后端专属元数据，第三章前向时再驱动对应 GPU 内核（如 FlashMLA / FlashInfer）读取这些元数据和已绑定缓存张量完成注意力运算。
 
 ### 3. 实例追踪：Flash 的四组元数据、压缩寻址与 `DeepseekV41ModelState` {#worker-flash-model-state}
@@ -331,7 +331,7 @@ input_batch.seq_lens        = [64]
 input_batch.logits_indices  = [63]          # 指向本步最后一个输入位置
 ```
 
-- **步骤 7（四组批次块表与写入槽位消费）**：承接步骤 2 同步入卡的持久块表，`gather_block_tables()` 将持久槽 `7` 收集至批次行 `0`（供后续注意力内核与压缩器读页），`compute_slot_mappings()` 按各组逻辑块跨度 $B$ 将 `[0, 64)` 编码为本步物理写入槽位（后续跨块推进如 `p=300` 在 `G2` 与 `G0` 的压缩寻址复算见[KV Cache 管理与核心算法篇第一章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#flash-four-groups)）：
+- **步骤 7（四组批次块表与写入槽位消费）**：承接步骤 2 同步入卡的持久块表，`gather_block_tables()` 将持久槽 `7` 收集至批次行 `0`（供后续注意力内核与压缩器读页），`compute_slot_mappings()` 按各组逻辑块跨度 $$B$$ 将 `[0, 64)` 编码为本步物理写入槽位（后续跨块推进如 `p=300` 在 `G2` 与 `G0` 的压缩寻址复算见[KV Cache 管理与核心算法篇第一章]({% link _drafts/vllm_v1_kv_cache_internals.md %}#flash-four-groups)）：
 
 ```text
 input_block_tables[0][0, :2] = [1, 2]             # G0（批行 0 ← 持久槽 7）→ 供 SWA 注意力读历史页
@@ -551,16 +551,16 @@ GPUModelRunner.sample_tokens(grammar_output)                  # vllm/v1/worker/g
 <details markdown="1">
 <summary>采样数学原理与参数过滤顺序补充</summary>
 
-设抽取出的隐藏状态为 $H \in \mathbb{R}^{1 \times d}$，词表投影层 LM Head 权重为 $W \in \mathbb{R}^{V \times d}$（Flash 中 $d=5120, V=129280$），词表分数为 $L = H W^{\mathsf T} \in \mathbb{R}^{1 \times V}$。在温度 $T > 0$ 下，第 $j$ 个候选 Token 对应的概率分布为
+设抽取出的隐藏状态为 $$H \in \mathbb{R}^{1 \times d}$$，词表投影层 LM Head 权重为 $$W \in \mathbb{R}^{V \times d}$$（Flash 中 $$d=5120, V=129280$$），词表分数为 $$L = H W^{\mathsf T} \in \mathbb{R}^{1 \times V}$$。在温度 $$T > 0$$ 下，第 $$j$$ 个候选 Token 对应的概率分布为
 
 $$
 p_j = \frac{\exp(L_j / T)}{\sum_{k=0}^{V-1} \exp(L_k / T)}.
 $$
 
 `Sampler` 对 `logits` 按顺序施加规则：
-1. **语法掩码与惩罚**：结构化输出将非法候选分数设为 $-\infty$，重复惩罚按历史 Token 缩放对应分数；
-2. **温度与概率裁剪**：`temperature=0` 直接取最大分数（贪心）；随机采样按 $T$ 缩放分数，再经 `min_p`、`top_k`（仅保留最高的 $K$ 个候选）与 `top_p`（保留累计概率达到阈值的头部集合，与 `top_k` 共存时在其后继续筛选）屏蔽尾部候选为 $-\infty$；
-3. **Gumbel-max 等价抽样**：对保留集合施加独立标准 Gumbel 噪声 $g_j$ 后取 $\arg\max_j (L_j / T + g_j)$，其选中概率与上述 softmax 分布严格一致。
+1. **语法掩码与惩罚**：结构化输出将非法候选分数设为 $$-\infty$$，重复惩罚按历史 Token 缩放对应分数；
+2. **温度与概率裁剪**：`temperature=0` 直接取最大分数（贪心）；随机采样按 $$T$$ 缩放分数，再经 `min_p`、`top_k`（仅保留最高的 $$K$$ 个候选）与 `top_p`（保留累计概率达到阈值的头部集合，与 `top_k` 共存时在其后继续筛选）屏蔽尾部候选为 $$-\infty$$；
+3. **Gumbel-max 等价抽样**：对保留集合施加独立标准 Gumbel 噪声 $$g_j$$ 后取 $$\arg\max_j (L_j / T + g_j)$$，其选中概率与上述 softmax 分布严格一致。
 
 </details>
 

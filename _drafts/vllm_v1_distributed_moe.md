@@ -17,7 +17,7 @@ featured: false
 在[单引擎分布式并行篇]({% link _drafts/vllm_v1_distributed_single_engine.md %})中，唯一一个 `EngineCore` 做出调度决策，再把同一份 `SchedulerOutput` 广播下发给旗下的所有 Worker 共同执行。然而在部署具备上百个路由专家的大规模稀疏混合专家模型（MoE，例如 DeepSeek-V3 架构）时，Attention 与 MoE 两个子模块对并行维度的需求明显分叉：
 
 - **Attention 与 KV Cache 倾向数据并行（DP）**：若把几十张 GPU 全部放入同一个 TP 组，单卡分得的注意力头数会过少（甚至退化为 KV 头复制），而且每层都需要跨机 AllReduce。将集群拆分为多个独立的 `EngineCore`（DP 副本），每个引擎使用较小的本地 TP 独立维护请求队列与 KV Cache，可以控制单引擎通信域规模并扩展并发吞吐。
-- **MoE 路由专家倾向跨引擎大专家并行（Wide-EP）**：若每个 DP 副本都完整保存全部路由专家权重，单卡显存开销成倍放大，且单副本路由到单个专家的 token 批量偏小。把路由专家分散到跨 $\mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$ 的全部 GPU 上，让多个 DP 引擎共享同一套分布式专家池，既分摊单卡权重显存，又汇聚多副本的 token 提升专家 GEMM 利用率。
+- **MoE 路由专家倾向跨引擎大专家并行（Wide-EP）**：若每个 DP 副本都完整保存全部路由专家权重，单卡显存开销成倍放大，且单副本路由到单个专家的 token 批量偏小。把路由专家分散到跨 $$\mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$$ 的全部 GPU 上，让多个 DP 引擎共享同一套分布式专家池，既分摊单卡权重显存，又汇聚多副本的 token 提升专家 GEMM 利用率。
 
 ![Attention DP × Wide-EP 并行分叉与四卡教学拓扑]({{ '/assets/static/vllm_v1/moe_attn_dp_wide_ep.svg' | relative_url }})
 
@@ -26,8 +26,8 @@ featured: false
 | 机制 | 解决的核心瓶颈 | 核心手段与工程代价 | 对应章节 |
 | --- | --- | --- | --- |
 | **跨 DP 路由与步调锁步** | 多 `EngineCore` 独立调度、忙闲不均导致 MoE 集合通信死锁或形状失配 | `DPCoordinator` Wave 唤醒空闲引擎执行 dummy batch；Worker 每步经 CPU Gloo 交换 `7 × dp_size` 元信息表统一图模式与 Padding | [第一章](#moe-dp-lockstep) |
-| **Wide-EP 与 All-to-All** | 百级路由专家在单副本重复占显存、单卡 GEMM 批量偏小 | 路由专家跨 $N_{\mathrm{EP}} = \mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$ 切分；经 `FusedMoEKernel` 三阶段管线与 AG/RS 或定向 A2A 交换激活 | [第二章第 1 节](#moe-ep-sp) |
-| **MoE SP（序列并行）** | TP 副本持有相同激活进入 Wide-EP，造成 $\mathrm{TP}\times$ 重复路由与跨卡流量 | Attention 末尾改做补齐 + TP `reduce_scatter(dim=0)`，并在连续 SP 层间延迟 `all_gather`，EP 流量降为 $1/\mathrm{TP}$ | [第二章第 2 节](#moe-ep-sp) |
+| **Wide-EP 与 All-to-All** | 百级路由专家在单副本重复占显存、单卡 GEMM 批量偏小 | 路由专家跨 $$N_{\mathrm{EP}} = \mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$$ 切分；经 `FusedMoEKernel` 三阶段管线与 AG/RS 或定向 A2A 交换激活 | [第二章第 1 节](#moe-ep-sp) |
+| **MoE SP（序列并行）** | TP 副本持有相同激活进入 Wide-EP，造成 $$\mathrm{TP}\times$$ 重复路由与跨卡流量 | Attention 末尾改做补齐 + TP `reduce_scatter(dim=0)`，并在连续 SP 层间延迟 `all_gather`，EP 流量降为 $$1/\mathrm{TP}$$ | [第二章第 2 节](#moe-ep-sp) |
 | **DBO（双微批重叠）** | 跨卡 All-to-All 通信串行阻塞计算流，拉长单步时延 | 单步内拆 `U0 / U1` 双微批，靠双线程单发射 + 对端 `recv_hook` / 双流交接掩盖通信耗时 | [第三章第 1 节](#moe-opt-ops) |
 | **EPLB（专家负载均衡）** | 热门专家路由偏斜形成全步长尾木桶，其余 GPU 空等 | 为热门逻辑专家配置冗余物理副本，经滑动窗口重排与独立 `_EPLB` 组后台异步热迁移 | [第三章第 2 节](#moe-opt-ops) |
 | **Elastic EP / 故障容错** | 潮汐流量下的计划内扩缩容与受限数据面通信异常恢复 | `StatelessGroupCoordinator` 托管动态跨 DP 组四阶段切换；`EngineCoreSentinel` 支持原成员集 `retry` 清理恢复 | [第三章第 3 节](#moe-opt-ops) |
@@ -35,7 +35,7 @@ featured: false
 按跨副本耦合程度，vLLM V1 中的多副本与 MoE 部署可分为四类形态：
 
 1. **完全独立部署 / Dense 内置 DP**：普通稠密模型即便开启内置 DP 负载均衡，各引擎在启动期也会调用 `reconfigure_for_independent_dp_rank()` 独立运行，没有跨引擎前向锁步（Coordinator 仅聚合与转发队列统计）；把 MoE 部署为彼此独立的多个服务实例时，各实例同样互不锁步。
-2. **单引擎内 EP（$\mathrm{DP}=1, \mathrm{TP}>1, \mathrm{EP}=\text{True}$）**：属于单 `EngineCore` 范畴，借助 Attention 结束后已存在的完整激活执行本地专家，再经 TP 归约合并，不涉及跨引擎协调。
+2. **单引擎内 EP（$$\mathrm{DP}=1, \mathrm{TP}>1, \mathrm{EP}=\text{True}$$）**：属于单 `EngineCore` 范畴，借助 Attention 结束后已存在的完整激活执行本地专家，再经 TP 归约合并，不涉及跨引擎协调。
 3. **离线 SPMD 多引擎 MoE**：无须常驻 `DPCoordinator` 进程，但多个引擎在前向执行 MoE 层时仍须通过跨 DP 集合通信保持步调一致。
 4. **在线多引擎跨 DP MoE（本文焦点）**：多个 `EngineCore` 各自调度不同的请求、持有独立的 KV Cache，但在进入跨 DP 专家层时必须按一致次序共同参与集合通信。需要注意，在基线 `0c81a0371` 中，内置多引擎 MoE DP 即使将 `enable_expert_parallel` 设为 `False`，仍会跨 DP 维度切分路由专家权重并参与跨引擎同步与通信。
 
@@ -77,7 +77,7 @@ flowchart TB
     EC1 --> DP1W
 ```
 
-为让后续的协调协议、张量切分与优化分支都有具体落点，全文采用一组最小 4 卡拓扑作为教学主例：**$\mathrm{DP}=2, \mathrm{TP}=2, \mathrm{PP}=\mathrm{PCP}=1$**（共 4 个 Worker：DP 0 含 Rank 0、Rank 1，DP 1 含 Rank 2、Rank 3，合并构成 $N_{\mathrm{EP}}=4$ 的专家组）。该拓扑用于推演机制与维度变化，不代表某一特定模型或后端的默认生产配置。
+为让后续的协调协议、张量切分与优化分支都有具体落点，全文采用一组最小 4 卡拓扑作为教学主例：**$$\mathrm{DP}=2, \mathrm{TP}=2, \mathrm{PP}=\mathrm{PCP}=1$$**（共 4 个 Worker：DP 0 含 Rank 0、Rank 1，DP 1 含 Rank 2、Rank 3，合并构成 $$N_{\mathrm{EP}}=4$$ 的专家组）。该拓扑用于推演机制与维度变化，不代表某一特定模型或后端的默认生产配置。
 
 ---
 
@@ -97,7 +97,7 @@ flowchart TB
 | **队列统计上报（`publish_dp_lb_stats`）** | 开启 | 开启（前端按本地范围切片） | 关闭 |
 | **Elastic EP / Fault Tolerance** | 支持 Elastic EP；不支持 FT | 二者均不支持 | 二者均支持 |
 
-在 Internal LB 与 Hybrid LB 下，`DPLBAsyncMPClient.get_core_engine_for_request()` 先处理短路规则（同 `request_id` 的流式会话亲和、显式指定 `data_parallel_rank` 或 late-interaction pooling 路由），随后从轮转起点 `self.eng_start_index` 扫描候选引擎并计算负载分。设 Coordinator 最近推送的第 $i$ 号引擎状态为 `(waiting, running, kv_cache_usage)`，本前端本地记录的在途请求数为 `inflight`，前端并发进程数为 `client_count`：
+在 Internal LB 与 Hybrid LB 下，`DPLBAsyncMPClient.get_core_engine_for_request()` 先处理短路规则（同 `request_id` 的流式会话亲和、显式指定 `data_parallel_rank` 或 late-interaction pooling 路由），随后从轮转起点 `self.eng_start_index` 扫描候选引擎并计算负载分。设 Coordinator 最近推送的第 $$i$$ 号引擎状态为 `(waiting, running, kv_cache_usage)`，本前端本地记录的在途请求数为 `inflight`，前端并发进程数为 `client_count`：
 
 $$
 \text{score}_{\text{base}} = \max\!\left(\text{client\_count} \times \text{inflight},\; \text{waiting} + \text{running}\right)
@@ -108,7 +108,7 @@ $$
 $$
 
 该打分机制包含两项工程考量：
-- **KV 水位拥塞避让**：一旦引擎出现排队（`waiting > 0`）且 KV 使用率高于 $50\%$，惩罚项随使用率线性上升（满载时最高附加 $3 \times \text{waiting}$），引导新请求流向 KV 余量更充裕的引擎。
+- **KV 水位拥塞避让**：一旦引擎出现排队（`waiting > 0`）且 KV 使用率高于 $$50\%$$，惩罚项随使用率线性上升（满载时最高附加 $$3 \times \text{waiting}$$），引导新请求流向 KV 余量更充裕的引擎。
 - **节流快照与本地乐观记账**：Coordinator 在队列统计发生变化时按默认最小间隔 `100ms`（`min_stats_update_interval_ms`）节流发布聚合快照（无变化时回落到 `5s` 刷新一次）。每次选定最低分引擎后，前端立即乐观递增本地缓存的 `waiting` 与 `engine_inflight`；下界 `client_count * inflight` 确保即便下一次周期快照覆盖了本地计数，短时突发流量仍能近似打散。
 
 <details markdown="1">
@@ -116,16 +116,16 @@ $$
 
 设集群有 3 个 DP 引擎（`E0`、`E1`、`E2`），并发前端进程数 `client_count = 2`，最近一次 Coordinator 快照与本地在途计数如下：
 
-| 引擎 | `waiting` | `running` | `kv_cache_usage` | 本地 `inflight` | $\text{score}_{\text{base}}$ | KV 拥塞惩罚 | 总分 `score` |
+| 引擎 | `waiting` | `running` | `kv_cache_usage` | 本地 `inflight` | $$\text{score}_{\text{base}}$$ | KV 拥塞惩罚 | 总分 `score` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **E0**（KV 拥塞） | $4$ | $12$ | $0.80$ | $3$ | $\max(2 \times 3,\; 16) = 16.0$ | $4 \times 6.0 \times (0.80 - 0.50) = 7.2$ | **$23.2$** |
-| **E1**（队列略长但 KV 充裕） | $4$ | $14$ | $0.45$ | $3$ | $\max(2 \times 3,\; 18) = 18.0$ | $0.0$（未超 $0.50$） | **$18.0$（选中）** |
-| **E2**（短时突发涌入） | $0$ | $16$ | $0.75$ | $10$ | $\max(2 \times 10,\; 16) = 20.0$ | $0.0$（`waiting = 0`） | **$20.0$** |
+| **E0**（KV 拥塞） | $$4$$ | $$12$$ | $$0.80$$ | $$3$$ | $$\max(2 \times 3,\; 16) = 16.0$$ | $$4 \times 6.0 \times (0.80 - 0.50) = 7.2$$ | **$$23.2$$** |
+| **E1**（队列略长但 KV 充裕） | $$4$$ | $$14$$ | $$0.45$$ | $$3$$ | $$\max(2 \times 3,\; 18) = 18.0$$ | $$0.0$$（未超 $$0.50$$） | **$$18.0$$（选中）** |
+| **E2**（短时突发涌入） | $$0$$ | $$16$$ | $$0.75$$ | $$10$$ | $$\max(2 \times 10,\; 16) = 20.0$$ | $$0.0$$（`waiting = 0`） | **$$20.0$$** |
 
 结果解读：
-- 虽然 `E0` 的排队与运行总数（$16$）少于 `E1`（$18$），但其 KV 使用率达到 $80\%$ 且已有排队，触发 $+7.2$ 惩罚，总分升至 $23.2$，前端主动避开拥塞引擎；
-- `E2` 在最新快照中虽显示 `waiting = 0`，但本前端已向其发出 $10$ 条在途请求，`client_count * inflight = 20` 及时抬高其基准分，避免在 `100ms` 快照间隔内把突发流量继续压向 `E2`；
-- 最终 `E1` 以最低分 $18.0$ 接单，并立即在前端本地乐观递增其 `waiting` 与 `inflight`。
+- 虽然 `E0` 的排队与运行总数（$$16$$）少于 `E1`（$$18$$），但其 KV 使用率达到 $$80\%$$ 且已有排队，触发 $$+7.2$$ 惩罚，总分升至 $$23.2$$，前端主动避开拥塞引擎；
+- `E2` 在最新快照中虽显示 `waiting = 0`，但本前端已向其发出 $$10$$ 条在途请求，`client_count * inflight = 20` 及时抬高其基准分，避免在 `100ms` 快照间隔内把突发流量继续压向 `E2`；
+- 最终 `E1` 以最低分 $$18.0$$ 接单，并立即在前端本地乐观递增其 `waiting` 与 `inflight`。
 
 </details>
 
@@ -217,7 +217,7 @@ V1 Legacy Runner（`vllm/v1/worker/dp_utils.py::coordinate_batch_across_dp`）�
 
 #### 直观原理
 
-稀疏 MoE 层的每个 token 只激活全部 $E$ 个路由专家中的少数 $k$ 个（例如 $E=256, k=8$）。将完整路由专家分散放置到跨引擎的全部 GPU 上（Wide-EP）后，任意一张卡上产生的 token 很可能选中存放在其他卡上的专家。因此，每层 MoE 的执行天然拆为三步：**Dispatch**（把 token 发送给命中专家所在的 GPU）→ **Expert GEMM**（各卡对自己收到的 token 批量跑本地专家 MLP）→ **Combine**（把各专家算出的结果按路由权重加权合并，传回 token 原本所属的源卡）。
+稀疏 MoE 层的每个 token 只激活全部 $$E$$ 个路由专家中的少数 $$k$$ 个（例如 $$E=256, k=8$$）。将完整路由专家分散放置到跨引擎的全部 GPU 上（Wide-EP）后，任意一张卡上产生的 token 很可能选中存放在其他卡上的专家。因此，每层 MoE 的执行天然拆为三步：**Dispatch**（把 token 发送给命中专家所在的 GPU）→ **Expert GEMM**（各卡对自己收到的 token 批量跑本地专家 MLP）→ **Combine**（把各专家算出的结果按路由权重加权合并，传回 token 原本所属的源卡）。
 
 在跨卡搬运这一步，存在两种截然不同的通信范式，以及两种配合不同 GEMM 内核的激活布局：
 
@@ -228,7 +228,7 @@ V1 Legacy Runner（`vllm/v1/worker/dp_utils.py::coordinate_batch_across_dp`）�
 
 #### 数学原理
 
-**稀疏 MoE 前向与 EP 组规模**：设模型单层包含 $E$ 个路由专家 $\lbrace E_0, \dots, E_{E-1} \rbrace$ 与可选的共享专家 $E_{\mathrm{shared}}$。对隐藏状态 $x \in \mathbb{R}^{H}$，Router 计算门控分数并选出权重最大的 $k$ 个专家集合 $\mathcal{T}_k(x)$，层输出为：
+**稀疏 MoE 前向与 EP 组规模**：设模型单层包含 $$E$$ 个路由专家 $$\lbrace E_0, \dots, E_{E-1} \rbrace$$ 与可选的共享专家 $$E_{\mathrm{shared}}$$。对隐藏状态 $$x \in \mathbb{R}^{H}$$，Router 计算门控分数并选出权重最大的 $$k$$ 个专家集合 $$\mathcal{T}_k(x)$$，层输出为：
 
 $$
 y(x) = \sum_{e \in \mathcal{T}_k(x)} g_e(x)\, E_e(x) + E_{\mathrm{shared}}(x)
@@ -240,17 +240,17 @@ $$
 N_{\mathrm{EP}} = \mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}
 $$
 
-采用专家并行放置时，每张 GPU 仅保存约 $E / N_{\mathrm{EP}}$ 个完整路由专家权重，单卡路由专家显存随 $N_{\mathrm{EP}}$ 线性下降，同时汇聚全部 DP 副本的 token 共同喂给本地专家。
+采用专家并行放置时，每张 GPU 仅保存约 $$E / N_{\mathrm{EP}}$$ 个完整路由专家权重，单卡路由专家显存随 $$N_{\mathrm{EP}}$$ 线性下降，同时汇聚全部 DP 副本的 token 共同喂给本地专家。
 
-**AG/RS 与定向 All-to-All 的单卡通信量对比**：设每个 EP rank 入口处持有 $T_{\mathrm{local}}$ 行不重复的 token（全组总行数 $T_{\mathrm{total}} = N_{\mathrm{EP}} \cdot T_{\mathrm{local}}$），隐藏维为 $H$，单元素字节数为 $b$（例如 BF16 下 $b = 2$）。
+**AG/RS 与定向 All-to-All 的单卡通信量对比**：设每个 EP rank 入口处持有 $$T_{\mathrm{local}}$$ 行不重复的 token（全组总行数 $$T_{\mathrm{total}} = N_{\mathrm{EP}} \cdot T_{\mathrm{local}}$$），隐藏维为 $$H$$，单元素字节数为 $$b$$（例如 BF16 下 $$b = 2$$）。
 
-对于 **AG/RS（`allgather_reducescatter`）**，`AllGather` 使每张卡接收其余 $N_{\mathrm{EP}} - 1$ 张卡的全部 token，`ReduceScatter` 再把同等规模的部分和归约回源卡，单卡双向总流量为：
+对于 **AG/RS（`allgather_reducescatter`）**，`AllGather` 使每张卡接收其余 $$N_{\mathrm{EP}} - 1$$ 张卡的全部 token，`ReduceScatter` 再把同等规模的部分和归约回源卡，单卡双向总流量为：
 
 $$
 V_{\mathrm{AG/RS}} = 2\,\frac{N_{\mathrm{EP}} - 1}{N_{\mathrm{EP}}}\, T_{\mathrm{total}}\, H b = 2(N_{\mathrm{EP}} - 1)\, T_{\mathrm{local}}\, H b
 $$
 
-对于**定向 All-to-All**，每行 token 仅选 $k$ 个路由专家。假设路由在 $N_{\mathrm{EP}}$ 张卡间近似均匀分布，单次选中的专家落在远程 rank 的概率为 $(N_{\mathrm{EP}} - 1) / N_{\mathrm{EP}}$（即便同一 token 的多个选中专家恰好落在同一目标卡，节点/rank 级去重只会进一步减少发送量），因此单卡双向 Dispatch + Combine 期望流量满足上界：
+对于**定向 All-to-All**，每行 token 仅选 $$k$$ 个路由专家。假设路由在 $$N_{\mathrm{EP}}$$ 张卡间近似均匀分布，单次选中的专家落在远程 rank 的概率为 $$(N_{\mathrm{EP}} - 1) / N_{\mathrm{EP}}$$（即便同一 token 的多个选中专家恰好落在同一目标卡，节点/rank 级去重只会进一步减少发送量），因此单卡双向 Dispatch + Combine 期望流量满足上界：
 
 $$
 V_{\mathrm{A2A}} \le 2 k\,\frac{N_{\mathrm{EP}} - 1}{N_{\mathrm{EP}}}\, T_{\mathrm{local}}\, H b
@@ -262,7 +262,7 @@ $$
 \frac{V_{\mathrm{A2A}}}{V_{\mathrm{AG/RS}}} \le \frac{k}{N_{\mathrm{EP}}}
 $$
 
-这一比值揭示了 Wide-EP 后端选型的核心分界线：**当 $k < N_{\mathrm{EP}}$ 时，定向 All-to-All 的跨卡通信量随激活专家数 $k$（而非总卡数 $N_{\mathrm{EP}}$）扩展**。以 DeepSeek-V3（$k = 8$）为例，在 $N_{\mathrm{EP}} = 32$ 或 $64$ 时，定向 A2A 可将理论通信量压低至 AG/RS 的 $1/4$ 乃至 $1/8$；若 Dispatch 阶段叠加 FP8 激活量化（$b_{\mathrm{disp}} = 1$ 字节，Combine 保持 BF16 $b_{\mathrm{comb}} = 2$ 字节），单卡双向总字节数还可再降 $25\%$。相应地，采用 `BatchedExperts` 布局时，每个本地专家需按最坏偏斜预留容量 $C$（通常远大于均值 $k T_{\mathrm{total}} / E$），以换取静态张量形状与低延迟 CUDA Graph 回放。
+这一比值揭示了 Wide-EP 后端选型的核心分界线：**当 $$k < N_{\mathrm{EP}}$$ 时，定向 All-to-All 的跨卡通信量随激活专家数 $$k$$（而非总卡数 $$N_{\mathrm{EP}}$$）扩展**。以 DeepSeek-V3（$$k = 8$$）为例，在 $$N_{\mathrm{EP}} = 32$$ 或 $$64$$ 时，定向 A2A 可将理论通信量压低至 AG/RS 的 $$1/4$$ 乃至 $$1/8$$；若 Dispatch 阶段叠加 FP8 激活量化（$$b_{\mathrm{disp}} = 1$$ 字节，Combine 保持 BF16 $$b_{\mathrm{comb}} = 2$$ 字节），单卡双向总字节数还可再降 $$25\%$$。相应地，采用 `BatchedExperts` 布局时，每个本地专家需按最坏偏斜预留容量 $$C$$（通常远大于均值 $$k T_{\mathrm{total}} / E$$），以换取静态张量形状与低延迟 CUDA Graph 回放。
 
 #### vLLM V1 工程实现
 
@@ -270,8 +270,8 @@ $$
 
 vLLM V1 将并行建组、权重放置与通信器开关拆分为四个独立层次：
 
-- **EP 进程组构建**（`vllm/distributed/parallel_state.py`）：对 MoE 模型，固定 `(ExternalDP, PP)` 后始终构建 `_EP` 进程组，规模为 $N_{\mathrm{EP}} = \mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$，组内线性编号为 `dp_rank * PCP * TP + pcp_rank * TP + tp_rank`。`_EP` 组只定义通信域，不单独决定权重切分方式。
-- **专家放置模式**（`vllm/model_executor/layers/fused_moe/config.py::FusedMoEParallelConfig`）：将 `(DP, PCP, TP)` 展平为 $N = N_{\mathrm{EP}}$ 后，由 `use_ep = enable_expert_parallel and (N > 1)` 决定路由专家放置（Attention 侧的本地 TP 切分保持不变）：`use_ep = False` 时每张卡持有全部路由专家 ID、并将每个专家的中间隐藏维按 $N$ 等分（专家内展平分片）；`use_ep = True` 时按 `expert_map`（默认 `linear` 连续分配，余数专家依次分给前 $E \bmod N$ 个 rank）把完整路由专家分散到各卡，非本地专家记为 `-1`。
+- **EP 进程组构建**（`vllm/distributed/parallel_state.py`）：对 MoE 模型，固定 `(ExternalDP, PP)` 后始终构建 `_EP` 进程组，规模为 $$N_{\mathrm{EP}} = \mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$$，组内线性编号为 `dp_rank * PCP * TP + pcp_rank * TP + tp_rank`。`_EP` 组只定义通信域，不单独决定权重切分方式。
+- **专家放置模式**（`vllm/model_executor/layers/fused_moe/config.py::FusedMoEParallelConfig`）：将 `(DP, PCP, TP)` 展平为 $$N = N_{\mathrm{EP}}$$ 后，由 `use_ep = enable_expert_parallel and (N > 1)` 决定路由专家放置（Attention 侧的本地 TP 切分保持不变）：`use_ep = False` 时每张卡持有全部路由专家 ID、并将每个专家的中间隐藏维按 $$N$$ 等分（专家内展平分片）；`use_ep = True` 时按 `expert_map`（默认 `linear` 连续分配，余数专家依次分给前 $$E \bmod N$$ 个 rank）把完整路由专家分散到各卡，非本地专家记为 `-1`。
 - **全局 All-to-All 通信器初始化**（`ParallelConfig.use_all2all`）：当且仅当满足 `DP > 1 or use_sequence_parallel_moe or (enable_expert_parallel and PCP > 1)` 时，在 `_EP` 组的 `CudaCommunicator` 上实例化 `All2AllManagerBase`。
 - **层内 A2A Prepare/Finalize 启用**（`FusedMoEParallelConfig.use_all2all_kernels`）：要求 `use_ep and (dp_size > 1 or pcp_size > 1 or is_sequence_parallel)`。特例是 `all2all_backend == "passthrough"`，在匹配 FlashInfer MoE-EP megakernel 时有专用自动绑定判定，纯 TP 下也可启用。
 
@@ -279,10 +279,10 @@ vLLM V1 将并行建组、权重放置与通信器开关拆分为四个独立层
 
 | 典型配置 | `use_ep` | `use_all2all` | `use_all2all_kernels` | 专家放置与实际通信行为 |
 | --- | --- | --- | --- | --- |
-| `DP > 1, EP = False` | `False` | `True` | `False` | 每卡存全部路由专家的 $1/N_{\mathrm{EP}}$ 切片；跨 DP 聚合输入激活、本地计算、归约回源 |
+| `DP > 1, EP = False` | `False` | `True` | `False` | 每卡存全部路由专家的 $$1/N_{\mathrm{EP}}$$ 切片；跨 DP 聚合输入激活、本地计算、归约回源 |
 | `TP > 1, DP = PCP = 1, EP = True` | `True` | `False` | `False` | 单引擎内 EP：直接消费 Attention 结束后的全量激活算本地专家，末尾做 TP AllReduce（`passthrough` 除外） |
 | `DP > 1, EP = True`（默认后端） | `True` | `True` | `True` | `AgRsAll2AllManager` 执行变长 `all_gatherv` → 本地筛选计算 → `reduce_scatterv` 回源 |
-| `DP > 1, EP = True`（定向 A2A 后端） | `True` | `True` | `True` | 按 top-$k$ 路由向命中专家所在 rank 定向 `dispatch` / `combine` |
+| `DP > 1, EP = True`（定向 A2A 后端） | `True` | `True` | `True` | 按 top-$$k$$ 路由向命中专家所在 rank 定向 `dispatch` / `combine` |
 
 **2. `FusedMoEKernel` 三阶段模块化管线**
 
@@ -301,7 +301,7 @@ flowchart LR
 
 两项接口契约决定了通信与计算内核能否配对：
 - **激活布局协议（`FusedMoEActivationFormat`）**：`Standard` 为变长二维布局 `[M, H]`，适配 AG/RS 与 DeepEP HT；`BatchedExperts` 为固定容量三维布局 `[E_local, capacity, H]` 加每专家有效计数，适配 DeepEP LL 与 `nixl_ep`。`FusedMoEKernel` 初始化时强制校验两端布局一致。
-- **Top-$k$ 加权归约时机（`TopKWeightAndReduce`）**：解耦为 `NoOP`（专家算子内部已完成加权）、本地显式归约（AG/RS、DeepEP HT 在 combine 前本地加权）与 `Delegate`（将权重交给 combine 通信核在回传聚合阶段融合完成，如 DeepEP LL）。独立 Shared Experts MLP 直接消费源 rank 激活，不经路由专家 dispatch。
+- **Top-$$k$$ 加权归约时机（`TopKWeightAndReduce`）**：解耦为 `NoOP`（专家算子内部已完成加权）、本地显式归约（AG/RS、DeepEP HT 在 combine 前本地加权）与 `Delegate`（将权重交给 combine 通信核在回传聚合阶段融合完成，如 DeepEP LL）。独立 Shared Experts MLP 直接消费源 rank 激活，不经路由专家 dispatch。
 
 **3. 代表性 All-to-All 后端范式与静态选型**
 
@@ -309,7 +309,7 @@ flowchart LR
 
 - **默认非定向全收集：`allgather_reducescatter`**（对应 `AgRsAll2AllManager`；旧配置项 `naive` 与 `pplx` 在校验期统一改写为此后端）：使用变长 `all_gatherv(dim=0)` 与 `reduce_scatterv(dim=0)`。启用 MoE SP 时走 `_EP` 组；非 SP 且 `DP > 1` 时通常走 `_DP` 组（存在 PCP 等特例）。通用性强、支持 CUDA Graph 且不挑互联硬件，在大 EP 规模下易成带宽瓶颈。
 - **`deepep_high_throughput`（高吞吐变长模式）**：采用 `Standard` 变长二维布局，先统计路由分布再仅把 token 发送给命中专家 rank，适合 Prefill 或大批量混合负载；**在基线 `0c81a0371` 中，`DP > 1` 时禁用 CUDA Graph**（`cudagraph_mode` 强制置为 `NONE`）。
-- **`deepep_low_latency`（低延迟固定容量模式）**：采用 `BatchedExperts` 固定容量三维布局，基于低延迟单边原语执行 `low_latency_dispatch`（支持 FP8 压缩传输）与融合 top-$k$ 加权的 `low_latency_combine`，支持受配置约束的 CUDA Graph 路径，适合小批量低延迟 Decode。
+- **`deepep_low_latency`（低延迟固定容量模式）**：采用 `BatchedExperts` 固定容量三维布局，基于低延迟单边原语执行 `low_latency_dispatch`（支持 FP8 压缩传输）与融合 top-$$k$$ 加权的 `low_latency_combine`，支持受配置约束的 CUDA Graph 路径，适合小批量低延迟 Decode。
 - **部署级静态选型**：`deepep_high_throughput` 与 `deepep_low_latency` 为启动期静态配置，不会按单个请求或单个 step 自动切换。在结合 PD 分离部署时，可将 P 池配置为高吞吐后端、D 池配置为低延迟后端作为一种条件性组合方案。
 
 <details markdown="1">
@@ -333,42 +333,42 @@ flowchart LR
 
 #### 直观原理
 
-回到 4 卡教学主例（`DP=2, TP=2, EP=4`）：若关闭 MoE SP，DP 0 内的 Rank 0 与 Rank 1 在 Attention 末尾做完 TP `AllReduce` 后，各自都持有一份完全相同的源激活 `[5, H]`。随后两张卡都作为独立成员进入规模为 4 的 `_EP` 组执行路由和 All-to-All，结果同一份 5 行 token 被 Rank 0 和 Rank 1 各路由、各发送了一遍——Router 计算、跨卡 A2A 流量与专家 GEMM 全部放大了 $\mathrm{TP}$ 倍（参见上方总图下半部分）。
+回到 4 卡教学主例（`DP=2, TP=2, EP=4`）：若关闭 MoE SP，DP 0 内的 Rank 0 与 Rank 1 在 Attention 末尾做完 TP `AllReduce` 后，各自都持有一份完全相同的源激活 `[5, H]`。随后两张卡都作为独立成员进入规模为 4 的 `_EP` 组执行路由和 All-to-All，结果同一份 5 行 token 被 Rank 0 和 Rank 1 各路由、各发送了一遍——Router 计算、跨卡 A2A 流量与专家 GEMM 全部放大了 $$\mathrm{TP}$$ 倍（参见上方总图下半部分）。
 
-MoE SP 的思路非常直接：**在 Attention 末尾把 `AllReduce` 拆成 `ReduceScatter(dim=0)` 与下一层入口的 `AllGather(dim=0)`**。这样 TP 组内的总通信量保持不变，但每张 TP 卡在进入 MoE 之前只拿到互不重叠的 $1/\mathrm{TP}$ token 分片，每个真实 token 仅从唯一的 TP rank 进入 EP 路由，彻底消除了 $\mathrm{TP}$ 倍冗余；并且 `residual` 与下一层的 `input_layernorm` 都可以在分片态直接完成，把 `AllGather` 延迟到真正需要完整序列的下一层 Attention 之前。
+MoE SP 的思路非常直接：**在 Attention 末尾把 `AllReduce` 拆成 `ReduceScatter(dim=0)` 与下一层入口的 `AllGather(dim=0)`**。这样 TP 组内的总通信量保持不变，但每张 TP 卡在进入 MoE 之前只拿到互不重叠的 $$1/\mathrm{TP}$$ token 分片，每个真实 token 仅从唯一的 TP rank 进入 EP 路由，彻底消除了 $$\mathrm{TP}$$ 倍冗余；并且 `residual` 与下一层的 `input_layernorm` 都可以在分片态直接完成，把 `AllGather` 延迟到真正需要完整序列的下一层 Attention 之前。
 
 #### 数学原理
 
-**序列维补齐与本地切片**：设某个 DP 引擎当前步输入 $T$ 行物理 token，本地张量并行度为 $\mathrm{TP}$。为使 `reduce_scatter(dim=0)` 均匀切分到各 TP rank，先将 token 维向上补齐至 $\mathrm{TP}$ 的整数倍：
+**序列维补齐与本地切片**：设某个 DP 引擎当前步输入 $$T$$ 行物理 token，本地张量并行度为 $$\mathrm{TP}$$。为使 `reduce_scatter(dim=0)` 均匀切分到各 TP rank，先将 token 维向上补齐至 $$\mathrm{TP}$$ 的整数倍：
 
 $$
 T_{\mathrm{pad}} = T + \bigl((-T) \bmod \mathrm{TP}\bigr), \qquad T_{\mathrm{sp}} = \frac{T_{\mathrm{pad}}}{\mathrm{TP}}
 $$
 
-**TP 通信等价与 EP 流量缩减**：在 TP 组内，常规 `AllReduce` 对 `[T, H]` 的单卡通信量为 $2\frac{\mathrm{TP}-1}{\mathrm{TP}} T H b$。开启 MoE SP 后，Attention 输出改为 `ReduceScatter`（单卡通信量 $\frac{\mathrm{TP}-1}{\mathrm{TP}} T_{\mathrm{pad}} H b$），下一层 Attention 入口前仅对归一化后的 `hidden_states` 执行 `AllGather`（同样为 $\frac{\mathrm{TP}-1}{\mathrm{TP}} T_{\mathrm{pad}} H b$），二者之和与原 `AllReduce` 持平（仅多出至多 $\mathrm{TP}-1$ 个补齐行），而 `input_layernorm` 与复制到每卡的 `SharedExperts` 的逐 token 计算量降至 $1/\mathrm{TP}$。
+**TP 通信等价与 EP 流量缩减**：在 TP 组内，常规 `AllReduce` 对 `[T, H]` 的单卡通信量为 $$2\frac{\mathrm{TP}-1}{\mathrm{TP}} T H b$$。开启 MoE SP 后，Attention 输出改为 `ReduceScatter`（单卡通信量 $$\frac{\mathrm{TP}-1}{\mathrm{TP}} T_{\mathrm{pad}} H b$$），下一层 Attention 入口前仅对归一化后的 `hidden_states` 执行 `AllGather`（同样为 $$\frac{\mathrm{TP}-1}{\mathrm{TP}} T_{\mathrm{pad}} H b$$），二者之和与原 `AllReduce` 持平（仅多出至多 $$\mathrm{TP}-1$$ 个补齐行），而 `input_layernorm` 与复制到每卡的 `SharedExperts` 的逐 token 计算量降至 $$1/\mathrm{TP}$$。
 
-与此同时，跨 DP 进入 EP 通信的全局 token 行数由无 SP 时的 $\mathrm{TP} \cdot \sum_{d=0}^{\mathrm{DP}-1} T_d$ 降至 $\sum_{d=0}^{\mathrm{DP}-1} T_{\mathrm{pad},d}$，当 $T_d \gg \mathrm{TP}$ 时，Router 计算、EP 跨卡通信与专家 GEMM 均获得约 **$1/\mathrm{TP}$** 的缩减。
+与此同时，跨 DP 进入 EP 通信的全局 token 行数由无 SP 时的 $$\mathrm{TP} \cdot \sum_{d=0}^{\mathrm{DP}-1} T_d$$ 降至 $$\sum_{d=0}^{\mathrm{DP}-1} T_{\mathrm{pad},d}$$，当 $$T_d \gg \mathrm{TP}$$ 时，Router 计算、EP 跨卡通信与专家 GEMM 均获得约 **$$1/\mathrm{TP}$$** 的缩减。
 
 <details markdown="1">
 <summary>算例：四卡教学拓扑下有无 MoE SP 与 A2A / AG-RS 流量定量对比</summary>
 
-沿用四卡教学主例：**$\mathrm{DP}=2, \mathrm{TP}=2, N_{\mathrm{EP}}=4$**，DP 0 输入 $T_0 = 5$ 行、DP 1 输入 $T_1 = 8$ 行（全集群真实 token 合计 $13$ 行），设激活专家数 $k = 2$，隐藏维 $H = 7168$，BF16 精度（$b = 2$ 字节，单行 token 占 $7168 \times 2 = 14\text{ KiB}$），假设路由在 4 张卡间均匀分布（单次命中远程 rank 的概率为 $\frac{4 - 1}{4} = \frac{3}{4}$）。
+沿用四卡教学主例：**$$\mathrm{DP}=2, \mathrm{TP}=2, N_{\mathrm{EP}}=4$$**，DP 0 输入 $$T_0 = 5$$ 行、DP 1 输入 $$T_1 = 8$$ 行（全集群真实 token 合计 $$13$$ 行），设激活专家数 $$k = 2$$，隐藏维 $$H = 7168$$，BF16 精度（$$b = 2$$ 字节，单行 token 占 $$7168 \times 2 = 14\text{ KiB}$$），假设路由在 4 张卡间均匀分布（单次命中远程 rank 的概率为 $$\frac{4 - 1}{4} = \frac{3}{4}$$）。
 
-**方案（a）无 MoE SP + 定向 All-to-All**：DP 0 的两张 TP 卡各自路由全部 $5$ 行（共 $10$ 行），DP 1 两张 TP 卡各自路由全部 $8$ 行（共 $16$ 行），进入 EP 的总行数达 **$26$ 行**（均值 $6.5$ 行/卡）。单卡双向 Dispatch + Combine 期望流量上界为：
+**方案（a）无 MoE SP + 定向 All-to-All**：DP 0 的两张 TP 卡各自路由全部 $$5$$ 行（共 $$10$$ 行），DP 1 两张 TP 卡各自路由全部 $$8$$ 行（共 $$16$$ 行），进入 EP 的总行数达 **$$26$$ 行**（均值 $$6.5$$ 行/卡）。单卡双向 Dispatch + Combine 期望流量上界为：
 
 $$
 2 \times 2 \times 6.5 \times \frac{3}{4} \times 14\text{ KiB} = 273\text{ KiB} \quad (\text{四卡总计 } 1092\text{ KiB})
 $$
 
-**方案（b）开启 MoE SP + 定向 All-to-All**：DP 0 补齐至 $T_{\mathrm{pad},0} = 6$（Rank 0/1 各 $3$ 行），DP 1 无需补齐 $T_{\mathrm{pad},1} = 8$（Rank 2/3 各 $4$ 行），进入 EP 的总行数降至 **$14$ 行**（均值 $3.5$ 行/卡）。单卡双向期望流量上界降至：
+**方案（b）开启 MoE SP + 定向 All-to-All**：DP 0 补齐至 $$T_{\mathrm{pad},0} = 6$$（Rank 0/1 各 $$3$$ 行），DP 1 无需补齐 $$T_{\mathrm{pad},1} = 8$$（Rank 2/3 各 $$4$$ 行），进入 EP 的总行数降至 **$$14$$ 行**（均值 $$3.5$$ 行/卡）。单卡双向期望流量上界降至：
 
 $$
 2 \times 2 \times 3.5 \times \frac{3}{4} \times 14\text{ KiB} = 147\text{ KiB} \quad (\text{四卡总计 } 588\text{ KiB})
 $$
 
-即便在小批量含 1 行补齐开销的情况下，单卡 EP 流量已较方案（a）下降 **$46.2\%$**（大批量时趋近 $50\%$）。
+即便在小批量含 1 行补齐开销的情况下，单卡 EP 流量已较方案（a）下降 **$$46.2\%$$**（大批量时趋近 $$50\%$$）。
 
-**方案（c）开启 MoE SP + AG/RS**：同样为全组 $14$ 行，但每卡在 `all_gatherv` 需接收其余 3 张卡共 $14 - 3.5 = 10.5$ 行，`reduce_scatterv` 同样发送 $10.5$ 行，单卡双向流量为：
+**方案（c）开启 MoE SP + AG/RS**：同样为全组 $$14$$ 行，但每卡在 `all_gatherv` 需接收其余 3 张卡共 $$14 - 3.5 = 10.5$$ 行，`reduce_scatterv` 同样发送 $$10.5$$ 行，单卡双向流量为：
 
 $$
 2 \times 10.5 \times 14\text{ KiB} = 294\text{ KiB} \quad (\text{四卡总计 } 1176\text{ KiB})
@@ -378,19 +378,19 @@ $$
 
 | 组合方案 | 进入 EP 总行数 | 单卡双向期望流量 | 四卡总流量 | 相对方案（a）变化 |
 | --- | --- | --- | --- | --- |
-| （a）无 MoE SP + 定向 A2A | $26$ | $273\text{ KiB}$ | $1092\text{ KiB}$ | 基准 |
-| （b）开启 MoE SP + 定向 A2A | $14$ | **$147\text{ KiB}$** | **$588\text{ KiB}$** | **$-46.2\%$** |
-| （c）开启 MoE SP + AG/RS | $14$ | $294\text{ KiB}$ | $1176\text{ KiB}$ | $+7.7\%$（$N_{\mathrm{EP}}$ 更大时急剧恶化） |
+| （a）无 MoE SP + 定向 A2A | $$26$$ | $$273\text{ KiB}$$ | $$1092\text{ KiB}$$ | 基准 |
+| （b）开启 MoE SP + 定向 A2A | $$14$$ | **$$147\text{ KiB}$$** | **$$588\text{ KiB}$$** | **$$-46.2\%$$** |
+| （c）开启 MoE SP + AG/RS | $$14$$ | $$294\text{ KiB}$$ | $$1176\text{ KiB}$$ | $$+7.7\%$$（$$N_{\mathrm{EP}}$$ 更大时急剧恶化） |
 
-在 $N_{\mathrm{EP}} = 4, k = 2$ 下，MoE SP 叠加定向 A2A 相比 AG/RS 节省了一半流量（$k / N_{\mathrm{EP}} = 1/2$）；当集群扩展到 $N_{\mathrm{EP}} = 64, k = 8$ 时，两者的带宽差距将进一步拉大至 $8\times$。
+在 $$N_{\mathrm{EP}} = 4, k = 2$$ 下，MoE SP 叠加定向 A2A 相比 AG/RS 节省了一半流量（$$k / N_{\mathrm{EP}} = 1/2$$）；当集群扩展到 $$N_{\mathrm{EP}} = 64, k = 8$$ 时，两者的带宽差距将进一步拉大至 $$8\times$$。
 
 </details>
 
 #### vLLM V1 工程实现
 
-只要满足 $\mathrm{DP} > 1$、$\mathrm{TP} > 1$、`enable_expert_parallel=True` 且 `all2all_backend` 在白名单内（含默认 `allgather_reducescatter`、`deepep_*`、`flashinfer_nvlink_one_sided`、`mori_*`、`nixl_ep`、`passthrough`），`ParallelConfig.use_sequence_parallel_moe` 即自动开启。
+只要满足 $$\mathrm{DP} > 1$$、$$\mathrm{TP} > 1$$、`enable_expert_parallel=True` 且 `all2all_backend` 在白名单内（含默认 `allgather_reducescatter`、`deepep_*`、`flashinfer_nvlink_one_sided`、`mori_*`、`nixl_ep`、`passthrough`），`ParallelConfig.use_sequence_parallel_moe` 即自动开启。
 
-以 `DeepseekV2DecoderLayer`（直连 SP 路径要求 `PP = 1` 且该层为 MoE 层，`vllm/model_executor/models/deepseek_v2.py`）为例，在**允许跨 DP 保留异构行数的执行路径（例如无 DBO 的 Eager 模式）**下，追踪 **DP 0 进入 Attention 为 $T_0 = 5$ 个物理 token 行、DP 1 为 $T_1 = 8$ 个物理 token 行**（隐藏维 $H$、选 top-$k$ 专家）的张量形状变化（若命中 CUDA Graph 桶或 DBO，步前协商会先对齐各 DP rank 的执行行数）：
+以 `DeepseekV2DecoderLayer`（直连 SP 路径要求 `PP = 1` 且该层为 MoE 层，`vllm/model_executor/models/deepseek_v2.py`）为例，在**允许跨 DP 保留异构行数的执行路径（例如无 DBO 的 Eager 模式）**下，追踪 **DP 0 进入 Attention 为 $$T_0 = 5$$ 个物理 token 行、DP 1 为 $$T_1 = 8$$ 个物理 token 行**（隐藏维 $$H$$、选 top-$$k$$ 专家）的张量形状变化（若命中 CUDA Graph 桶或 DBO，步前协商会先对齐各 DP rank 的执行行数）：
 
 | 执行阶段 | Rank 0 (DP0, TP0) | Rank 1 (DP0, TP1) | Rank 2 (DP1, TP0) | Rank 3 (DP1, TP1) | 关键动作与意义 |
 | --- | --- | --- | --- | --- | --- |
@@ -424,43 +424,43 @@ $$
 
 #### 数学原理
 
-**串行基准耗时**：设单层 MoE 整批执行的四个阶段耗时依次为 $T_{\mathrm{attn}}$（Attention + Router）、$T_{\mathrm{disp}}$（Dispatch）、$T_{\mathrm{gemm}}$（Expert GEMM + Shared MLP）与 $T_{\mathrm{comb}}$（Combine），总计算时间 $T_{\mathrm{comp}} = T_{\mathrm{attn}} + T_{\mathrm{gemm}}$，总通信时间 $T_{\mathrm{comm}} = T_{\mathrm{disp}} + T_{\mathrm{comb}}$。无 DBO 时，单层耗时为四者之和：
+**串行基准耗时**：设单层 MoE 整批执行的四个阶段耗时依次为 $$T_{\mathrm{attn}}$$（Attention + Router）、$$T_{\mathrm{disp}}$$（Dispatch）、$$T_{\mathrm{gemm}}$$（Expert GEMM + Shared MLP）与 $$T_{\mathrm{comb}}$$（Combine），总计算时间 $$T_{\mathrm{comp}} = T_{\mathrm{attn}} + T_{\mathrm{gemm}}$$，总通信时间 $$T_{\mathrm{comm}} = T_{\mathrm{disp}} + T_{\mathrm{comb}}$$。无 DBO 时，单层耗时为四者之和：
 
 $$
 T_{\mathrm{serial}} = T_{\mathrm{attn}} + T_{\mathrm{disp}} + T_{\mathrm{gemm}} + T_{\mathrm{comb}} = T_{\mathrm{comp}} + T_{\mathrm{comm}}
 $$
 
-**双微批关键路径与稳态极限**：将单步拆为两个均衡微批 `U0`、`U1`，记单微批各阶段耗时为 $(t_a, t_d, t_g, t_c)$（忽略小批量核启动折损时近似为整批的一半，即 $t_x \approx T_x / 2$）。沿计算流与通信流交错推进，单层独立执行的关键路径耗时为：
+**双微批关键路径与稳态极限**：将单步拆为两个均衡微批 `U0`、`U1`，记单微批各阶段耗时为 $$(t_a, t_d, t_g, t_c)$$（忽略小批量核启动折损时近似为整批的一半，即 $$t_x \approx T_x / 2$$）。沿计算流与通信流交错推进，单层独立执行的关键路径耗时为：
 
 $$
 T_{\mathrm{DBO},1} = t_a + \max(t_a, t_d) + \max(t_g, t_d) + \max(t_g, t_c) + t_c
 $$
 
-在连续多层 MoE 稳态流水线中，第 $\ell$ 层的 `U1 Combine`（$t_c$）进一步与第 $\ell+1$ 层的 `U0 Attention`（$t_a$）重叠，稳态单层周期降至：
+在连续多层 MoE 稳态流水线中，第 $$\ell$$ 层的 `U1 Combine`（$$t_c$$）进一步与第 $$\ell+1$$ 层的 `U0 Attention`（$$t_a$$）重叠，稳态单层周期降至：
 
 $$
 T_{\mathrm{DBO},\infty} = \max(t_a, t_c) + \max(t_a, t_d) + \max(t_g, t_d) + \max(t_g, t_c) \ge \max(T_{\mathrm{comp}}, T_{\mathrm{comm}})
 $$
 
 该下界说明了两项核心约束：
-- 当计算与通信规模相当时（$T_{\mathrm{comp}} \approx T_{\mathrm{comm}}$），重叠收益最高，理论周期可逼近串行耗时的一半；当任一侧严重主导时，周期受限于 $\max(T_{\mathrm{comp}}, T_{\mathrm{comm}})$。
-- 切分微批会使单次 GEMM 批量减半并引入额外调度与核启动开销 $\delta$，导致 $2 t_g > T_{\mathrm{gemm}}$。只有当隐藏的通信耗时大于切分折损 $\delta$ 时 DBO 才净赚，这就是工程中必须设置最小 token 准入门槛的数学原因。
+- 当计算与通信规模相当时（$$T_{\mathrm{comp}} \approx T_{\mathrm{comm}}$$），重叠收益最高，理论周期可逼近串行耗时的一半；当任一侧严重主导时，周期受限于 $$\max(T_{\mathrm{comp}}, T_{\mathrm{comm}})$$。
+- 切分微批会使单次 GEMM 批量减半并引入额外调度与核启动开销 $$\delta$$，导致 $$2 t_g > T_{\mathrm{gemm}}$$。只有当隐藏的通信耗时大于切分折损 $$\delta$$ 时 DBO 才净赚，这就是工程中必须设置最小 token 准入门槛的数学原因。
 
 <details markdown="1">
 <summary>算例：单层毫秒级时序计算与通信占比敏感度</summary>
 
-沿用上方甘特图的基准参数：整批单层耗时 $T_{\mathrm{attn}} = 1.0\text{ ms}$、$T_{\mathrm{disp}} = 0.8\text{ ms}$、$T_{\mathrm{gemm}} = 1.2\text{ ms}$、$T_{\mathrm{comb}} = 0.8\text{ ms}$，其中 $T_{\mathrm{comp}} = 2.2\text{ ms}$，$T_{\mathrm{comm}} = 1.6\text{ ms}$。
+沿用上方甘特图的基准参数：整批单层耗时 $$T_{\mathrm{attn}} = 1.0\text{ ms}$$、$$T_{\mathrm{disp}} = 0.8\text{ ms}$$、$$T_{\mathrm{gemm}} = 1.2\text{ ms}$$、$$T_{\mathrm{comb}} = 0.8\text{ ms}$$，其中 $$T_{\mathrm{comp}} = 2.2\text{ ms}$$，$$T_{\mathrm{comm}} = 1.6\text{ ms}$$。
 
-- **无 DBO（串行）**：$T_{\mathrm{serial}} = 1.0 + 0.8 + 1.2 + 0.8 = 3.8\text{ ms}$，计算流利用率仅 $2.2 / 3.8 = 57.9\%$。
-- **开启 DBO（等分微批 $t_a = 0.5,\; t_d = 0.4,\; t_g = 0.6,\; t_c = 0.4\text{ ms}$）**：
+- **无 DBO（串行）**：$$T_{\mathrm{serial}} = 1.0 + 0.8 + 1.2 + 0.8 = 3.8\text{ ms}$$，计算流利用率仅 $$2.2 / 3.8 = 57.9\%$$。
+- **开启 DBO（等分微批 $$t_a = 0.5,\; t_d = 0.4,\; t_g = 0.6,\; t_c = 0.4\text{ ms}$$）**：
   - `0.0 → 0.5 ms`：`U0 Attn`；
-  - `0.5 → 1.0 ms`：`U1 Attn`（$0.5$）与 `U0 Disp`（$0.4$）并行，于 $1.0\text{ ms}$ 汇合；
-  - `1.0 → 1.6 ms`：`U0 GEMM`（$0.6$）与 `U1 Disp`（$0.4$）并行，于 $1.6\text{ ms}$ 汇合；
-  - `1.6 → 2.2 ms`：`U1 GEMM`（$0.6$）与 `U0 Comb`（$0.4$）并行，于 $2.2\text{ ms}$ 汇合；
-  - `2.2 → 2.6 ms`：`U1 Comb`（$0.4$）收尾（同时可与下一层 `U0 Attn` 重叠）。
-  - **单层独立耗时**：$2.6\text{ ms}$（较 $3.8\text{ ms}$ 下降 **$31.6\%$**，计算占比升至 $84.6\%$）；
-  - **多层稳态周期**：$2.2\text{ ms}$（较 $3.8\text{ ms}$ 下降 **$42.1\%$**，通信 $1.6\text{ ms}$ 被完全掩盖，系统进入纯计算受限态）。
-- **通信更重场景校验**：若跨机网络变慢使 $T_{\mathrm{disp}} = T_{\mathrm{comb}} = 1.6\text{ ms}$（$t_d = t_c = 0.8\text{ ms}$），串行耗时升至 $5.4\text{ ms}$，而稳态 DBO 周期为 $\max(0.5, 0.8) + \max(0.5, 0.8) + \max(0.6, 0.8) + \max(0.6, 0.8) = 3.2\text{ ms}$（进入纯通信受限态 $T_{\mathrm{comm}} = 3.2\text{ ms}$，仍节省 $40.7\%$）。
+  - `0.5 → 1.0 ms`：`U1 Attn`（$$0.5$$）与 `U0 Disp`（$$0.4$$）并行，于 $$1.0\text{ ms}$$ 汇合；
+  - `1.0 → 1.6 ms`：`U0 GEMM`（$$0.6$$）与 `U1 Disp`（$$0.4$$）并行，于 $$1.6\text{ ms}$$ 汇合；
+  - `1.6 → 2.2 ms`：`U1 GEMM`（$$0.6$$）与 `U0 Comb`（$$0.4$$）并行，于 $$2.2\text{ ms}$$ 汇合；
+  - `2.2 → 2.6 ms`：`U1 Comb`（$$0.4$$）收尾（同时可与下一层 `U0 Attn` 重叠）。
+  - **单层独立耗时**：$$2.6\text{ ms}$$（较 $$3.8\text{ ms}$$ 下降 **$$31.6\%$$**，计算占比升至 $$84.6\%$$）；
+  - **多层稳态周期**：$$2.2\text{ ms}$$（较 $$3.8\text{ ms}$$ 下降 **$$42.1\%$$**，通信 $$1.6\text{ ms}$$ 被完全掩盖，系统进入纯计算受限态）。
+- **通信更重场景校验**：若跨机网络变慢使 $$T_{\mathrm{disp}} = T_{\mathrm{comb}} = 1.6\text{ ms}$$（$$t_d = t_c = 0.8\text{ ms}$$），串行耗时升至 $$5.4\text{ ms}$$，而稳态 DBO 周期为 $$\max(0.5, 0.8) + \max(0.5, 0.8) + \max(0.6, 0.8) + \max(0.6, 0.8) = 3.2\text{ ms}$$（进入纯通信受限态 $$T_{\mathrm{comm}} = 3.2\text{ ms}$$，仍节省 $$40.7\%$$）。
 
 </details>
 
@@ -511,40 +511,40 @@ DBO 的工程定位与约束如下：
 
 #### 数学原理
 
-**长尾木桶效应与副本等价性**：设第 $r$ 张 GPU 持有物理专家槽位集合 $\mathcal{S}_r$，各物理槽位承接的 token 负载为 $\ell_p$。同步执行下，单层专家计算时延由最重单卡（straggler）决定：
+**长尾木桶效应与副本等价性**：设第 $$r$$ 张 GPU 持有物理专家槽位集合 $$\mathcal{S}_r$$，各物理槽位承接的 token 负载为 $$\ell_p$$。同步执行下，单层专家计算时延由最重单卡（straggler）决定：
 
 $$
 L_{\max} = \max_{r \in \lbrace 0,\dots,N_{\mathrm{EP}}-1 \rbrace} L_r, \qquad L_r = \sum_{p \in \mathcal{S}_r} \ell_p
 $$
 
-设模型有 $E_{\mathrm{logic}}$ 个逻辑专家，各逻辑专家在统计窗口内的全局总负载为 $w_e$。额外配置 $E_{\mathrm{redundant}}$ 个冗余物理槽位后，总物理槽位为 $E_{\mathrm{phys}} = E_{\mathrm{logic}} + E_{\mathrm{redundant}}$。为逻辑专家 $e$ 分配 $c_e \ge 1$ 个权重完全相同的物理副本（满足 $\sum_{e=0}^{E_{\mathrm{logic}}-1} c_e = E_{\mathrm{phys}}$），任一副本 $j$ 均满足 $E_e^{(j)}(x) \equiv E_e(x)$，模型数学输出严格不变；若路由阶段把命中逻辑专家 $e$ 的 token 均匀分散到其 $c_e$ 个物理副本，则单副本期望负载降为：
+设模型有 $$E_{\mathrm{logic}}$$ 个逻辑专家，各逻辑专家在统计窗口内的全局总负载为 $$w_e$$。额外配置 $$E_{\mathrm{redundant}}$$ 个冗余物理槽位后，总物理槽位为 $$E_{\mathrm{phys}} = E_{\mathrm{logic}} + E_{\mathrm{redundant}}$$。为逻辑专家 $$e$$ 分配 $$c_e \ge 1$$ 个权重完全相同的物理副本（满足 $$\sum_{e=0}^{E_{\mathrm{logic}}-1} c_e = E_{\mathrm{phys}}$$），任一副本 $$j$$ 均满足 $$E_e^{(j)}(x) \equiv E_e(x)$$，模型数学输出严格不变；若路由阶段把命中逻辑专家 $$e$$ 的 token 均匀分散到其 $$c_e$$ 个物理副本，则单副本期望负载降为：
 
 $$
 \bar{\ell}_e = \frac{w_e}{c_e}
 $$
 
-**贪心副本分配与均衡装箱**：EPLB 重排分为两步。第一步为副本数分配——初始化所有逻辑专家 $c_e = 1$，对剩余的 $E_{\mathrm{redundant}}$ 个冗余槽位逐个执行贪心选择，每次把新副本分给当前单副本负载最高的逻辑专家：
+**贪心副本分配与均衡装箱**：EPLB 重排分为两步。第一步为副本数分配——初始化所有逻辑专家 $$c_e = 1$$，对剩余的 $$E_{\mathrm{redundant}}$$ 个冗余槽位逐个执行贪心选择，每次把新副本分给当前单副本负载最高的逻辑专家：
 
 $$
 e^\ast = \arg\max_{e \in \lbrace 0,\dots,E_{\mathrm{logic}}-1 \rbrace} \frac{w_e}{c_e}, \qquad c_{e^\ast} \leftarrow c_{e^\ast} + 1
 $$
 
-第二步为约束装箱——将展开后的 $E_{\mathrm{phys}}$ 个带权物理副本（负载为 $w_e / c_e$）按降序依次装入当前最轻且未满槽的 GPU（每卡固定 $E_{\mathrm{phys}} / N_{\mathrm{EP}}$ 个槽位），从而逼近理想均值 $\bar{L} = \frac{1}{N_{\mathrm{EP}}} \sum_e w_e$。
+第二步为约束装箱——将展开后的 $$E_{\mathrm{phys}}$$ 个带权物理副本（负载为 $$w_e / c_e$$）按降序依次装入当前最轻且未满槽的 GPU（每卡固定 $$E_{\mathrm{phys}} / N_{\mathrm{EP}}$$ 个槽位），从而逼近理想均值 $$\bar{L} = \frac{1}{N_{\mathrm{EP}}} \sum_e w_e$$。
 
 <details markdown="1">
 <summary>算例：4 卡 6 逻辑专家 + 2 冗余槽的贪心重排演算（峰值 110 → 40）</summary>
 
-沿用上方图示参数：$N_{\mathrm{EP}} = 4$ 张 GPU，$E_{\mathrm{logic}} = 6$ 个逻辑专家 `E0..E5`，窗口内全局负载为 $w = [90, 20, 10, 10, 10, 10]$（总计 $150$，理想单卡均值 $\bar{L} = 37.5$）。
+沿用上方图示参数：$$N_{\mathrm{EP}} = 4$$ 张 GPU，$$E_{\mathrm{logic}} = 6$$ 个逻辑专家 `E0..E5`，窗口内全局负载为 $$w = [90, 20, 10, 10, 10, 10]$$（总计 $$150$$，理想单卡均值 $$\bar{L} = 37.5$$）。
 
 **1. 重排前（无冗余，静态线性放置）**
 
-按 `linear` 映射将 6 个专家分到 4 卡（前 $6 \bmod 4 = 2$ 卡各得 2 个）：GPU 0 得 `E0(90) + E1(20) = 110`，GPU 1 得 `E2(10) + E3(10) = 20`，GPU 2 得 `E4(10) = 10`，GPU 3 得 `E5(10) = 10`。峰值负载 $L_{\max} = 110$，不均衡比 $L_{\max} / \bar{L} = 2.93\times$（即使把 `E0` 单独放在一张卡上，单卡下界仍高达 $90$）。
+按 `linear` 映射将 6 个专家分到 4 卡（前 $$6 \bmod 4 = 2$$ 卡各得 2 个）：GPU 0 得 `E0(90) + E1(20) = 110`，GPU 1 得 `E2(10) + E3(10) = 20`，GPU 2 得 `E4(10) = 10`，GPU 3 得 `E5(10) = 10`。峰值负载 $$L_{\max} = 110$$，不均衡比 $$L_{\max} / \bar{L} = 2.93\times$$（即使把 `E0` 单独放在一张卡上，单卡下界仍高达 $$90$$）。
 
-**2. 开启 EPLB（`num_redundant_experts = 2`，共 $E_{\mathrm{phys}} = 8$ 槽，每卡 2 槽）**
+**2. 开启 EPLB（`num_redundant_experts = 2`，共 $$E_{\mathrm{phys}} = 8$$ 槽，每卡 2 槽）**
 
-- **初始化**：$c = [1, 1, 1, 1, 1, 1]$，当前 $w_e / c_e = [90, 20, 10, 10, 10, 10]$；
-- **冗余槽 1**：最大值为 `E0`（$90 / 1 = 90$），令 $c_0 \leftarrow 2$，更新后 $w_e / c_e = [45, 20, 10, 10, 10, 10]$；
-- **冗余槽 2**：最大值仍为 `E0`（$90 / 2 = 45 > 20$），令 $c_0 \leftarrow 3$，最终副本计数 $c = [3, 1, 1, 1, 1, 1]$，展开得到 8 个物理副本：`E0a(30), E0b(30), E0c(30), E1(20), E2(10), E3(10), E4(10), E5(10)`；
+- **初始化**：$$c = [1, 1, 1, 1, 1, 1]$$，当前 $$w_e / c_e = [90, 20, 10, 10, 10, 10]$$；
+- **冗余槽 1**：最大值为 `E0`（$$90 / 1 = 90$$），令 $$c_0 \leftarrow 2$$，更新后 $$w_e / c_e = [45, 20, 10, 10, 10, 10]$$；
+- **冗余槽 2**：最大值仍为 `E0`（$$90 / 2 = 45 > 20$$），令 $$c_0 \leftarrow 3$$，最终副本计数 $$c = [3, 1, 1, 1, 1, 1]$$，展开得到 8 个物理副本：`E0a(30), E0b(30), E0c(30), E1(20), E2(10), E3(10), E4(10), E5(10)`；
 - **降序均衡装箱（每卡 2 槽）**：
   - GPU 0（槽 0, 1）：`E0a(30) + E2(10) = 40`；
   - GPU 1（槽 2, 3）：`E0b(30) + E3(10) = 40`；
@@ -553,7 +553,7 @@ $$
 
 **3. 结果与映射表**
 
-长尾峰值负载由 **$110 \to 40$**（相对静态线性放置提速 $2.75\times$，相对无冗余理论最优 $90$ 提速 $2.25\times$），不均衡比降至 $40 / 37.5 = 1.07\times$。生成的三张映射表为：
+长尾峰值负载由 **$$110 \to 40$$**（相对静态线性放置提速 $$2.75\times$$，相对无冗余理论最优 $$90$$ 提速 $$2.25\times$$），不均衡比降至 $$40 / 37.5 = 1.07\times$$。生成的三张映射表为：
 - `physical_to_logical_map`：`[0, 2, 0, 3, 0, 4, 1, 5]`；
 - `logical_replica_count`：`[3, 1, 1, 1, 1, 1]`；
 - `logical_to_physical_map`：`E0 → [0, 2, 4]`，`E1 → [6, -1, -1]`，`E2 → [1, -1, -1]`，`E3 → [3, -1, -1]`，`E4 → [5, -1, -1]`，`E5 → [7, -1, -1]`。
@@ -564,7 +564,7 @@ $$
 
 **1. 逻辑专家、物理槽位与三张映射表**
 
-开启 `enable_eplb=True`（要求启用 EP 且 $N_{\mathrm{EP}} > 1$）并设置额外冗余副本数 `num_redundant_experts`（默认 0）后，`EplbState` 为每层 MoE 维护三张映射表：
+开启 `enable_eplb=True`（要求启用 EP 且 $$N_{\mathrm{EP}} > 1$$）并设置额外冗余副本数 `num_redundant_experts`（默认 0）后，`EplbState` 为每层 MoE 维护三张映射表：
 - `physical_to_logical_map`：每个物理槽位当前存放的逻辑专家 ID；
 - `logical_to_physical_map`：每个逻辑专家拥有的物理副本槽位列表（无效项填 `-1`）；
 - `logical_replica_count`：每个逻辑专家的有效副本数。
@@ -573,7 +573,7 @@ $$
 
 **2. 窗口统计、重排算法与独立 `_EPLB` 进程组**
 
-- **滑动窗口与 Dummy Step 同步**：`EplbState.step()` 用环形缓冲统计最近 `window_size`（默认 1000）步的负载，每 `step_interval`（默认 3000，首轮预推进约 $3/4$ 以加快冷启动均衡）步触发重排。面对 DP dummy step，系统清零该步负载防止污染统计，但**依然推进全局步数计数**，保证所有 EP rank 在同一 step 触发重排。
+- **滑动窗口与 Dummy Step 同步**：`EplbState.step()` 用环形缓冲统计最近 `window_size`（默认 1000）步的负载，每 `step_interval`（默认 3000，首轮预推进约 $$3/4$$ 以加快冷启动均衡）步触发重排。面对 DP dummy step，系统清零该步负载防止污染统计，但**依然推进全局步数计数**，保证所有 EP rank 在同一 step 触发重排。
 - **分层与全局重排（`DefaultEplbPolicy.rebalance_experts`）**：先把物理负载归回逻辑专家并跨 rank 汇总得到全局分布；专家组数与 rank 数均整除节点数时采用**分层放置**——先将专家组打包到节点，再在节点内按最大 `load / replica_count` 贪心分配冗余副本并打包到单卡；否则退化为全局放置。可选 `preserve_intragpu_slots` 尽量复用原有卡内槽位以减少搬运。
 - **同步与异步热迁移（默认 `use_async = True`）**：同步模式在主前向路径原地完成全部层权重搬移；默认异步模式由后台工作循环（`async_worker.py::transfer_run_periodically`）在独立 CUDA 流上逐层把新权重搬入 staging buffer，全组确认某层传输就绪后，主线程才原子切换该层权重与映射表（并用 CUDA Event 防止后台覆写正在切换的缓冲区）。
 - **独立 `_EPLB` 进程组与通信分工**：`_EPLB` 与 `_EP` 成员完全一致，但拥有独立的进程组与后端，专门承载后台权重迁移，防止其与主前向每步的 `_EP` 集合通信交错死锁（基线禁止异步 EPLB 显式使用 NCCL/PyNCCL，默认优先 NIXL；Elastic EP 搭配异步 EPLB 强制要求 NIXL）。需要区分的是，并非所有 EPLB 同步都走 `_EPLB`——负载统计全局汇总走 `_EP` 设备组，主线程就绪检查走 `_EP.cpu_group`，后台异步 worker 内部同步走 `_EPLB.cpu_group`。
@@ -611,7 +611,7 @@ flowchart LR
 
 这一过程有四点关键行为边界：
 - **服务暂停与 KV 边界**：切换并非零停顿透明迁移——Pause 阶段会暂停新请求接入并等待全 DP 暂停共识，在途请求按模式被排空或中止。Prepare 阶段的 `SYNC_KV_CACHE_MEMORY_SIZE` 只对齐各 rank 的 KV 块容量上限，不迁移运行中请求的 KV Cache 数据。
-- **扩容与缩容的重排次序相反**：扩容时先切换到新 EP 组，再把路由专家重排到新加入的 rank；**缩容时必须在旧 EP 组内由保留 rank 与退出 rank 共同完成同步重排**（将退出 rank 的目标映射置 `-1`、迁回其独有专家权重），之后保留 rank 才切入新组、退出 rank 销毁退出。因此退出 rank 在缩容完成前必须保持存活，且缩容后的剩余总物理槽位仍须满足 $E_{\mathrm{phys}}^{\mathrm{new}} \ge E_{\mathrm{logic}}$（冗余专家数 $\ge 0$）。
+- **扩容与缩容的重排次序相反**：扩容时先切换到新 EP 组，再把路由专家重排到新加入的 rank；**缩容时必须在旧 EP 组内由保留 rank 与退出 rank 共同完成同步重排**（将退出 rank 的目标映射置 `-1`、迁回其独有专家权重），之后保留 rank 才切入新组、退出 rank 销毁退出。因此退出 rank 在缩容完成前必须保持存活，且缩容后的剩余总物理槽位仍须满足 $$E_{\mathrm{phys}}^{\mathrm{new}} \ge E_{\mathrm{logic}}$$（冗余专家数 $$\ge 0$$）。
 - **内核复用条件**：`can_reuse_fused_moe_kernel` 仅对 `nixl_ep` 返回 `True`，表示该后端在 EP rank 变化时可保留其 `FusedMoEKernel` 与对应图项；其他后端切换后需重热内核或重捕图，也不能把 `nixl_ep` 的内核复用泛化为任意配置组合皆免重捕。
 - **控制面实现差异**：Internal LB 的扩缩容基于 Ray（由 `CoreEngineActorManager` 启停 EngineCore Actor）；External LB 由 `ExternalElasticEPScaleCoordinator` 借助共享 store epoch 推进阶段，扩容时 rank 0 拉起 ZMQ 握手服务接收新 rank 的 `HELLO / READY` 注册。`DPCoordinatorProc` 不参与通信器重建，仅按新 DP 规模更新统计表维度。
 
@@ -633,8 +633,8 @@ flowchart LR
 
 大规模 MoE 分布式并行可以沿三条主线串联理解：
 - **多引擎为何以及怎样同步**：每个 DP `EngineCore` 独立调度请求与管理 KV Cache，External LB 仅剥离请求路由；只要共享跨 DP 专家池，就由 `DPCoordinator` 的 Wave 协议唤醒空闲引擎执行 dummy batch、EngineCore CPU Gloo 组周期性达成完成/暂停共识，再由 Worker 在每步前向入口通过 CPU Gloo 协商一致的执行模式、微批开关与张量行数（图桶与微批按需对齐，无微批 Eager 保留异构行数）。
-- **一个 token 怎样去到专家并回来**：EP 组建立、专家放置（EP vs 展平分片）、全局通信器与层内 Prepare/Finalize 逐层解耦；`FusedMoEKernel(prepare_finalize, experts)` 用 `Standard` / `BatchedExperts` 两种布局协议统一变长与固定容量后端，并在 $k < N_{\mathrm{EP}}$ 时借助定向 All-to-All 压缩跨卡带宽；MoE SP 在 Attention 末尾改做补齐 + `reduce_scatter(dim=0)` 并在连续 SP 层间延迟 `all_gather`，将 EP 路由与通信流量降至 $1/\mathrm{TP}$。
-- **三类按需组合的优化与运维能力**：DBO 在 Worker 单步前向内拆双微批，通过单发射双线程与异步钩子/双流交接争取将周期压缩至 $\max(T_{\mathrm{comp}}, T_{\mathrm{comm}})$；EPLB 用逻辑—物理—副本三张映射表、贪心副本分配与独立 `_EPLB` 进程组热迁移热门专家；Elastic EP 借 `StatelessGroupCoordinator` 实现计划内无须重启进程的扩缩容（扩容先切组再重排、缩容先重排再切组），而 Fault Tolerance 负责受限场景下由外部触发的原成员集 `retry` 恢复。
+- **一个 token 怎样去到专家并回来**：EP 组建立、专家放置（EP vs 展平分片）、全局通信器与层内 Prepare/Finalize 逐层解耦；`FusedMoEKernel(prepare_finalize, experts)` 用 `Standard` / `BatchedExperts` 两种布局协议统一变长与固定容量后端，并在 $$k < N_{\mathrm{EP}}$$ 时借助定向 All-to-All 压缩跨卡带宽；MoE SP 在 Attention 末尾改做补齐 + `reduce_scatter(dim=0)` 并在连续 SP 层间延迟 `all_gather`，将 EP 路由与通信流量降至 $$1/\mathrm{TP}$$。
+- **三类按需组合的优化与运维能力**：DBO 在 Worker 单步前向内拆双微批，通过单发射双线程与异步钩子/双流交接争取将周期压缩至 $$\max(T_{\mathrm{comp}}, T_{\mathrm{comm}})$$；EPLB 用逻辑—物理—副本三张映射表、贪心副本分配与独立 `_EPLB` 进程组热迁移热门专家；Elastic EP 借 `StatelessGroupCoordinator` 实现计划内无须重启进程的扩缩容（扩容先切组再重排、缩容先重排再切组），而 Fault Tolerance 负责受限场景下由外部触发的原成员集 `retry` 恢复。
 
 ### 源码导航
 

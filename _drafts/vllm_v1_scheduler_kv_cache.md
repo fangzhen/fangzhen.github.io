@@ -269,9 +269,9 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 
 | 组 | 借出块数 | 计算依据 | 分配后的块号序列 |
 | --- | --- | --- | --- |
-| `G0` | 2 块 | $\lceil 64 / 32 \rceil = 2$（20 个偶数层 SWA） | `[1, 2]` |
-| `G1` | 2 块 | $\lceil 64 / 32 \rceil = 2$（20 个奇数层 SWA） | `[3, 4]` |
-| `G2` | 1 块 | $\lceil 64 / 256 \rceil = 1$（4 份主 latent + 4 份索引 K 共用块 5） | `[5]` |
+| `G0` | 2 块 | $$\lceil 64 / 32 \rceil = 2$$（20 个偶数层 SWA） | `[1, 2]` |
+| `G1` | 2 块 | $$\lceil 64 / 32 \rceil = 2$$（20 个奇数层 SWA） | `[3, 4]` |
+| `G2` | 1 块 | $$\lceil 64 / 256 \rceil = 1$$（4 份主 latent + 4 份索引 K 共用块 5） | `[5]` |
 | `G3` | 1 块 | 每请求 1 个环形工作块 | `[6]` |
 
 3. **打包下发与回填**：`SchedulerOutput` 通过 `NewRequestData` 携带 `block_ids=([1, 2], [3, 4], [5], [6])`，在顶层记录 `num_scheduled_tokens={"A": 64}` 发往 Worker，随后 `_update_after_schedule()` 将 `A.num_computed_tokens` 推进至 `64`。首步结束时 Prompt 尚未处理完，Worker 侧返回 `sampled_token_ids=[[]]`（详见[Worker 与 ModelRunner 篇第四章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-sampling)），请求 A 留在 `RUNNING` 队列继续推进后续 Chunk。
@@ -280,8 +280,8 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 
 请求 A 在前序末块 `[448, 512)` 执行完后已采样得到首个输出 Token `y0`；假定无在途工作，下一步 Decode 将 `y0` 作为位置 `512` 的输入，计算进度由 `512` 推进至 `513`（并在前向后采样 `y1`）。调度器调用 `allocate_slots(A, 1)` 触发三类组截然不同的块表动作：
 
-- **`G2` 新增 1 块**：$\lceil 512 / 256 \rceil = 2 \to \lceil 513 / 256 \rceil = 3$，跨越原始 Token 边界 512，为全部 8 份源层长历史与索引 K 共同借出第 3 块。
-- **`G0`/`G1` 回收窗口外旧块并续增新块**：前序推进到 `448` 时安全边界 `448 - 128 + 1 = 321` 已将早期逻辑块 `0–9` 归还；本步 `allocate_slots()` 收到已处理边界 `512`，将安全边界推进至 `512 - 128 + 1 = 385`（$\lfloor 385 / 32 \rfloor = 12$），先将刚滑出窗口的逻辑块 `10–11` 归还并改填 `null_block`，再为位置 `512` 借出逻辑块 `16`（逻辑块表共 17 项，仅逻辑块 `12–16` 持有真实物理块）。若存在 GPU 在途工作，安全边界需额外扣除 `num_in_flight_tokens`，推迟回收仍可能被读取的旧窗口页。
+- **`G2` 新增 1 块**：$$\lceil 512 / 256 \rceil = 2 \to \lceil 513 / 256 \rceil = 3$$，跨越原始 Token 边界 512，为全部 8 份源层长历史与索引 K 共同借出第 3 块。
+- **`G0`/`G1` 回收窗口外旧块并续增新块**：前序推进到 `448` 时安全边界 `448 - 128 + 1 = 321` 已将早期逻辑块 `0–9` 归还；本步 `allocate_slots()` 收到已处理边界 `512`，将安全边界推进至 `512 - 128 + 1 = 385`（$$\lfloor 385 / 32 \rfloor = 12$$），先将刚滑出窗口的逻辑块 `10–11` 归还并改填 `null_block`，再为位置 `512` 借出逻辑块 `16`（逻辑块表共 17 项，仅逻辑块 `12–16` 持有真实物理块）。若存在 GPU 在途工作，安全边界需额外扣除 `num_in_flight_tokens`，推迟回收仍可能被读取的旧窗口页。
   - **跨进程增量同步边界**：调度器归还旧块后，`CachedRequestData.new_block_ids` 仅按增量向 Worker 追加本步新增的逻辑块 `16`，不回传整张含 `null_block` 的块表；Worker 侧在 `BlockTables.gather_block_tables()` 中依据各组滑窗保留长度（`SlidingWindowSpec.num_retained_tokens`）与当前 `num_computed_tokens`，于前向工作块表视图中自行将窗口外前缀项屏蔽为 `null_block`（`0`），避免读取已回收重用的物理块（详见[Worker 与 ModelRunner 篇第二章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-inputs)）。
 - **`G3` 块数不变**：请求 A 已持有物理块 6，增量块列表为空。
 
@@ -293,7 +293,7 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 2. **有界重放决策**：若无外部 Connector 恢复滑窗，`Scheduler._mark_prefix_replay()` 设置 `req.replay_start = 8192 - 128 = 8064`，把本步实际需要计算的起点从 `8192` 回退 128 个 Token 至 `8064`。
 3. **混合槽位分配与前向屏蔽**：`allocate_slots()` 锁定 `G2` 的 32 个共享物理块，同时为 `G0`/`G1` 分配覆盖重放区 `[8064, 8192)` 及未命中后缀的滑窗块、为 `G3` 分配 1 个私有工作块。`NewRequestData.replay_start = 8064` 下发至 Worker 后，由 Flash 的 `DeepseekV41ModelState.prepare_attn()` 在重放区将 `G2` 的写入 `slot_mapping` 掩码为 `PAD_SLOT_ID`，在复用长历史的同时重建私有 SWA 与压缩器状态（详见[Worker 与 ModelRunner 篇第二章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-flash-model-state)）。
 
-> **与标准模型的对照**：标准 Llama 仅含 1 个全历史组；切片 A 只借出 $\lceil 64 / B \rceil$ 块；切片 B 仅单调增块、无滑窗旧块淘汰与环形单块；切片 C 命中 `8192` 后直接从 `8192` 继续计算，无需 `replay_start` 回退重放。
+> **与标准模型的对照**：标准 Llama 仅含 1 个全历史组；切片 A 只借出 $$\lceil 64 / B \rceil$$ 块；切片 B 仅单调增块、无滑窗旧块淘汰与环形单块；切片 C 命中 `8192` 后直接从 `8192` 继续计算，无需 `replay_start` 回退重放。
 
 ---
 
@@ -303,12 +303,12 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 
 ### 1. 异步调度与在途进度保护 {#kv-async-scheduling}
 
-为了掩盖 CPU 调度开销，当 `max_concurrent_batches > 1` 时，`EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715–828`）允许 CPU 在 GPU 执行批次 $t$ 的同时提前调度批次 $t+1$，把 `(future, scheduler_output, exec_future)` 压入双端队列，按 FIFO 顺序调用 `future.result()` 消费最早完成的结果并回填给 `Scheduler.update_from_output()`。其中，该 `future` 对应的底层执行结果正是 Worker 侧 `GPUModelRunner.sample_tokens()` 返回的 `AsyncOutput`（在独立 copy stream 上异步搬运采样小张量）：`UniProcExecutor` 在 `AsyncOutputFuture.result()` 内调用 `AsyncOutput.get_output()` 解包出 `ModelRunnerOutput`，`MultiprocExecutor` 则在 Worker 侧 `WorkerProc.enqueue_output()` 先解包再经 RPC 回传（详见[Worker 与 ModelRunner 篇第四章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
+为了掩盖 CPU 调度开销，当 `max_concurrent_batches > 1` 时，`EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715–828`）允许 CPU 在 GPU 执行批次 $$t$$ 的同时提前调度批次 $$t+1$$，把 `(future, scheduler_output, exec_future)` 压入双端队列，按 FIFO 顺序调用 `future.result()` 消费最早完成的结果并回填给 `Scheduler.update_from_output()`。其中，该 `future` 对应的底层执行结果正是 Worker 侧 `GPUModelRunner.sample_tokens()` 返回的 `AsyncOutput`（在独立 copy stream 上异步搬运采样小张量）：`UniProcExecutor` 在 `AsyncOutputFuture.result()` 内调用 `AsyncOutput.get_output()` 解包出 `ModelRunnerOutput`，`MultiprocExecutor` 则在 Worker 侧 `WorkerProc.enqueue_output()` 先解包再经 RPC 回传（详见[Worker 与 ModelRunner 篇第四章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
 
 提前调度引入两个需要正交解决的调度记账问题：
 
-- **长度记账（`AsyncScheduler` 与 `num_output_placeholders`）**：调用 `schedule()` 规划下一步时，批次 $t$ 刚采样的真实 Token ID 尚未回传到 CPU。`AsyncScheduler._update_after_schedule()`（`vllm/v1/core/sched/async_scheduler.py:13–56`）对会产生输出的非 Prefill Chunk 请求递增 `num_output_placeholders`（常规无投机增 1，投机路径另计草稿槽），使下一步缺口公式 `num_tokens_with_spec + num_output_placeholders - num_computed_tokens` 能准确算出增量；GPU 侧则由 `RequestState.last_sampled_tokens` 直接衔接真实 Token ID（见[Worker 与 ModelRunner 篇第四章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
-- **释放安全（`num_in_flight_tokens` 与 deferred free）**：GPU 仍可能正在读取批次 $t$ 所需的历史页面。`num_in_flight_tokens` 约束 `allocate_slots()` 内部滑窗回收的安全跳过边界，同时 `_free_blocks()` 在存在未结算在途工作时借助 `pop_blocks_for_free()` 将块暂存至延迟队列，待 `update_from_output()` 推进 `processed_step_seq` 栅栏后由 `_drain_deferred_frees()` 真正归还块池。
+- **长度记账（`AsyncScheduler` 与 `num_output_placeholders`）**：调用 `schedule()` 规划下一步时，批次 $$t$$ 刚采样的真实 Token ID 尚未回传到 CPU。`AsyncScheduler._update_after_schedule()`（`vllm/v1/core/sched/async_scheduler.py:13–56`）对会产生输出的非 Prefill Chunk 请求递增 `num_output_placeholders`（常规无投机增 1，投机路径另计草稿槽），使下一步缺口公式 `num_tokens_with_spec + num_output_placeholders - num_computed_tokens` 能准确算出增量；GPU 侧则由 `RequestState.last_sampled_tokens` 直接衔接真实 Token ID（见[Worker 与 ModelRunner 篇第四章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
+- **释放安全（`num_in_flight_tokens` 与 deferred free）**：GPU 仍可能正在读取批次 $$t$$ 所需的历史页面。`num_in_flight_tokens` 约束 `allocate_slots()` 内部滑窗回收的安全跳过边界，同时 `_free_blocks()` 在存在未结算在途工作时借助 `pop_blocks_for_free()` 将块暂存至延迟队列，待 `update_from_output()` 推进 `processed_step_seq` 栅栏后由 `_drain_deferred_frees()` 真正归还块池。
 
 ### 2. 抢占与前缀恢复
 
@@ -332,10 +332,10 @@ PD 分离（Prefill 实例向 Decode 实例交接状态）与外部 KV 缓存卸
 
 ### 4. 投机解码的 Lookahead 预留与回滚
 
-开启投机解码时，单步中主模型验证 $K$ 个草稿后可能紧接着继续生成下一轮草稿，调度侧据此区分两类预留并在验证后回滚：
+开启投机解码时，单步中主模型验证 $$K$$ 个草稿后可能紧接着继续生成下一轮草稿，调度侧据此区分两类预留并在验证后回滚：
 
 - **输入容量 vs 缓存容量**：`draft_slots` 从 `input_budget` 中预留 ModelRunner 输入缓冲区位置；`num_lookahead_tokens` 传入 `allocate_slots()`，扩大缓存预留边界 `min(本步终点 + Lookahead, max_model_len)`，确保草稿写入路径已有物理块可用。
-- **拒绝回滚**：若验证 $K$ 个草稿仅接受 $M$ 个，`update_from_output()` 从 `num_computed_tokens` 与输出占位中扣回 $K - M$ 个进度。全量历史组已分配的物理块保留供下一步覆写，无需立即退块。
+- **拒绝回滚**：若验证 $$K$$ 个草稿仅接受 $$M$$ 个，`update_from_output()` 从 `num_computed_tokens` 与输出占位中扣回 $$K - M$$ 个进度。全量历史组已分配的物理块保留供下一步覆写，无需立即退块。
 - **对 Flash 的配置影响**：开启投机（如 DSpark）时，压缩器环形工作行数按 `max(8, next_power_of_two(num_speculative_tokens + 2))` 增长，同时草稿解码阶段会额外申报 3 份 `SlidingWindowMLASpec`，物理块步幅与分组结果需按实际投机配置重新规划。
 
 ---

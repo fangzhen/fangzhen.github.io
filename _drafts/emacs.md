@@ -161,7 +161,7 @@ Emacs 的现代补全（Code Completion）一般基于 **CAPF (Completion-At-Poi
 4.  **Orderless (Filtering)**: 整个体系的“大脑”，为 Vertico 和 Corfu 提供乱序匹配逻辑。
 5.  **Embark (Actions)**: 提供对选中的候选项执行动作的功能 ("Context Menu")。
 
-### 5.2 配置迁移要点 (Company/Ivy $\to$ Corfu/Vertico)
+### 5.2 配置迁移要点 (Company/Ivy $$\to$$ Corfu/Vertico)
 
 迁移到现代体系的核心是：
 

@@ -44,7 +44,7 @@
     R-S flip-flop：当开关都打开时，有两个稳定状态。或者说，记忆上次闭合的开关（Reset或Set）。
     level-triggered D-type flip-flop. The D stands for Data. Level-triggered means that the flip-flop saves the value of the Data input when the Clock input is at a particular level.
     edge-triggered D-type flip-flop: is constructed from two stages of level-triggered D-type flip-flops. 在时钟边沿触发。
-    frequency divider: 边沿D触发器的输出 $\bar{Q}$连到输入D上，使得输出Q的频率是输入时钟的一半。
+    frequency divider: 边沿D触发器的输出 $$\bar{Q}$$连到输入D上，使得输出Q的频率是输入时钟的一半。
     Ripple counter: 多个frequency divider串联起来，每个输出作为二进制数值的一位，就变成了一个counter，每个时钟周期加一。
     edge-triggered D-type flip-flop with preset and clear：给边沿触发器增加set/clear端口。
 18. 使用门电路制作钟表。大致分成两部分：

@@ -512,7 +512,7 @@ if self.compress_ratio > 0:
 
 `config.json` 中 `compress_ratios` 末尾的第 40–42 项（全为 `0`）对应 3 个 DSpark 草稿解码阶段，权重以 `mtp.0/1/2` 保存在同一 checkpoint 中。开启 `speculative_config.method="dspark"` 时，`SpeculativeConfig`（`vllm/config/speculative.py:1564–1587`）复用目标模型目录并将草稿架构改写为 `"DSparkV41DraftModel"`（映射到 `DSparkDeepseekV4ForCausalLM`）。主模型加载完成后，V2 Runner 中的 `DSparkSpeculator` 调用通用 `get_model()` 单独实例化这棵草稿模块树，按需共享主模型的 embedding 与 LM head，并将第 40–42 项对应的草稿滑窗注意力注册进 `static_forward_context`，一并参与第三章的状态申报。
 
-> **与标准模型的对照**：标准 Llama 的 `LlamaModel` 在步骤 1 中用 `make_layers()` 构造 $L$ 层结构完全一致的 `LlamaDecoderLayer`，每层独立持有 GQA 注意力与 SwiGLU MLP，无层号驱动的异构分支、跨层模块引用或双路径量化分派；步骤 2 仅需常规的 QKV/GateUp 融合映射即可完成装填。
+> **与标准模型的对照**：标准 Llama 的 `LlamaModel` 在步骤 1 中用 `make_layers()` 构造 $$L$$ 层结构完全一致的 `LlamaDecoderLayer`，每层独立持有 GQA 注意力与 SwiGLU MLP，无层号驱动的异构分支、跨层模块引用或双路径量化分派；步骤 2 仅需常规的 QKV/GateUp 融合映射即可完成装填。
 
 ---
 
@@ -688,7 +688,7 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 | `DeepseekV4SWACache` | `P_0.swa_cache` … `P_39.swa_cache` | `40 → 40` | `SlidingWindowMLASpec` | 每层独立滑窗缓存；`sliding_window=128`、`block_size=32`、`head_size=512`、`num_kv_heads=1`、`tokens_per_state=1` |
 | `DeepseekV4Attention` | `P_0` … `P_39`（仅 `P_2, P_8, P_14, P_20` 非空） | `40 → 4` | `MLAAttentionSpec` | 主压缩长历史缓存；`head_size=512`、`num_kv_heads=1`、`tokens_per_state` 依次为 `2, 2, 2, 1`、`block_size` 取运行 `CacheConfig` |
 | `DeepseekV4IndexerCache` | `P_2.indexer.k_cache`、`P_8.…`、`P_14.…`、`P_20.…` | `4 → 4` | `MLAAttentionSpec` | 稀疏索引 K 缓存；`dtype=uint8`、`tokens_per_state` 依次为 `2, 2, 2, 1`；默认 FP8 物理 `head_size=132` B（128 B 数据 + 4 B scale），MXFP4 为 `68` B |
-| `CompressorStateCache` | `P_2.compressor.state_cache`、`P_8.…`、`P_14.…` | `3 → 3` | `CircularBufferSpec` | ratio-2 压缩器工作环；`head_size=1024`（512 KV + 512 score）、`dtype=float32`、每请求一块（无投机或投机步数 $\le 6$ 时容量 8 行 = 32 KiB），不参与前缀缓存 |
+| `CompressorStateCache` | `P_2.compressor.state_cache`、`P_8.…`、`P_14.…` | `3 → 3` | `CircularBufferSpec` | ratio-2 压缩器工作环；`head_size=1024`（512 KV + 512 score）、`dtype=float32`、每请求一块（无投机或投机步数 $$\le 6$$ 时容量 8 行 = 32 KiB），不参与前缀缓存 |
 
 这份账本集中体现了两项架构解耦：
 

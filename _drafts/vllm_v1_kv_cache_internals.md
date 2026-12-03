@@ -270,7 +270,7 @@ flowchart LR
 
 ### 2. 空闲队列、双端淘汰算法与借还调用链
 
-`FreeKVCacheBlockQueue`（`vllm/v1/core/kv_cache_utils.py`）以带头尾哨兵节点的双向链表组织所有零引用块，支持已知节点的 $O(1)$ 摘除，以及按批次顺序执行的 `popleft_n`、`prepend_n` 与 `append_n`。
+`FreeKVCacheBlockQueue`（`vllm/v1/core/kv_cache_utils.py`）以带头尾哨兵节点的双向链表组织所有零引用块，支持已知节点的 $$O(1)$$ 摘除，以及按批次顺序执行的 `popleft_n`、`prepend_n` 与 `append_n`。
 
 `BlockPool` 将“快速回收无用块”与“尽量留住高频前缀块”统一在一条双向队列上：
 
@@ -278,7 +278,7 @@ flowchart LR
 - **归还方向按是否有哈希分流**：`free_blocks(ordered_blocks)` 逐块递减 `ref_cnt`，仅收集引用数由 `1` 降为 `0` 的块：
   - **无哈希块（或禁用前缀缓存）**：成批插入**队列头部**（批次间呈 LIFO 行为），保证没有复用价值的脏块或未满尾块最先被下一轮分配回收；
   - **已缓存前缀块**：成批插入**队列尾部**（近似 LRU 行为），在显存充裕时保留哈希映射等待后续请求以 `touch()` 零拷贝复活。
-- **逆序归还保护公共前缀**：当请求释放块表 $[b_0, b_1, \dots, b_{k-1}]$ 时，各组 Manager 将 `reversed(blocks)` 传入 `free_blocks()`，即按 $b_{k-1} \to \dots \to b_0$ 顺序追加至队列尾部。由此，**越靠近序列尾部的私有或长后缀块越靠近队头、越早被淘汰，而最靠近序列开头的系统提示词与公共前缀块落在队尾、最后被淘汰**。
+- **逆序归还保护公共前缀**：当请求释放块表 $$[b_0, b_1, \dots, b_{k-1}]$$ 时，各组 Manager 将 `reversed(blocks)` 传入 `free_blocks()`，即按 $$b_{k-1} \to \dots \to b_0$$ 顺序追加至队列尾部。由此，**越靠近序列尾部的私有或长后缀块越靠近队头、越早被淘汰，而最靠近序列开头的系统提示词与公共前缀块落在队尾、最后被淘汰**。
 
 ```text
 空闲队列（从左向右分配）：
@@ -574,7 +574,7 @@ flowchart TB
 #### （1）统一执行起点 `hit_length` 与超长命中截断
 
 - **单一标量契约**：一次模型前向只能沿同一序列进度 `request.num_computed_tokens` 推进。`KVCacheManager.get_computed_blocks()` 仅向上交付公共命中长度 `hit_length` 与不透明块句柄 `KVCacheBlocks`；调度器用 `hit_length` 扣减本步计算预算并透传句柄，分配阶段再交回协调器按组解包锁定，上层全程无需解析单组块号或 `block_size`。
-- **超长命中必须截断重算**：在常规本地前缀命中路径中，所有参与收敛的缓存组统一按收敛后的 $L^\ast$ 使用缓存。若某组命中长于 $L^\ast$（例如全历史组命中 `640` 而 Mamba 仅命中 `512`），协调器在返回前直接截断多出的块（`del blks[cdiv(L*, block_size):]`），本次请求不会 `touch()` 或复用 `[512, 640)`，而是从 `512` 起重新前向计算。这是因为 **KV Cache 仅保存各层 K/V，不保存逐层输出的 hidden states**——落后组要算出 `[512, 640)` 的状态，这 `128` 个 Token 必须完整走过所有层的前向，期间全历史层也自然重新生成 KV。
+- **超长命中必须截断重算**：在常规本地前缀命中路径中，所有参与收敛的缓存组统一按收敛后的 $$L^\ast$$ 使用缓存。若某组命中长于 $$L^\ast$$（例如全历史组命中 `640` 而 Mamba 仅命中 `512`），协调器在返回前直接截断多出的块（`del blks[cdiv(L*, block_size):]`），本次请求不会 `touch()` 或复用 `[512, 640)`，而是从 `512` 起重新前向计算。这是因为 **KV Cache 仅保存各层 K/V，不保存逐层输出的 hidden states**——落后组要算出 `[512, 640)` 的状态，这 `128` 个 Token 必须完整走过所有层的前向，期间全历史层也自然重新生成 KV。
 - **差值保留与边界特例**：多命中的长度并未浪费，而是换算为 `shared_prefix_boundary` 留给写路径为后续请求补录稀疏检查点。仅三类场景允许单组偏离统一截断：主动退出收敛的短窗/工作环组（见第 4 节 Flash 有界重放）、声明 `retains_longer_hit=True` 的独立池组（见第 4 节 HiSparse 折叠说明），以及带外部 KV Connector 的 Hybrid Mamba 路径（`get_computed_blocks_for_connector()` 在外部能补齐 Mamba 状态时保留 `Full` 组更长命中，否则回退统一截断）。
 
 #### （2）统一配额准入 `num_blocks_to_allocate`
@@ -618,9 +618,9 @@ flowchart TB
 
 1. **初始化归并（`verify_and_split_kv_cache_groups`）**：剔除 `prefix_cacheable=False` 的组（命中槽恒为空列表）；将 `kv_cache_spec`、`manager_cls` 与 `block_pool` 均相同的组归并为一个 `SpecGroup` 批量查表；将 `FullAttentionSpec` 组排在最前——既利用其廉价的左向右扫描尽早收紧初始上界，又利用其**向下封闭性**使后续轮次免重查哈希表。
 2. **单调递减不动点迭代（`find_longest_cache_hit`，`kv_cache_coordinator.py:806`）**：
-   - **不动点含义**：把“持当前候选上界 $L$ 让所有可缓存组依次查前缀，并不断用更短命中收紧 $L$”视为一轮映射 $f(L)$。满足 $f(L^\ast) = L^\ast$ 的稳定长度即为不动点——整轮检查下来所有组都认可当前 $L^\ast$ 合法、不再有任一组继续下缩的最大公共前缀。
+   - **不动点含义**：把“持当前候选上界 $$L$$ 让所有可缓存组依次查前缀，并不断用更短命中收紧 $$L$$”视为一轮映射 $$f(L)$$。满足 $$f(L^\ast) = L^\ast$$ 的稳定长度即为不动点——整轮检查下来所有组都认可当前 $$L^\ast$$ 合法、不再有任一组继续下缩的最大公共前缀。
    - **单轮取最小值的失效反例**：非全历史组（SWA、ChunkedLocal、Mamba）**不满足向下封闭性**——某组在较长位置合法，并不代表在更短位置也合法。假设组 A（SWA）在 `512` 和 `256` 处能凑齐完整滑窗、在 `384` 处缺块不合法，而组 B（ChunkedLocal 或 Mamba）仅在 `384` 和 `256` 处合法。从 `640` 出发，第 1 轮查组 A 缩到 `512`、查组 B 缩到 `384` 后无法直接采用 `384`（组 A 尚未验证 `384`）；必须带 `384` 进第 2 轮重查组 A 缩到 `256`，直至下一轮两组均返回 `256` 才收敛到不动点 `L* = 256`。
-   - **终止性与二元短路**：候选长度 $L$ 为有下界 `0` 的非负整数且每轮严格不增，迭代必在有限步终止且停在最大共同合法命中。当模型仅有 `1` 个 `FullAttention` 组与 `1` 个其它组（`is_simple_hybrid`）时，第 1 轮先查全历史组得 `L_full`、再查另一组得 `L_other <= L_full`——凭全历史组的向下封闭性，`L_other` 天然使两组同时不再收缩，可直接短路跳出。
+   - **终止性与二元短路**：候选长度 $$L$$ 为有下界 `0` 的非负整数且每轮严格不增，迭代必在有限步终止且停在最大共同合法命中。当模型仅有 `1` 个 `FullAttention` 组与 `1` 个其它组（`is_simple_hybrid`）时，第 1 轮先查全历史组得 `L_full`、再查另一组得 `L_other <= L_full`——凭全历史组的向下封闭性，`L_other` 天然使两组同时不再收缩，可直接短路跳出。
 
 ```text
 HybridKVCacheCoordinator.find_longest_cache_hit(block_hashes, max_cache_hit_length)
@@ -641,20 +641,20 @@ HybridKVCacheCoordinator.find_longest_cache_hit(block_hashes, max_cache_hit_leng
 
 **数值收敛示例**：以 `G_full`（`FullAttention`, `block_size=64`）与 `G_swa`（`SlidingWindow`, `block_size=32`, 滑窗需连续 `2` 块且仅在 `256`、`512` 处存有完整滑窗尾）组成二元混合模型为例，Prompt 长度 `700`，`alignment_tokens = 64`：
 
-| 迭代阶段 | 当前上界 $L$ | 查询组动作 | 更新后 $L$ |
+| 迭代阶段 | 当前上界 $$L$$ | 查询组动作 | 更新后 $$L$$ |
 | --- | --- | --- | --- |
 | 初始化 | `699` | 以 `max_cache_hit_length` 作为候选上界 | `699` |
 | 轮次 1：`G_full` | `699` | 从 0 连续命中 10 个整块 `[0, 640)` | `640` |
 | 轮次 1：`G_swa` | `640` | 在 `<= 640` 内由右向左找对齐的完整 2 块滑窗，命中 `512` | `512` |
 | `is_simple_hybrid` 短路 | `512` | `G_full` 向下封闭，无需第二轮查表 | `512` |
-| 收敛裁剪与上报 | `512` | `G_full` 截断为前 `512 // 64 = 8` 块；上报 `num_uncached = 640 - 512 = 128` | **$L^\ast = 512$** |
+| 收敛裁剪与上报 | `512` | `G_full` 截断为前 `512 // 64 = 8` 块；上报 `num_uncached = 640 - 512 = 128` | **$$L^\ast = 512$$** |
 
 按第 1 节的统一截断契约，本次请求丢弃 `G_full` 多命中的 `[512, 640)` 并从 `512` 起重算；`KVCacheManager.get_computed_blocks()` 依据 `num_uncached > 0` 算出 `shared_prefix_boundary = L* + num_uncached = 640`（`num_uncached == 0` 时置 `0`）记在请求上，交由随后的写路径消费。若启用 EAGLE / 多模块 MTP，非 Mamba 组还需额外回退一个对齐单元以重算草稿层隐状态。
 
 <details markdown="1">
 <summary>补充细节：EAGLE / 多模块 MTP 的边界验证与写侧偏移</summary>
 
-- **读侧余量与防重复回退**：EAGLE / 多模块 MTP 草稿层需要上一验证步的隐状态。非 Mamba 组查前缀时通过 `eagle_proof_margin()` 临时多匹配一个对齐单元（见第 1 节对齐表）再将其丢弃，从而恰好落回候选边界；`eagle_verified` 集合记录当前候选长度下已完成丢弃的组，一旦 $L$ 收缩即清空该集合，防止不动点循环对同一边界重复回退。Mamba 组不含草稿层，读侧不加余量，仅在 `drop_eagle_checkpoint_block=True` 时随全局重放边界对齐检查点。
+- **读侧余量与防重复回退**：EAGLE / 多模块 MTP 草稿层需要上一验证步的隐状态。非 Mamba 组查前缀时通过 `eagle_proof_margin()` 临时多匹配一个对齐单元（见第 1 节对齐表）再将其丢弃，从而恰好落回候选边界；`eagle_verified` 集合记录当前候选长度下已完成丢弃的组，一旦 $$L$$ 收缩即清空该集合，防止不动点循环对同一边界重复回退。Mamba 组不含草稿层，读侧不加余量，仅在 `drop_eagle_checkpoint_block=True` 时随全局重放边界对齐检查点。
 - **写侧重放与分叉偏移**：`replay_boundaries()` 启用 EAGLE 时额外回退一个 `scheduler_block_size`；`SingleTypeKVCacheManager.cache_blocks()` 组装 `reachable_boundaries` 时，对 `use_eagle=True` 的组除 `shared_prefix_boundary` 外一并纳入 `shared_prefix_boundary - block_size`，确保分叉后的后续请求在回退一格后仍能命中。
 
 </details>
@@ -737,7 +737,7 @@ HybridKVCacheCoordinator.find_longest_cache_hit(block_hashes, max_cache_hit_leng
 #### （1）全历史向下封闭基准：`FullAttentionManager`
 
 `FullAttentionManager` 是整个体系的基线实现：块表严格按位置追加写、随请求结束释放、写侧全量登记所有满块。它在异构协调中的核心地位来自两点：
-- **向下封闭性**：若前缀 $[0, L)$ 合法命中，任意更短前缀 $[0, L')$ 自动合法且只需截断尾部块表。这使 `HybridKVCacheCoordinator` 能把全历史组置于不动点循环首位快速收紧上界，并在后续轮次直接截断免重查；
+- **向下封闭性**：若前缀 $$[0, L)$$ 合法命中，任意更短前缀 $$[0, L')$$ 自动合法且只需截断尾部块表。这使 `HybridKVCacheCoordinator` 能把全历史组置于不动点循环首位快速收紧上界，并在后续轮次直接截断免重查；
 - **细粒度扩展支持**：在启用 `enable_partial_hash_hits` 时，配合第三章的 `_cache_partial_tail_block()` 与消费端 CoW 将命中精度对齐到 `hash_block_size`。
 
 #### （2）有限窗口可回收范式：`SlidingWindowManager`
@@ -785,7 +785,7 @@ Flash 的四个缓存组分别由 `SlidingWindowManager`（`G0`/`G1`）、`FullA
 <summary>进阶扩展：Hybrid SSM（Full + Mamba align）的全历史与检查点协同</summary>
 
 Attention 与 Mamba / 线性注意力混合架构（如 Qwen3-Next、Kimi-Linear、Jamba）在开启细粒度部分命中（`enable_partial_hash_hits = True`）时，完整串起第二至四章的扩展机制：
-- **读路径细粒度收敛与反馈**：`HybridKVCacheCoordinator` 将 `FullAttentionManager` 与 `MambaManager` 编入 `attention_groups`，把 `alignment_tokens` 降至 `hash_block_size`，经一轮不动点迭代收敛至 $L^\ast$，同时经 `longest_hit_length - L*` 反馈 `shared_prefix_boundary`。
+- **读路径细粒度收敛与反馈**：`HybridKVCacheCoordinator` 将 `FullAttentionManager` 与 `MambaManager` 编入 `attention_groups`，把 `alignment_tokens` 降至 `hash_block_size`，经一轮不动点迭代收敛至 $$L^\ast$$，同时经 `longest_hit_length - L*` 反馈 `shared_prefix_boundary`。
 - **准入锁定与双模式 CoW**：`allocate_new_computed_blocks()` 以两阶段锁定防止 `Full` 组借块驱逐 `Mamba` 组尚未 `touch()` 的命中检查点；命中落在块内边界时，`Full` 组与新入批 `Mamba` 组触发消费端 CoW，运行中 `Mamba` 组为持久化部分尾检查点触发生产端反向 CoW，并经 `cached_blocks_this_step` 哨兵延后同一步后续请求的过早命中。
 - **写路径稀疏留存与精确卸载**：`MambaManager` 经 `reachable_block_mask()` 仅在周期边界、重放边界与共享分叉点保留检查点，投机推进中零拷贝重定位状态槽，并经 `take_boundary_state_offloads()` 向外部 Connector 精确交接检查点。
 
@@ -808,7 +808,7 @@ Attention 与 Mamba / 线性注意力混合架构（如 Qwen3-Next、Kimi-Linear
 
 vLLM V1 的 KV Cache 控制面由四层抽象协同管理异构缓存，各层的关键设计如下：
 - **对象与契约层**：以统一逻辑块表寻址（`block_idx` → `block_id` → `state_idx`）、`KVCacheSpecRegistry` 策略路由与 `KVCacheManager` 五步编排，向上屏蔽不同注意力与压缩架构差异；
-- **物理块池层**：以 `ref_cnt == 0` 队列互斥、双端 LIFO/LRU 分流、逆序归还和两阶段防自驱逐，实现 $O(1)$ 分配与零拷贝前缀复活；
+- **物理块池层**：以 `ref_cnt == 0` 队列互斥、双端 LIFO/LRU 分流、逆序归还和两阶段防自驱逐，实现 $$O(1)$$ 分配与零拷贝前缀复活；
 - **前缀缓存层**：以链式哈希 + `extra_keys` 隔离多维上下文，沿整块主干完成索引读写；并在大块混合线性注意力场景下以 Partial Block Caching、消费端 CoW 与 Mamba 生产端反向 CoW 支持块内续写与状态导出；
 - **异构协调层**：由 `KVCacheCoordinator` 对上以 `hit_length` 与 `num_blocks_to_allocate` 标量契约屏蔽异构性、对下通过 `SpecGroup` 归并、单调递减不动点收敛与写读留存闭环裁决跨组冲突，由 `SingleTypeKVCacheManager` 聚焦全历史与有限窗口两类主流范式并可扩展至单维特化、Mamba 非位置稳定状态与 HiSparse 异池协同。
 

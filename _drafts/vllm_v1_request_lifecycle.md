@@ -286,7 +286,7 @@ Scheduler.schedule()                                 # 选出本步批次与增�
   → Scheduler.update_from_output(...)                # 接纳有效输出、检查停止条件、回收安全块，产出 EngineCoreOutputs
 ```
 
-当 `max_concurrent_batches > 1`（例如开启异步调度或流水线并发）时，`EngineCoreProc` 自动切换为 `EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715`）：主循环把每个已提交批次的 `(future, scheduler_output, exec_future)` 压入有界双端队列 `batch_queue`，在队未满时先返回继续调度下一批，从而将批次 $t+1$ 的 CPU 调度准备与批次 $t$ 的 GPU 计算重叠；随后按 FIFO 顺序弹出最早批次并调用 `future.result()`（由 Executor 将 Worker 侧 `AsyncOutput` 解包为 `ModelRunnerOutput`）结算给 `Scheduler.update_from_output()`（详见[调度器与单步执行闭环篇第三章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
+当 `max_concurrent_batches > 1`（例如开启异步调度或流水线并发）时，`EngineCoreProc` 自动切换为 `EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715`）：主循环把每个已提交批次的 `(future, scheduler_output, exec_future)` 压入有界双端队列 `batch_queue`，在队未满时先返回继续调度下一批，从而将批次 $$t+1$$ 的 CPU 调度准备与批次 $$t$$ 的 GPU 计算重叠；随后按 FIFO 顺序弹出最早批次并调用 `future.result()`（由 Executor 将 Worker 侧 `AsyncOutput` 解包为 `ModelRunnerOutput`）结算给 `Scheduler.update_from_output()`（详见[调度器与单步执行闭环篇第三章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
 
 `Scheduler.schedule()` 用统一的 Token 进度衡量所有请求：未处理完 Prompt 的请求缺口来自已知输入，Decode 请求缺口来自刚采样得到、尚未写入 KV 缓存的新 Token。每步严格执行“**先推进 `RUNNING`、再准入 `WAITING`**”的次序，并受两类性质不同的资源共同约束：
 
