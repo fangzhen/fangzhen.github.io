@@ -12,6 +12,9 @@
           <a class="post-link" href="{{ post.url | relative_url }}">
             {{ post.title | escape }}
           </a>
+          {%- if post.layout == 'book_index' %}
+          <span class="featured-badge">专题</span>
+          {%- endif %}
           {%- if post.featured == true and include.show_featured != false %}
           <span class="featured-badge">精选</span>
           {%- endif %}

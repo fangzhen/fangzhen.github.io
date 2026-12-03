@@ -1,9 +1,11 @@
 ---
 layout: book_index
-title: LLM
+title: 大模型原理、推理引擎与性能工程
+nav_title: LLM
+date: 2026-12-03
+featured: true
 book: llm_book
 site_header: true
-invisible: true
 ---
 
 本专题按**“基础原理与模型结构 → vLLM V1 推理引擎 → GPU 性能剖析”**的顺序组织，形成一套连贯的大模型系统工程参考。`DeepSeek-V4.1-Flash` 作为核心对照模型，贯穿主干结构、vLLM V1 启动与调度以及高效推理落地各章。
