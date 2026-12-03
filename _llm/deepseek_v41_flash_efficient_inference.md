@@ -3,6 +3,7 @@ layout: post
 title: DeepSeek-V4.1-Flash 的高效推理架构与系统落地
 tags: deepseek llm 推理优化 kv-cache 量化 ced
 date: 2026-11-10
+invisible: true
 ---
 
 * TOC
@@ -220,7 +221,7 @@ DeepSeek-V4.1-Flash 的高效推理体系展现了模型架构设计与底层系
 
 ## 参考资料与版本边界
 
-查阅日期：2026-11-10。1017 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；报告 revision 与校验和见[主干篇]({% link _drafts/deepseek_v41_flash.md %})文末。
+查阅日期：2026-11-10。1017 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；报告 revision 与校验和见[主干篇]({% link _llm/deepseek_v41_flash.md %})文末。
 
 - [1] DeepSeek-AI，*DeepSeek-V4.1 Technical Report*，官方 `DeepSeek-V4.1-Flash` 仓库中的 `DeepSeek_V41_Tech_Report.pdf`，§2.1—2.5、§3.1.3、§3.2.2。CED、CSA2、Single-Pass mHC、Engram、量化与部署说明。
 - [2] 1017 官方仓库，`inference/config.json` 与根目录 `config.json`。实际尺寸、压缩比、来源层、专家路由与 Engram 配置。

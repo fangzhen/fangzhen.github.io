@@ -4,6 +4,7 @@ title: 神经网络原理与架构（一）：前馈网络、梯度下降与反�
 tags: backpropagation 梯度下降 神经网络
 date: 2026-10-19
 update: 2026-11-09
+invisible: true
 ---
 
 * TOC
@@ -13,11 +14,11 @@ update: 2026-11-09
 
 本系列围绕两条线索展开：**输入逐层变成适合预测的表示，最终损失通过梯度训练这些表示变换。** 文本模型是主要对象；预训练、指令微调和后训练只交代其作用，不展开完整训练配方。
 
-1. [神经网络原理与架构（一）：前馈网络、梯度下降与反向传播]({% link _drafts/gradient_descent_and_backpropagation.md %})
-2. [神经网络原理与架构（二）：循环网络、序列学习与注意力]({% link _drafts/rnn_to_attention.md %})
-3. [神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成]({% link _drafts/decoder_only_attention.md %})
-4. [神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _drafts/deepseek_v41_flash.md %})
-5. [神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码]({% link _drafts/dspark_speculative_decoding.md %})
+1. [神经网络原理与架构（一）：前馈网络、梯度下降与反向传播]({% link _llm/gradient_descent_and_backpropagation.md %})
+2. [神经网络原理与架构（二）：循环网络、序列学习与注意力]({% link _llm/rnn_to_attention.md %})
+3. [神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成]({% link _llm/decoder_only_attention.md %})
+4. [神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _llm/deepseek_v41_flash.md %})
+5. [神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码]({% link _llm/dspark_speculative_decoding.md %})
 
 本文从一个神经元出发，建立多层前馈网络的计算、损失与学习过程。向量、矩阵乘法、偏导数和链式法则都会在首次使用时解释；读者可以先沿小规模算例理解数值变化，再回看一般公式。正文中的激活值、隐藏状态和注意力输出，都是网络针对当前输入形成的**中间表示**。
 
@@ -591,7 +592,7 @@ $$
 
 简而言之：**先用反向传播求梯度，再用梯度下降更新参数。**
 
-[下一篇]({% link _drafts/rnn_to_attention.md %})将把输入从固定维度向量换成序列，沿用这里的链式法则，解释共享参数在多个时间步上的梯度为什么需要相加。
+[下一篇]({% link _llm/rnn_to_attention.md %})将把输入从固定维度向量换成序列，沿用这里的链式法则，解释共享参数在多个时间步上的梯度为什么需要相加。
 
 ## 参考资料
 

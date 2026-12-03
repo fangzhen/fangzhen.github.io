@@ -1,0 +1,98 @@
+title: 大模型原理、推理引擎与性能工程
+short_title: 大模型系统工程
+subtitle: 从神经网络与模型结构到 vLLM V1 分布式架构及 GPU 性能剖析
+collection: llm
+index_doc: _llm/index.md
+
+parts:
+  - id: foundations
+    number: 第一部分
+    title: 神经网络基础与模型架构
+    summary: 从前馈网络、反向传播与序列建模出发，推导 Decoder-only Transformer 的计算与生成机制，再深入 DeepSeek-V4.1-Flash 的主干结构与 DSpark 推测解码。
+    chapters:
+      - doc: _llm/gradient_descent_and_backpropagation.md
+        number: "01"
+        short_title: 前馈网络、梯度下降与反向传播
+        summary: 线性层、激活函数、损失函数与基于链式法则的反向传播推导。
+      - doc: _llm/rnn_to_attention.md
+        number: "02"
+        short_title: 循环网络、序列学习与注意力
+        summary: RNN 与 LSTM 的序列状态传递、梯度问题以及从 Seq2Seq 到注意力机制的演进。
+      - doc: _llm/decoder_only_attention.md
+        number: "03"
+        short_title: Decoder-only Transformer 的计算、训练与生成
+        summary: 自回归语言模型的张量形状、KV Cache、训练并行性与解码策略。
+      - doc: _llm/deepseek_v41_flash.md
+        number: "04"
+        short_title: DeepSeek-V4.1-Flash 的主干结构与条件记忆
+        summary: 稀疏混合专家、混合注意力与条件记忆模块的参数组织与前向结构。
+      - doc: _llm/dspark_speculative_decoding.md
+        number: "05"
+        short_title: DSpark 半自回归草拟与推测解码
+        summary: 半自回归多 token 草拟架构、验证机制与推理加速原理。
+
+  - id: vllm
+    number: 第二部分
+    title: 推理引擎架构与实现（vLLM V1）
+    summary: 按“请求控制流 → 启动抽象 → 调度与执行 → KV 存储体系 → 分布式扩展”的顺序拆解 vLLM V1 源码实现。
+    chapters:
+      - doc: _llm/vllm_v1_request_lifecycle.md
+        number: "06"
+        short_title: 请求生命周期
+        summary: 从 API Frontend、EngineCore 到 Scheduler 与 Worker 的端到端流式生成路径。
+      - doc: _llm/vllm_v1_startup.md
+        number: "07"
+        short_title: 启动流程与模型抽象
+        summary: 模型配置解析、权重加载、KV Cache 静态规划与 CUDA Graph 预热。
+      - doc: _llm/vllm_v1_scheduler_kv_cache.md
+        number: "08"
+        short_title: 调度器与单步执行闭环
+        summary: 连续批处理预算分配、队列状态机、异步调度与抢占恢复逻辑。
+      - doc: _llm/vllm_v1_worker_model_runner.md
+        number: "09"
+        short_title: Worker 与 ModelRunner
+        summary: GPUModelRunner 的状态同步、批次构建、输入准备与前向执行闭环。
+      - doc: _llm/vllm_v1_kv_cache_internals.md
+        number: "10"
+        short_title: KV Cache 管理与核心算法
+        summary: 块池分配、逻辑块表映射、前缀缓存、Copy-on-Write 与混合缓存协调。
+      - doc: _llm/vllm_v1_kv_connector_pd_offload.md
+        number: "11"
+        short_title: 外部 KV 传输、PD 分离与分层卸载
+        summary: KVConnector 协议、Prefill-Decode 分离架构与跨层级存储卸载。
+      - doc: _llm/vllm_v1_distributed_single_engine.md
+        number: "12"
+        short_title: 单引擎分布式并行
+        summary: 通信底座、Executor 控制面下发、全局 KV 规划与 TP/PP/PCP/DCP 数据面并行。
+      - doc: _llm/vllm_v1_distributed_moe.md
+        number: "13"
+        short_title: 大规模 MoE 分布式并行
+        summary: 跨引擎 DP 协同、Wide-EP、双批重叠（DBO）与专家负载均衡。
+
+  - id: performance
+    number: 第三部分
+    title: 推理优化与 GPU 性能调优
+    summary: 将模型侧优化设计与硬件底层剖析方法论结合，形成从算法结构到 GPU Roofline 与 Trace 分析的系统调优视角。
+    chapters:
+      - doc: _llm/deepseek_v41_flash_efficient_inference.md
+        number: "14"
+        short_title: DeepSeek-V4.1-Flash 的高效推理架构与系统落地
+        summary: 围绕计算、访存与通信约束的模型协同设计与推理系统落地。
+      - doc: _llm/nvidia_gpu_inference_profiling.md
+        number: "15"
+        short_title: NVIDIA GPU 推理性能分析方法论
+        summary: 从 SM/Tensor Core/HBM/NVLink 硬件架构到 Nsight Systems/Compute 的系统级剖析方法。
+
+  - id: multimodal
+    number: 延伸篇
+    title: 多模态与音视频生成架构
+    summary: 与文本自回归主线并行的扩散模型（Diffusion / DiT）与多模态联合生成架构剖析。
+    chapters:
+      - doc: _llm/minimax_h3.md
+        number: "A1"
+        short_title: MiniMax-H3 的模型架构与音视频联合生成
+        summary: 音视频联合生成主干、多模态条件注入与全链路架构拆解。
+      - doc: _llm/wan2_2_t2v_a14b.md
+        number: "A2"
+        short_title: Wan2.2-T2V-A14B 的模型架构与双专家视频生成
+        summary: 高/低噪声双专家 MoE DiT 设计、时空 VAE 压缩与视频生成流水线。

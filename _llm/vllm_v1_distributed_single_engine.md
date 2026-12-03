@@ -5,6 +5,7 @@ tags: llm vllm architecture distributed-systems
 date: 2026-11-24
 update: 2026-11-26
 featured: false
+invisible: true
 ---
 
 * TOC
@@ -14,13 +15,13 @@ featured: false
 
 ## 单引擎分布式并行的整体视角
 
-在前序的[启动与模型抽象篇]({% link _drafts/vllm_v1_startup.md %})、[调度器与单步执行闭环篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})与[Worker 与 ModelRunner 篇]({% link _drafts/vllm_v1_worker_model_runner.md %})中，主干推演聚焦在 $$\text{PP}=\text{PCP}=\text{DCP}=1$$ 的单段执行路径上。`EngineCore` 本质上是**调度边界**而非 GPU 数量或物理节点边界：单个 `EngineCore` 可以驱动一张卡，也可以同时驱动跨多卡甚至多节点的多个 Worker。
+在前序的[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})、[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})与[Worker 与 ModelRunner 篇]({% link _llm/vllm_v1_worker_model_runner.md %})中，主干推演聚焦在 $$\text{PP}=\text{PCP}=\text{DCP}=1$$ 的单段执行路径上。`EngineCore` 本质上是**调度边界**而非 GPU 数量或物理节点边界：单个 `EngineCore` 可以驱动一张卡，也可以同时驱动跨多卡甚至多节点的多个 Worker。
 
 按**控制面边界与步内同步耦合度**，vLLM V1 的分布式体系分为三层：
 
 1. **单 `EngineCore` 内紧耦合并行（本文焦点）**：唯一一个 `Scheduler` 与 `KVCacheManager` 产出同一份调度决策，由单个 `Executor` 向 $$\text{PP} \times \text{PCP} \times \text{TP}$$ 个 Worker 广播下发指令，各 rank 执行各自的计算与状态切片并收敛结果。这一层涵盖张量并行（TP）、序列并行（SP）、流水线并行（PP）以及上下文并行（PCP / DCP）。
-2. **多 `EngineCore` 锁步协同（[大规模 MoE 分布式并行篇]({% link _drafts/vllm_v1_distributed_moe.md %})）**：多个独立 `EngineCore` 各自调度不同请求并维护独立 KV 状态，但在共享 MoE 专家池的层上通过跨 DP 的专家并行（Wide-EP）与步调同步（`DPCoordinator`、Dummy Forward、DBO 与 EPLB）保持集合通信次序一致。
-3. **跨实例松耦合数据面（[外部 KV 传输篇]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})）**：Prefill 池、Decode 池与外部缓存池之间各自独立前向，通过 `KVConnector`（如 NIXL、分层 Offload）按请求与传输协议交接 KV 状态（分层卸载也可在单实例内部跨内存层级发生）。
+2. **多 `EngineCore` 锁步协同（[大规模 MoE 分布式并行篇]({% link _llm/vllm_v1_distributed_moe.md %})）**：多个独立 `EngineCore` 各自调度不同请求并维护独立 KV 状态，但在共享 MoE 专家池的层上通过跨 DP 的专家并行（Wide-EP）与步调同步（`DPCoordinator`、Dummy Forward、DBO 与 EPLB）保持集合通信次序一致。
+3. **跨实例松耦合数据面（[外部 KV 传输篇]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})）**：Prefill 池、Decode 池与外部缓存池之间各自独立前向，通过 `KVConnector`（如 NIXL、分层 Offload）按请求与传输协议交接 KV 状态（分层卸载也可在单实例内部跨内存层级发生）。
 
 ```d2
 direction: down
@@ -394,7 +395,7 @@ $$
 - **GQA / MQA 下的 KV 头复制边界**：
   - 当 $$\text{TP} \le H_{\mathrm{kv}}$$ 时，每张卡分得 $$H_{\mathrm{kv}} / \text{TP}$$ 个互不重复的 KV 头（当 $$\text{TP} = H_{\mathrm{kv}}$$ 时每卡恰好 1 个头，复制倍数为 1）；
   - 当 $$\text{TP} > H_{\mathrm{kv}}$$ 时，`QKVParallelLinear` 将每卡设为 `num_kv_heads = 1`，并设定复制倍数 `num_kv_head_replicas = TP // total_num_kv_heads`（$$> 1$$）。权重加载期按 `shard_rank = tp_rank // num_kv_head_replicas` 映射，每组相邻的 `num_kv_head_replicas` 张 TP 卡持有相同的 KV 投影权重与物理 KV Cache 副本；
-  - **组级副本数**：`kv_cache_groups_tp_replicas()` 识别一个缓存组整体有多少个连续 TP rank 持有相同的 KV 副本；DCP 切分组按副本数 `1` 处理。传输侧如何使用该信息见[外部 KV 传输篇]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %}#kv-nixl-layout)。
+  - **组级副本数**：`kv_cache_groups_tp_replicas()` 识别一个缓存组整体有多少个连续 TP rank 持有相同的 KV 副本；DCP 切分组按副本数 `1` 处理。传输侧如何使用该信息见[外部 KV 传输篇]({% link _llm/vllm_v1_kv_connector_pd_offload.md %}#kv-nixl-layout)。
 - **词表并行与分片采样（Batch-Sharded Sampling）**：
   - **词表嵌入与 LM Head**（`vllm/model_executor/layers/vocab_parallel_embedding.py`）：`VocabParallelEmbedding` 将基础词表与 LoRA 扩展词表各自按 64 对齐后沿词表行切分，查表时对越界 token ID 掩码清零，再经一次 `all_reduce` 汇总。`ParallelLMHead` 沿词表列切分输出；常规路径下，`LogitsProcessor._get_logits()` 局部算出 `[num_logits, vocab_shard]` 后通过 `all_gather` 拼出完整词表 logits，再由各 TP rank 执行采样逻辑。
   - **可选分片采样（`enable_batch_sharded_sampling`）**：面对超大词表、高并发批次或开销较大的语法掩码/logprobs 计算时，V2 `GPUModelRunner` 对实现了 `compute_logits_local` 的模型（如 Llama、Qwen3.5、GPT-OSS）支持按请求分摊采样（`vllm/v1/worker/gpu/sample/batch_shard.py`）：
@@ -446,7 +447,7 @@ SP 将 `AllReduce` 拆分为首尾两次通信，把逐 token 区间嵌入中间
 - **TP 到 MoE EP 的接口桥接（`ParallelConfig.use_sequence_parallel_moe`）**：在同时启用 `enable_expert_parallel`、$$\text{TP}>1$$、$$\text{DP}>1$$，且模型实现与 All-to-All 后端均支持该路径时激活。以 `DeepseekV2DecoderLayer` 为例：
   1. Attention 层设 `reduce_results=False`，跳过末尾 `all_reduce`，改为 `tensor_model_parallel_reduce_scatter(..., dim=0)`（残差流经 `sequence_parallel_chunk` 切片），把激活按 token 维切分到各 TP rank；
   2. 各 rank 局部执行 `post_attention_layernorm` 与 `mlp(..., already_sequence_parallel=True)`，向 EP 专家网络送入互不重复的 token 切片；
-  3. MoE 结束后在进入下一层 Attention 前通过 `tensor_model_parallel_all_gather(..., dim=0)` 恢复全量 token。其端到端路由收益与 4 卡张量追踪见[大规模 MoE 篇第二章]({% link _drafts/vllm_v1_distributed_moe.md %}#moe-ep-sp)。
+  3. MoE 结束后在进入下一层 Attention 前通过 `tensor_model_parallel_all_gather(..., dim=0)` 恢复全量 token。其端到端路由收益与 4 卡张量追踪见[大规模 MoE 篇第二章]({% link _llm/vllm_v1_distributed_moe.md %}#moe-ep-sp)。
 - **模型专用 HyperConnection SP（`enable_hc_sp`）**：针对具备高开销残差流变换的特定架构（如 Qwen4Exp，要求 $$\text{TP}>1, \text{PP}=1$$）沿序列维分摊 HyperConnection 计算。
 
 ### 3. Pipeline Parallel（PP）：层切分与异步流水线
@@ -781,8 +782,8 @@ flowchart LR
 
 ### 系列前后衔接
 
-- [启动流程与模型抽象]({% link _drafts/vllm_v1_startup.md %})：上游配置解析与静态规划流程，本文的分布式通信组、TP/PP 权重切分与全局 KV 规划在其阶段内完成初始化。
-- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-block-table)：介绍控制面的逻辑块表、物理块池与前缀缓存管理，是本文统一块号与 DCP 虚拟块的基础。
-- [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：V2 `GPUModelRunner` 数据面主线，本文的 `PPHandler`、`PCPManager` 与 `BatchSharder` 均挂接在其 `execute_model` / `sample_tokens` 生命周期中。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面），通过 `kv_cache_groups_tp_replicas()` 与 `cp_kv_cache_interleave_size` 在支持的布局兼容边界与本文单引擎并行对接。
-- [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 `DP` 锁步协同、Wide-EP、MoE SP、All-to-All 后端谱系、DBO 微批重叠与 EPLB / Elastic EP。
+- [启动流程与模型抽象]({% link _llm/vllm_v1_startup.md %})：上游配置解析与静态规划流程，本文的分布式通信组、TP/PP 权重切分与全局 KV 规划在其阶段内完成初始化。
+- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-table)：介绍控制面的逻辑块表、物理块池与前缀缓存管理，是本文统一块号与 DCP 虚拟块的基础。
+- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：V2 `GPUModelRunner` 数据面主线，本文的 `PPHandler`、`PCPManager` 与 `BatchSharder` 均挂接在其 `execute_model` / `sample_tokens` 生命周期中。
+- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面），通过 `kv_cache_groups_tp_replicas()` 与 `cp_kv_cache_interleave_size` 在支持的布局兼容边界与本文单引擎并行对接。
+- [大规模 MoE 分布式并行]({% link _llm/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 `DP` 锁步协同、Wide-EP、MoE SP、All-to-All 后端谱系、DBO 微批重叠与 EPLB / Elastic EP。

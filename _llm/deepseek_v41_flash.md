@@ -4,6 +4,7 @@ title: 神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结�
 tags: deepseek attention transformer llm 深度学习
 date: 2026-10-27
 update: 2026-11-11
+invisible: true
 ---
 
 * TOC
@@ -13,11 +14,11 @@ update: 2026-11-11
 
 本系列沿着“输入形成表示，损失训练表示变换”的主线展开：
 
-1. [前馈网络、梯度下降与反向传播]({% link _drafts/gradient_descent_and_backpropagation.md %})
-2. [循环网络、序列学习与注意力]({% link _drafts/rnn_to_attention.md %})
-3. [Decoder-only Transformer 的计算、训练与生成]({% link _drafts/decoder_only_attention.md %})
+1. [前馈网络、梯度下降与反向传播]({% link _llm/gradient_descent_and_backpropagation.md %})
+2. [循环网络、序列学习与注意力]({% link _llm/rnn_to_attention.md %})
+3. [Decoder-only Transformer 的计算、训练与生成]({% link _llm/decoder_only_attention.md %})
 4. **本文：DeepSeek-V4.1-Flash 的主干结构与条件记忆**
-5. [DSpark 半自回归草拟与推测解码]({% link _drafts/dspark_speculative_decoding.md %})
+5. [DSpark 半自回归草拟与推测解码]({% link _llm/dspark_speculative_decoding.md %})
 
 上一篇建立了共同骨架：**token ID → Embedding → 多层 block → 最终归一化 → LM Head → 下一 token 分布**。本文沿用这条计算链，重点解释几个结构选择：表示怎样沿深度传递、历史怎样组织、每个位置使用哪些参数，以及短 token 模式怎样提供额外信息。
 
@@ -809,7 +810,7 @@ $$
 
 解码器中每层的 Query 和局部 KV 仍从本层输入产生，而全局条目来自这份共享记忆。因此当前表示继续沿层更新，全局历史的来源则保持在编码器边界。
 
-编码器与解码器处理同一条自回归序列，查询 $$t$$ 只读取其允许的前缀。这种结构也为快速 Prefill 创造了条件；具体如何减少后半段工作并恢复局部状态，见[高效推理架构与系统落地]({% link _drafts/deepseek_v41_flash_efficient_inference.md %})。
+编码器与解码器处理同一条自回归序列，查询 $$t$$ 只读取其允许的前缀。这种结构也为快速 Prefill 创造了条件；具体如何减少后半段工作并恢复局部状态，见[高效推理架构与系统落地]({% link _llm/deepseek_v41_flash_efficient_inference.md %})。
 
 ## 八、训练中的梯度传播与参数更新
 
@@ -953,7 +954,7 @@ V4.1 报告按参数结构使用不同更新规则：[1，§2.5]
 
 这些模块分别组织不同对象：**mHC 管理沿深度传递的状态，CED 与 CSA2 管理本次前缀的历史条目及其读取，MoE 选择参与特征加工的专家，Engram 读取训练学得的短模式参数。** 它们共同保留“从前缀预测下一 token”的计算目标，并在状态连接、历史复用和参数使用方式上作出不同安排。
 
-训练时，预测损失沿这些依赖回传；推理时，固定参数并复用已经生成的历史表示。突破单步自回归生成串行延迟的草拟—验证协同机制，见[下一篇：DSpark 半自回归草拟与推测解码]({% link _drafts/dspark_speculative_decoding.md %})。
+训练时，预测损失沿这些依赖回传；推理时，固定参数并复用已经生成的历史表示。突破单步自回归生成串行延迟的草拟—验证协同机制，见[下一篇：DSpark 半自回归草拟与推测解码]({% link _llm/dspark_speculative_decoding.md %})。
 
 ## 参考资料与版本边界
 

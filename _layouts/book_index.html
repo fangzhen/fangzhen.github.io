@@ -1,0 +1,66 @@
+---
+layout: default
+---
+{% assign book = site.data[page.book] %}
+{% assign docs = site[book.collection] %}
+{% assign total_chapters = 0 %}
+{% for part in book.parts %}
+  {% assign total_chapters = total_chapters | plus: part.chapters.size %}
+{% endfor %}
+
+<div class="home book-index">
+  <header class="book-header">
+    <h1 class="page-heading">{{ book.title | escape }}</h1>
+    {% if book.subtitle %}
+      <p class="book-subtitle">{{ book.subtitle | escape }}</p>
+    {% endif %}
+    <p class="book-stats">共 {{ book.parts.size }} 部分 · {{ total_chapters }} 篇</p>
+  </header>
+
+  {% assign trimmed_content = content | strip %}
+  {% if trimmed_content != "" %}
+    <div class="book-intro">
+      {{ content }}
+    </div>
+  {% endif %}
+
+  <div class="book-toc">
+    {% for part in book.parts %}
+      <section class="book-part" id="{{ part.id | escape }}">
+        <header class="book-part-header">
+          <span class="book-part-number">{{ part.number | escape }}</span>
+          <h2 class="book-part-title">{{ part.title | escape }}</h2>
+          {% if part.summary %}
+            <p class="book-part-summary">{{ part.summary | escape }}</p>
+          {% endif %}
+        </header>
+
+        <ol class="book-chapter-list">
+          {% for ch in part.chapters %}
+            {% assign target = docs | where: "relative_path", ch.doc | first %}
+            {% if target %}
+              <li class="book-chapter-item">
+                <div class="book-chapter-row">
+                  <span class="book-chapter-num">{{ ch.number | escape }}</span>
+                  <div class="book-chapter-main">
+                    <a class="book-chapter-link" href="{{ target.url | relative_url }}">
+                      {{ ch.short_title | default: target.title | escape }}
+                    </a>
+                    {% if ch.summary %}
+                      <p class="book-chapter-summary">{{ ch.summary | escape }}</p>
+                    {% endif %}
+                  </div>
+                  {% if target.update or target.date %}
+                    <span class="book-chapter-date">
+                      {{ target.update | default: target.date | date: "%Y-%m-%d" }}
+                    </span>
+                  {% endif %}
+                </div>
+              </li>
+            {% endif %}
+          {% endfor %}
+        </ol>
+      </section>
+    {% endfor %}
+  </div>
+</div>

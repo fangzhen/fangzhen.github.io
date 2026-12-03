@@ -4,6 +4,7 @@ title: 神经网络原理与架构（五）：DSpark 半自回归草拟与推测
 tags: deepseek dspark speculative-decoding llm 深度学习 推测解码
 date: 2026-11-09
 update: 2026-11-12
+invisible: true
 ---
 
 * TOC
@@ -13,10 +14,10 @@ update: 2026-11-12
 
 本系列沿着“输入形成表示，损失训练表示变换”的主线展开：
 
-1. [前馈网络、梯度下降与反向传播]({% link _drafts/gradient_descent_and_backpropagation.md %})
-2. [循环网络、序列学习与注意力]({% link _drafts/rnn_to_attention.md %})
-3. [Decoder-only Transformer 的计算、训练与生成]({% link _drafts/decoder_only_attention.md %})
-4. [DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _drafts/deepseek_v41_flash.md %})
+1. [前馈网络、梯度下降与反向传播]({% link _llm/gradient_descent_and_backpropagation.md %})
+2. [循环网络、序列学习与注意力]({% link _llm/rnn_to_attention.md %})
+3. [Decoder-only Transformer 的计算、训练与生成]({% link _llm/decoder_only_attention.md %})
+4. [DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _llm/deepseek_v41_flash.md %})
 5. **本文：DSpark 半自回归草拟与推测解码**
 
 上一篇确定了主干网络如何从前缀计算下一 token 的条件概率分布。增量生成在得到一个词后，必须将其加入上下文并再次调用主干模型；受限于自回归的因果依赖，模型每一步前向只能串行确认一个 token，在大模型场景下显著受制于访存带宽和串行延迟。
@@ -517,7 +518,7 @@ DSpark 把生成的一轮计算拆成三个相互衔接的部分：
 
 ## 参考资料与版本边界
 
-查阅日期：2026-11-12。1017 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；报告 revision 与校验和见[主干篇]({% link _drafts/deepseek_v41_flash.md %})文末。文中的源码尺寸以 1017 配置为准，调度与训练算法以 DSpark 论文 v1 为准。
+查阅日期：2026-11-12。1017 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；报告 revision 与校验和见[主干篇]({% link _llm/deepseek_v41_flash.md %})文末。文中的源码尺寸以 1017 配置为准，调度与训练算法以 DSpark 论文 v1 为准。
 
 - [1] DeepSeek-AI，*DeepSeek-V4.1 Technical Report*，官方 `DeepSeek-V4.1-Flash` 仓库中的 `DeepSeek_V41_Tech_Report.pdf`，§2.4.3。半自回归草拟器、阶段训练关系与部署说明。
 - [2] 1017 官方仓库，`inference/config.json` 与根目录 `config.json`。草拟 block 数量、Markov head 维度与专家配置。

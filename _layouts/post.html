@@ -3,6 +3,10 @@ layout: default
 ---
 <article class="post h-entry" itemscope itemtype="http://schema.org/BlogPosting">
 
+  {%- if page.book -%}
+    {%- include book_nav_top.html -%}
+  {%- endif -%}
+
   <header class="post-header">
     <h1 class="post-title p-name" itemprop="name headline">{{ page.title | escape }}</h1>
     <p class="post-meta">
@@ -24,6 +28,11 @@ layout: default
   <div class="post-content e-content" itemprop="articleBody">
     {{ content }}
   </div>
+
+  {%- if page.book -%}
+    {%- include book_nav_bottom.html -%}
+  {%- endif -%}
+
   <script src="{{ '/assets/post-sections.js' | relative_url }}" defer></script>
 
   {%- if site.disqus.shortname -%}

@@ -791,3 +791,321 @@ pre:has(.language-mermaid) {
     border-radius: 5px;
   }
 }
+
+.book-index {
+  .book-header {
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid $grey-color-light;
+  }
+
+  .page-heading {
+    margin-bottom: 6px;
+  }
+
+  .book-subtitle {
+    margin-bottom: 6px;
+    color: $grey-color-dark;
+    font-size: 16px;
+  }
+
+  .book-stats {
+    margin-bottom: 0;
+    color: $grey-color;
+    font-size: 13px;
+  }
+
+  .book-intro {
+    margin-bottom: 28px;
+    padding: 16px 20px;
+    background: #f8f9fa;
+    border: 1px solid $grey-color-light;
+    border-radius: 6px;
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+  }
+
+  .book-part {
+    margin-bottom: 32px;
+  }
+
+  .book-part-header {
+    margin-bottom: 12px;
+  }
+
+  .book-part-number {
+    display: inline-block;
+    margin-bottom: 2px;
+    color: $grey-color;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+
+  .book-part-title {
+    margin: 0 0 6px;
+    font-size: 20px;
+    font-weight: 600;
+  }
+
+  .book-part-summary {
+    margin-bottom: 0;
+    color: $grey-color;
+    font-size: 14px;
+  }
+
+  .book-chapter-list {
+    list-style: none;
+    margin: 0;
+    border-top: 1px solid $grey-color-light;
+  }
+
+  .book-chapter-item {
+    border-bottom: 1px solid $grey-color-light;
+  }
+
+  .book-chapter-row {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    padding: 12px 4px;
+  }
+
+  .book-chapter-num {
+    flex: none;
+    min-width: 28px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    font-weight: 600;
+    color: $grey-color;
+  }
+
+  .book-chapter-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .book-chapter-link {
+    font-weight: 600;
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  .book-chapter-summary {
+    margin: 4px 0 0;
+    color: $grey-color;
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+
+  .book-chapter-date {
+    flex: none;
+    color: $grey-color;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+}
+
+.book-nav-top {
+  margin-bottom: 16px;
+  font-size: 13.5px;
+}
+
+.book-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: $grey-color;
+  margin-bottom: 8px;
+
+  a {
+    color: $grey-color-dark;
+    text-decoration: none;
+
+    &:hover {
+      color: $brand-color;
+      text-decoration: underline;
+    }
+  }
+}
+
+.book-breadcrumb-sep {
+  color: $grey-color-light;
+}
+
+.book-breadcrumb-current {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 600;
+  color: $text-color;
+}
+
+.book-outline {
+  border: 1px solid $grey-color-light;
+  border-radius: 6px;
+  background: #f8f9fa;
+
+  > summary {
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    color: $grey-color-dark;
+    cursor: pointer;
+
+    &:hover {
+      color: $text-color;
+    }
+  }
+
+  &[open] > summary {
+    border-bottom: 1px solid $grey-color-light;
+  }
+}
+
+.book-outline-body {
+  padding: 12px 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px 20px;
+}
+
+.book-outline-part-title {
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: $grey-color;
+}
+
+.book-outline-list {
+  list-style: none;
+  margin: 0;
+  font-size: 13px;
+
+  li {
+    margin-bottom: 4px;
+  }
+
+  a {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    color: $text-color;
+    text-decoration: none;
+    line-height: 1.4;
+
+    &:hover {
+      color: $brand-color;
+      text-decoration: underline;
+    }
+
+    &.is-current {
+      color: $brand-color;
+      font-weight: 600;
+    }
+  }
+}
+
+.book-outline-num {
+  flex: none;
+  min-width: 22px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: $grey-color;
+}
+
+.book-pager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid $grey-color-light;
+}
+
+.book-pager-slot {
+  display: flex;
+}
+
+.book-pager-index {
+  align-items: center;
+  justify-content: center;
+}
+
+.book-pager-next {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+.book-pager-link,
+.book-pager-home {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 14px;
+  border: 1px solid $grey-color-light;
+  border-radius: 6px;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+
+  &:hover {
+    background: #f6f8fa;
+    border-color: mix($grey-color, $grey-color-light, 50%);
+    text-decoration: none;
+  }
+}
+
+.book-pager-link {
+  width: 100%;
+}
+
+.book-pager-home {
+  font-size: 13px;
+  font-weight: 600;
+  color: $grey-color-dark;
+  white-space: nowrap;
+}
+
+.book-pager-label {
+  font-size: 12px;
+  color: $grey-color;
+  margin-bottom: 3px;
+}
+
+.book-pager-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: $text-color;
+  line-height: 1.35;
+}
+
+@media screen and (max-width: 600px) {
+  .book-index .book-chapter-row {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .book-index .book-chapter-date {
+    margin-left: 38px;
+  }
+
+  .book-pager {
+    grid-template-columns: 1fr;
+  }
+
+  .book-pager-next {
+    text-align: left;
+  }
+}
+
+@media print {
+  .book-nav-top,
+  .book-pager {
+    display: none;
+  }
+}

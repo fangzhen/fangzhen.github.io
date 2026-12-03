@@ -5,6 +5,7 @@ tags: llm vllm architecture distributed-systems memory-management
 date: 2026-11-23
 update: 2026-11-26
 featured: false
+invisible: true
 ---
 
 * TOC
@@ -14,7 +15,7 @@ featured: false
 
 ## 整体抽象与控制面接口边界
 
-[启动与模型抽象篇]({% link _drafts/vllm_v1_startup.md %}#startup-state-layer)完成了模型模块树构建、`KVCacheSpec` 收集、分组规划、跨 Worker 统一 `num_blocks` 计算及物理显存张量绑定，向 EngineCore 交付精简后的 `scheduler_kv_cache_config`。本文承接这一静态规划产物，完整展开 vLLM V1 控制面 KV Cache 管理系统的**对象模型、逻辑寻址、接口、核心算法不变量与关键函数调用链**，并介绍[调度器与单步执行闭环篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})用到的 `KVCacheManager` 请求级接口。
+[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %}#startup-state-layer)完成了模型模块树构建、`KVCacheSpec` 收集、分组规划、跨 Worker 统一 `num_blocks` 计算及物理显存张量绑定，向 EngineCore 交付精简后的 `scheduler_kv_cache_config`。本文承接这一静态规划产物，完整展开 vLLM V1 控制面 KV Cache 管理系统的**对象模型、逻辑寻址、接口、核心算法不变量与关键函数调用链**，并介绍[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})用到的 `KVCacheManager` 请求级接口。
 
 在 EngineCore 控制面中，调度器只以原始 Token 进度推进请求并通过 `KVCacheManager` 接口管理显存块；不同注意力与状态空间架构的生命周期差异、前缀哈希索引、写时拷贝以及物理块所有权全部收口在四层内部抽象之下：
 
@@ -28,7 +29,7 @@ flowchart TD
     Pool -.->|"跨 Worker 统一 block_id 约定"| Worker["Worker：已绑定物理显存张量视图"]
 ```
 
-本文源码基线与系列其余文章保持一致，为 vLLM 提交 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)。文中穿插的异构缓存实例沿用 **DeepSeek-V4.1-Flash-1017**（SM100 FlashMLA MXFP8 packed 路径、`PP=PCP=DCP=1`、开启混合缓存管理与前缀缓存），其启动期规划已将 51 份 `KVCacheSpec` 归并成 `G0`–`G3` 四个共享块池缓存组（统一物理块步幅 `422,400 B`，详细字节复算见[启动篇第三章]({% link _drafts/vllm_v1_startup.md %}#startup-flash-four-groups)）：
+本文源码基线与系列其余文章保持一致，为 vLLM 提交 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)。文中穿插的异构缓存实例沿用 **DeepSeek-V4.1-Flash-1017**（SM100 FlashMLA MXFP8 packed 路径、`PP=PCP=DCP=1`、开启混合缓存管理与前缀缓存），其启动期规划已将 51 份 `KVCacheSpec` 归并成 `G0`–`G3` 四个共享块池缓存组（统一物理块步幅 `422,400 B`，详细字节复算见[启动篇第三章]({% link _llm/vllm_v1_startup.md %}#startup-flash-four-groups)）：
 
 | 组简称 | 包含的层缓存成员 | 逻辑块跨度 | 实例化 Manager |
 | --- | --- | --- | --- |
@@ -45,7 +46,7 @@ flowchart TD
 
 ### 1. 逻辑块表与压缩寻址契约 {#kv-block-table}
 
-Token、state、page、group 与物理块的静态粒度定义以及物理显存字节偏移公式见[启动与模型抽象篇第三章]({% link _drafts/vllm_v1_startup.md %}#startup-kv-granularity)。运行期中，每个请求在每个缓存组（`kv_cache_group_id`）内由对应 Manager 维护一张逻辑块表 `block_table = req_to_blocks[req_id]`，按逻辑块下标映射到 `BlockPool` 中的物理块 `KVCacheBlock`（持有整数 `block_id`）：
+Token、state、page、group 与物理块的静态粒度定义以及物理显存字节偏移公式见[启动与模型抽象篇第三章]({% link _llm/vllm_v1_startup.md %}#startup-kv-granularity)。运行期中，每个请求在每个缓存组（`kv_cache_group_id`）内由对应 Manager 维护一张逻辑块表 `block_table = req_to_blocks[req_id]`，按逻辑块下标映射到 `BlockPool` 中的物理块 `KVCacheBlock`（持有整数 `block_id`）：
 
 - **正常活跃区间**：逻辑块与物理块一一对应；
 - **前缀共享**：多个拥有相同前缀哈希的请求同时引用同一个 `block_id`（`ref_cnt > 1`）；
@@ -62,7 +63,7 @@ state_idx = block_offset // tokens_per_state  # 物理块内对应层页面中�
 
 环形工作状态（`CircularBufferSpec`）按独立规则访问：每请求在该组恒定持有一块，在块内按固定工作行数循环覆写。
 
-单引擎多卡下的[全局组编号与块号对齐]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-kv-planning)和 [DCP 交错寻址]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-dcp)，见单引擎分布式并行篇。
+单引擎多卡下的[全局组编号与块号对齐]({% link _llm/vllm_v1_distributed_single_engine.md %}#dist-kv-planning)和 [DCP 交错寻址]({% link _llm/vllm_v1_distributed_single_engine.md %}#dist-dcp)，见单引擎分布式并行篇。
 
 ### 2. 核心数据结构、四层分工与实例化调用链
 
@@ -480,7 +481,7 @@ H[i] = hash_fn((H[i - 1] or NONE_HASH, tuple(tokens[i]), extra_keys[i]))
 
 1. **命中标记与额外预留**：`add_local_computed_blocks()` 识别到部分块命中后，先通过 `touch()` 锁定 `src`，将其记入 `_partial_hit_reqs[req_id] = (block_idx, src)`，并把 `num_cached_block` 回退至已满整块数（使后续写满私有块时重新登记整块哈希）；`get_num_blocks_to_allocate()` 相应多预留 1 个物理块。
 2. **控制面改绑与登记拷贝**：`allocate_new_blocks()` 从 `BlockPool` 借出私有块 `dst`（`ref_cnt = 1`），调用 `_apply_cow()` 将请求块表槽位 `req_to_blocks[req_id][block_idx]` 由 `src` 原地替换为 `dst`，并向 `_pending_cow_copies` 追加 `(src, dst)`。
-3. **双端保活与 Worker 步前复制**：为防止同一步的抢占或结束提前回收拷贝端点，`_apply_cow()` 保持 `src` 的命中引用，同时给 `dst` 额外执行一次 `dst.ref_cnt += 1`。调度器经 `take_kv_cache_block_copies()` 汇总 `(src, dst)` 物理块号对写入 `SchedulerOutput.kv_cache_block_copies`（不区分组或子范围），由 Worker 在本步前向之前完成整块复制（数据面实现见[Worker 与 ModelRunner 篇第一章]({% link _drafts/vllm_v1_worker_model_runner.md %}#worker-state-dispatch)）；双端保留引用挂入 `sched_step_seq + 1` 的步序栅栏，待该步执行完成后统一归还 `BlockPool`（`src` 归零后回到空闲队尾继续等待后续请求命中，`dst` 仍保留当前请求的持有引用）。
+3. **双端保活与 Worker 步前复制**：为防止同一步的抢占或结束提前回收拷贝端点，`_apply_cow()` 保持 `src` 的命中引用，同时给 `dst` 额外执行一次 `dst.ref_cnt += 1`。调度器经 `take_kv_cache_block_copies()` 汇总 `(src, dst)` 物理块号对写入 `SchedulerOutput.kv_cache_block_copies`（不区分组或子范围），由 Worker 在本步前向之前完成整块复制（数据面实现见[Worker 与 ModelRunner 篇第一章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-state-dispatch)）；双端保留引用挂入 `sched_step_seq + 1` 的步序栅栏，待该步执行完成后统一归还 `BlockPool`（`src` 归零后回到空闲队尾继续等待后续请求命中，`dst` 仍保留当前请求的持有引用）。
 
 ```mermaid
 flowchart LR
@@ -579,7 +580,7 @@ flowchart TB
 
 #### （2）统一配额准入 `num_blocks_to_allocate`
 
-- **同池原子准入**：启动期规划已通过调整各组 `block_size` 完成 Page Size 对齐（见[启动与模型抽象篇]({% link _drafts/vllm_v1_startup.md %}#startup-flash-four-groups)），所有 GPU 缓存组共用同一个 `BlockPool`，任意组借块消耗的是同一面值的显存配额。协调器汇总全部组的净增量块数（含零引用本地命中转活跃、外部接收、新增块与 CoW 块）后，`KVCacheManager.allocate_slots()` 只需一条不等式即可原子准入或拒绝，避免半途分配回滚：
+- **同池原子准入**：启动期规划已通过调整各组 `block_size` 完成 Page Size 对齐（见[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %}#startup-flash-four-groups)），所有 GPU 缓存组共用同一个 `BlockPool`，任意组借块消耗的是同一面值的显存配额。协调器汇总全部组的净增量块数（含零引用本地命中转活跃、外部接收、新增块与 CoW 块）后，`KVCacheManager.allocate_slots()` 只需一条不等式即可原子准入或拒绝，避免半途分配回滚：
 
   ```python
   num_blocks_to_allocate + watermark_blocks <= block_pool.get_num_free_blocks() - reserved_blocks
@@ -779,7 +780,7 @@ Mamba / SSM / 线性注意力维护随序列单向演进的循环压缩状态，
 
 Flash 的四个缓存组分别由 `SlidingWindowManager`（`G0`/`G1`）、`FullAttentionManager`（`G2`）与 `CircularBufferManager`（`G3`）管理，共享同一个 GPU `BlockPool`：
 - **主动退出收敛防短板**：若让仅保留 128 Token 窗口的 `G0`/`G1` 或单块工作环 `G3` 参与跨组收敛，`G2` 数万 Token 的长历史命中会被短窗截断甚至清零。因此 `G0`/`G1` 声明 `prefix_cacheable=False` 与 `prefix_replay_tokens=128`，`G3` 声明 `prefix_cacheable=False`，在 `verify_and_split_kv_cache_groups()` 中移出收敛集合。
-- **主干收敛 + 调度有界重放**：`HybridKVCacheCoordinator` 仅对 `G2` 查前缀并交付完整长历史 `hit_length`；调度器再依据 `prefix_replay_tokens` 回退至 `replay_start = hit - min(128, hit)`，通过 128 Token 的有界重算（Bounded Replay）现场重建 `G0`/`G1` 滑窗状态与 `G3` 压缩器工作环（完整单步追踪见[调度器与单步执行闭环篇第二章]({% link _drafts/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)）。
+- **主干收敛 + 调度有界重放**：`HybridKVCacheCoordinator` 仅对 `G2` 查前缀并交付完整长历史 `hit_length`；调度器再依据 `prefix_replay_tokens` 回退至 `replay_start = hit - min(128, hit)`，通过 128 Token 的有界重算（Bounded Replay）现场重建 `G0`/`G1` 滑窗状态与 `G3` 压缩器工作环（完整单步追踪见[调度器与单步执行闭环篇第二章]({% link _llm/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)）。
 
 <details markdown="1">
 <summary>进阶扩展：Hybrid SSM（Full + Mamba align）的全历史与检查点协同</summary>
@@ -826,10 +827,10 @@ vLLM V1 的 KV Cache 控制面由四层抽象协同管理异构缓存，各层�
 
 ### 系列前后衔接
 
-- [启动与模型抽象]({% link _drafts/vllm_v1_startup.md %})：上游静态规划过程，完成 51 份 `KVCacheSpec` 收集、分组、Page Size 对齐、物理显存张量绑定并交付 `scheduler_kv_cache_config`。
-- [调度器与单步执行闭环]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：下游控制面消费方，围绕 `Scheduler.schedule()` / `update_from_output()` 追踪执行预算、队列状态机、DeepSeek-V4.1 Flash 运行切片、异步调度与抢占。
-- [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：数据面执行闭环，追踪 V2 `GPUModelRunner` 如何通过 `BlockTables` 同步增量块号、屏蔽滑窗前缀、计算物理槽位并执行块清零与 CoW 物理拷贝。
-- [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：展开单 `EngineCore` 内的通信底座、Executor 指令下发、全局 KV 规划与 TP/PP/PCP/DCP 数据面执行。
-- [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开多个各自持有独立 `KVCacheManager` 与块池的 DP `EngineCore` 如何通过 Wave 协议与 Wide-EP 协同执行。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：横向扩展篇，深入 KV Cache 超出单实例 GPU 显存边界后的 Connector 协议、NIXL PD 分离与多级分层卸载。
-- [请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})：串联 Frontend、EngineCore、Scheduler 与 Worker 的端到端流式生成主线。
+- [启动与模型抽象]({% link _llm/vllm_v1_startup.md %})：上游静态规划过程，完成 51 份 `KVCacheSpec` 收集、分组、Page Size 对齐、物理显存张量绑定并交付 `scheduler_kv_cache_config`。
+- [调度器与单步执行闭环]({% link _llm/vllm_v1_scheduler_kv_cache.md %})：下游控制面消费方，围绕 `Scheduler.schedule()` / `update_from_output()` 追踪执行预算、队列状态机、DeepSeek-V4.1 Flash 运行切片、异步调度与抢占。
+- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：数据面执行闭环，追踪 V2 `GPUModelRunner` 如何通过 `BlockTables` 同步增量块号、屏蔽滑窗前缀、计算物理槽位并执行块清零与 CoW 物理拷贝。
+- [单引擎分布式并行]({% link _llm/vllm_v1_distributed_single_engine.md %})：展开单 `EngineCore` 内的通信底座、Executor 指令下发、全局 KV 规划与 TP/PP/PCP/DCP 数据面执行。
+- [大规模 MoE 分布式并行]({% link _llm/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开多个各自持有独立 `KVCacheManager` 与块池的 DP `EngineCore` 如何通过 Wave 协议与 Wide-EP 协同执行。
+- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：横向扩展篇，深入 KV Cache 超出单实例 GPU 显存边界后的 Connector 协议、NIXL PD 分离与多级分层卸载。
+- [请求生命周期]({% link _llm/vllm_v1_request_lifecycle.md %})：串联 Frontend、EngineCore、Scheduler 与 Worker 的端到端流式生成主线。

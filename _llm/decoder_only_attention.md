@@ -4,6 +4,7 @@ title: 神经网络原理与架构（三）：Decoder-only Transformer 的计算
 tags: attention transformer decoder-only llm 深度学习
 date: 2026-10-23
 update: 2026-11-11
+invisible: true
 ---
 
 * TOC
@@ -13,15 +14,15 @@ update: 2026-11-11
 
 本系列围绕两条线索展开：**输入逐层变成适合预测的表示，最终损失通过梯度训练这些表示变换。** 文本模型是主要对象；预训练、指令微调和后训练只交代其作用，不展开完整训练配方。
 
-1. [神经网络原理与架构（一）：前馈网络、梯度下降与反向传播]({% link _drafts/gradient_descent_and_backpropagation.md %})
-2. [神经网络原理与架构（二）：循环网络、序列学习与注意力]({% link _drafts/rnn_to_attention.md %})
-3. [神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成]({% link _drafts/decoder_only_attention.md %})
-4. [神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _drafts/deepseek_v41_flash.md %})
-5. [神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码]({% link _drafts/dspark_speculative_decoding.md %})
+1. [神经网络原理与架构（一）：前馈网络、梯度下降与反向传播]({% link _llm/gradient_descent_and_backpropagation.md %})
+2. [神经网络原理与架构（二）：循环网络、序列学习与注意力]({% link _llm/rnn_to_attention.md %})
+3. [神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成]({% link _llm/decoder_only_attention.md %})
+4. [神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆]({% link _llm/deepseek_v41_flash.md %})
+5. [神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码]({% link _llm/dspark_speculative_decoding.md %})
 
 ## 一、Decoder-only 的整体计算链
 
-[上一篇：循环网络与注意力]({% link _drafts/rnn_to_attention.md %})用 RNN 建立了一个完整流程：**前向传播得到预测，目标定义损失，反向传播计算梯度，优化器更新参数**。本文沿用这一视角，只改变负责组织上下文信息的网络结构。
+[上一篇：循环网络与注意力]({% link _llm/rnn_to_attention.md %})用 RNN 建立了一个完整流程：**前向传播得到预测，目标定义损失，反向传播计算梯度，优化器更新参数**。本文沿用这一视角，只改变负责组织上下文信息的网络结构。
 
 对于“我 / 喜欢 / 苹果”，RNN 依次更新一个隐状态；本文的 Decoder-only 则在每层保留各位置的表示，并通过因果自注意力，让当前位置读取允许访问的前缀信息。改变的是信息通路，不是下一词预测这个目标。
 
@@ -872,7 +873,7 @@ $$
 
 标准稠密模型的几个资源开销，给这些变体提供了定位：逐层保存历史 K/V 会占用存储，稠密注意力会随可见历史增长，完整 FFN 每次调用都使用全部参数。GQA 调整 KV 共享关系，MoE 调整单位置使用的 FFN 参数，其他结构则改变历史表示与访问方式。
 
-[下一篇]({% link _drafts/deepseek_v41_flash.md %})据此阅读 DeepSeek-V4.1-Flash：从单路残差到多路读写，从逐层历史到共享记忆，从全范围聚合到压缩与稀疏选择。Qwen3 的 GQA、SwiGLU、RoPE 与 RMSNorm 等模块组合可以作为另一种具体配置对照。[14]
+[下一篇]({% link _llm/deepseek_v41_flash.md %})据此阅读 DeepSeek-V4.1-Flash：从单路残差到多路读写，从逐层历史到共享记忆，从全范围聚合到压缩与稀疏选择。Qwen3 的 GQA、SwiGLU、RoPE 与 RMSNorm 等模块组合可以作为另一种具体配置对照。[14]
 
 ## 八、总结与进一步学习
 

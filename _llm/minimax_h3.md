@@ -5,6 +5,7 @@ tags: minimax diffusion dit multimodal 深度学习
 date: 2026-11-27
 update: 2026-12-01
 featured: false
+invisible: true
 ---
 
 * TOC

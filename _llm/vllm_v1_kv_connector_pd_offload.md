@@ -5,6 +5,7 @@ tags: llm vllm architecture distributed-systems memory-management
 date: 2026-11-23
 update: 2026-11-27
 featured: false
+invisible: true
 ---
 
 * TOC
@@ -22,8 +23,8 @@ vLLM V1 将这两类看似不同的需求收口到同一套运行时扩展层—
 
 在 vLLM V1 体系中，KV Connector 位于单引擎执行内核与外部存储/对端实例的交界处，是运行时主循环的**横向扩展层**：
 
-- **与单引擎并行的关系**：TP、PP、PCP 与 DCP 共同决定单个 `EngineCore` 内各 Worker 的 KV 张量切分方式（见[单引擎分布式并行篇]({% link _drafts/vllm_v1_distributed_single_engine.md %})）。KV Connector 站在这些并行拓扑之上，把调度侧的逻辑块号映射到 Worker 侧已注册的显存或主机内存页。
-- **与跨引擎 DP / Wide-EP 的关系**：在 PD 分离部署中，Prefill 池与 Decode 池各自内部可以独立运行数据并行或大规模 Wide-EP（见[大规模 MoE 分布式并行篇]({% link _drafts/vllm_v1_distributed_moe.md %})）；两池之间各自推进前向步进，按请求粒度经由 KV Connector 交接 KV 状态，无跨池前向锁步。
+- **与单引擎并行的关系**：TP、PP、PCP 与 DCP 共同决定单个 `EngineCore` 内各 Worker 的 KV 张量切分方式（见[单引擎分布式并行篇]({% link _llm/vllm_v1_distributed_single_engine.md %})）。KV Connector 站在这些并行拓扑之上，把调度侧的逻辑块号映射到 Worker 侧已注册的显存或主机内存页。
+- **与跨引擎 DP / Wide-EP 的关系**：在 PD 分离部署中，Prefill 池与 Decode 池各自内部可以独立运行数据并行或大规模 Wide-EP（见[大规模 MoE 分布式并行篇]({% link _llm/vllm_v1_distributed_moe.md %})）；两池之间各自推进前向步进，按请求粒度经由 KV Connector 交接 KV 状态，无跨池前向锁步。
 - **与本地块池的关系**：分层卸载（Offloading / Tiering）挂接在单实例的 `KVCacheManager` 与 `BlockPool` 外围，把 GPU 显存扩展为“GPU 热区 → CPU 固定预算主机池 → 二级共享介质”的多级缓存。
 
 ### 1. 同引擎控制面与跨实例数据面拓扑
@@ -462,7 +463,7 @@ NixlPushWorker.get_transfer_results()                                # vllm/dist
 
 首次跨实例通信前，Worker 后台线程经 ZMQ `REQ` 向对端 Scheduler 的 ZMQ `ROUTER` 按 `(PP rank, TP rank)` 拉取封装为 msgpack 的 `NixlHandshakePayload`：首先校验 `compatibility_hash`（由 `compute_nixl_compatibility_hash()` 计算），再逐项校验运行时 TP 规模、块大小比值与 KV 内存布局是否落在受支持的兼容组合边界之内，校验通过后注册远端 NIXL Agent 与内存描述符。
 
-在受支持的兼容组合内，NIXL 通过 `TPMapping` / `TransferTopology`（`nixl/tp_mapping.py` 与 `kv_connector/utils.py`）和页展开/后处理完成精确映射（单引擎内布局细节见[单引擎分布式并行篇 TP 副本]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-tp)与 [DCP 交错寻址]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-dcp)；说明：`kv_cache_groups_tp_replicas()` 也供 Offloading 配置推导副本数，NIXL 具体的源 rank 与槽位选择由 `compute_tp_mapping()` 统一计算）：
+在受支持的兼容组合内，NIXL 通过 `TPMapping` / `TransferTopology`（`nixl/tp_mapping.py` 与 `kv_connector/utils.py`）和页展开/后处理完成精确映射（单引擎内布局细节见[单引擎分布式并行篇 TP 副本]({% link _llm/vllm_v1_distributed_single_engine.md %}#dist-tp)与 [DCP 交错寻址]({% link _llm/vllm_v1_distributed_single_engine.md %}#dist-dcp)；说明：`kv_cache_groups_tp_replicas()` 也供 Offloading 配置推导副本数，NIXL 具体的源 rank 与槽位选择由 `compute_tp_mapping()` 统一计算）：
 
 ![NIXL 异构 TP 切片映射与增量页展开]({{ '/assets/static/vllm_v1/kv_nixl_tp_mapping.svg' | relative_url }})
 
@@ -605,7 +606,7 @@ tier2 -> cpu: 二级命中先异步 Promotion\n(不直接走二级→GPU) {class
 
 ### 1. HMA 多组部分恢复与有界重放 {#connector-hma}
 
-在混合内存架构（HMA）模型中，不同缓存组保存着语义截然不同的状态。沿用[调度器篇]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})中的 **DeepSeek-V4.1 Flash（`G0`–`G3`）** 案例（`G0`/`G1` 为 128 Token 滑动窗口组，`G2` 为全历史长上下文组，`G3` 为环形压缩器工作组）：外部共享缓存或 `OffloadingConnector` 通常仅持久化跨请求可复用的长历史组 `G2`，而 PD 分离传输（如 NIXL）则会迁移全部 `G0`–`G3` 物理块。
+在混合内存架构（HMA）模型中，不同缓存组保存着语义截然不同的状态。沿用[调度器篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})中的 **DeepSeek-V4.1 Flash（`G0`–`G3`）** 案例（`G0`/`G1` 为 128 Token 滑动窗口组，`G2` 为全历史长上下文组，`G3` 为环形压缩器工作组）：外部共享缓存或 `OffloadingConnector` 通常仅持久化跨请求可复用的长历史组 `G2`，而 PD 分离传输（如 NIXL）则会迁移全部 `G0`–`G3` 物理块。
 
 当外部加载完成后，调度器在下一次 `schedule()` 中按缓存组集合精确判定是否触发有界重放：
 
@@ -712,10 +713,10 @@ vLLM V1 KV Connector 通过“**控制面窄状态机 + 数据面零侵入钩子
 
 ### 系列前后衔接
 
-- [启动与模型抽象]({% link _drafts/vllm_v1_startup.md %})：静态配置、模型构建、`G0`–`G3` 分组规划与显存张量绑定，是 KV Connector 注册显存与校验兼容性的起点。
-- [请求生命周期]({% link _drafts/vllm_v1_request_lifecycle.md %})：串联 OpenAI API、`SamplingParams`、`EngineCoreRequest`、`OutputProcessor` 与流式响应主线，承接本文 `kv_transfer_params` 的端到端流转。
-- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %})：本地 `BlockPool`、链式前缀哈希、`MambaManager` 边界状态与分布式块映射，是理解外部键构造与源块保护的基础。
-- [调度器与单步执行闭环]({% link _drafts/vllm_v1_scheduler_kv_cache.md %})：聚焦单步预算、抢占、异步调度占位与 DeepSeek-V4.1 Flash 的 SWA 有界重放主干。
-- [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：展开 V2 Runner 组织输入批次、执行块清零/CoW、模型前向与驱动 `ActiveKVConnector` 的精确上下文。
-- [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，剖析单个 `EngineCore` 内的 TP、PP、PCP 与 DCP 张量布局，与本文 NIXL 异构映射及 `CanonicalPageMapping` 直接对接。
-- [大规模 MoE 分布式并行]({% link _drafts/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 DP 锁步与 Wide-EP；PD 分离集群中 P 池与 D 池可各自独立运行 Wide-EP，两池之间经本文的 KV Connector 按请求交接状态。
+- [启动与模型抽象]({% link _llm/vllm_v1_startup.md %})：静态配置、模型构建、`G0`–`G3` 分组规划与显存张量绑定，是 KV Connector 注册显存与校验兼容性的起点。
+- [请求生命周期]({% link _llm/vllm_v1_request_lifecycle.md %})：串联 OpenAI API、`SamplingParams`、`EngineCoreRequest`、`OutputProcessor` 与流式响应主线，承接本文 `kv_transfer_params` 的端到端流转。
+- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %})：本地 `BlockPool`、链式前缀哈希、`MambaManager` 边界状态与分布式块映射，是理解外部键构造与源块保护的基础。
+- [调度器与单步执行闭环]({% link _llm/vllm_v1_scheduler_kv_cache.md %})：聚焦单步预算、抢占、异步调度占位与 DeepSeek-V4.1 Flash 的 SWA 有界重放主干。
+- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：展开 V2 Runner 组织输入批次、执行块清零/CoW、模型前向与驱动 `ActiveKVConnector` 的精确上下文。
+- [单引擎分布式并行]({% link _llm/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，剖析单个 `EngineCore` 内的 TP、PP、PCP 与 DCP 张量布局，与本文 NIXL 异构映射及 `CanonicalPageMapping` 直接对接。
+- [大规模 MoE 分布式并行]({% link _llm/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 DP 锁步与 Wide-EP；PD 分离集群中 P 池与 D 池可各自独立运行 Wide-EP，两池之间经本文的 KV Connector 按请求交接状态。

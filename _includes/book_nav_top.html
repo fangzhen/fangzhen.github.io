@@ -1,0 +1,67 @@
+{% assign book = site.data[page.book] %}
+{% if book %}
+  {% assign docs = site[book.collection] %}
+  {% assign index_doc = docs | where: "relative_path", book.index_doc | first %}
+  {% assign current_part = nil %}
+  {% assign current_chapter = nil %}
+  {% assign current_index = 0 %}
+  {% assign total_chapters = 0 %}
+
+  {% for part in book.parts %}
+    {% for ch in part.chapters %}
+      {% assign total_chapters = total_chapters | plus: 1 %}
+      {% if ch.doc == page.relative_path %}
+        {% assign current_part = part %}
+        {% assign current_chapter = ch %}
+        {% assign current_index = total_chapters %}
+      {% endif %}
+    {% endfor %}
+  {% endfor %}
+
+  {% if current_chapter %}
+    <nav class="book-nav-top" aria-label="章节位置与目录">
+      <div class="book-breadcrumb">
+        {% if index_doc %}
+          <a href="{{ index_doc.url | relative_url }}">{{ book.short_title | default: book.title | escape }}</a>
+        {% else %}
+          <span>{{ book.short_title | default: book.title | escape }}</span>
+        {% endif %}
+        <span class="book-breadcrumb-sep" aria-hidden="true">/</span>
+        <a href="{{ index_doc.url | relative_url }}#{{ current_part.id | escape }}">{{ current_part.number | escape }}：{{ current_part.title | escape }}</a>
+        <span class="book-breadcrumb-sep" aria-hidden="true">/</span>
+        <span class="book-breadcrumb-current">{{ current_chapter.number | escape }}</span>
+      </div>
+
+      <details class="book-outline">
+        <summary>全书目录（{{ current_index }} / {{ total_chapters }}）</summary>
+        <div class="book-outline-body">
+          {% for part in book.parts %}
+            <div class="book-outline-part">
+              <div class="book-outline-part-title">{{ part.number | escape }}：{{ part.title | escape }}</div>
+              <ol class="book-outline-list">
+                {% for ch in part.chapters %}
+                  {% assign target = docs | where: "relative_path", ch.doc | first %}
+                  {% if target %}
+                    <li>
+                      {% if ch.doc == page.relative_path %}
+                        <a class="is-current" aria-current="page" href="{{ target.url | relative_url }}">
+                          <span class="book-outline-num">{{ ch.number | escape }}</span>
+                          <span>{{ ch.short_title | default: target.title | escape }}</span>
+                        </a>
+                      {% else %}
+                        <a href="{{ target.url | relative_url }}">
+                          <span class="book-outline-num">{{ ch.number | escape }}</span>
+                          <span>{{ ch.short_title | default: target.title | escape }}</span>
+                        </a>
+                      {% endif %}
+                    </li>
+                  {% endif %}
+                {% endfor %}
+              </ol>
+            </div>
+          {% endfor %}
+        </div>
+      </details>
+    </nav>
+  {% endif %}
+{% endif %}

@@ -57,6 +57,9 @@ collections:
   notes:
     output: true
     order: 10
+  llm:
+    output: true
+    order: 15
   readings:
     output: true
     order: 20
@@ -66,3 +69,10 @@ collections:
   scraps:
     output: true
     order: 40
+defaults:
+  - scope:
+      path: ""
+      type: llm
+    values:
+      layout: post
+      book: llm_book

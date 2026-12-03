@@ -5,6 +5,7 @@ tags: llm vllm architecture distributed-systems moe
 date: 2026-11-24
 update: 2026-11-26
 featured: false
+invisible: true
 ---
 
 * TOC
@@ -14,7 +15,7 @@ featured: false
 
 ## 跨引擎 MoE 分布式并行的整体视角
 
-在[单引擎分布式并行篇]({% link _drafts/vllm_v1_distributed_single_engine.md %})中，唯一一个 `EngineCore` 做出调度决策，再把同一份 `SchedulerOutput` 广播下发给旗下的所有 Worker 共同执行。然而在部署具备上百个路由专家的大规模稀疏混合专家模型（MoE，例如 DeepSeek-V3 架构）时，Attention 与 MoE 两个子模块对并行维度的需求明显分叉：
+在[单引擎分布式并行篇]({% link _llm/vllm_v1_distributed_single_engine.md %})中，唯一一个 `EngineCore` 做出调度决策，再把同一份 `SchedulerOutput` 广播下发给旗下的所有 Worker 共同执行。然而在部署具备上百个路由专家的大规模稀疏混合专家模型（MoE，例如 DeepSeek-V3 架构）时，Attention 与 MoE 两个子模块对并行维度的需求明显分叉：
 
 - **Attention 与 KV Cache 倾向数据并行（DP）**：若把几十张 GPU 全部放入同一个 TP 组，单卡分得的注意力头数会过少（甚至退化为 KV 头复制），而且每层都需要跨机 AllReduce。将集群拆分为多个独立的 `EngineCore`（DP 副本），每个引擎使用较小的本地 TP 独立维护请求队列与 KV Cache，可以控制单引擎通信域规模并扩展并发吞吐。
 - **MoE 路由专家倾向跨引擎大专家并行（Wide-EP）**：若每个 DP 副本都完整保存全部路由专家权重，单卡显存开销成倍放大，且单副本路由到单个专家的 token 批量偏小。把路由专家分散到跨 $$\mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$$ 的全部 GPU 上，让多个 DP 引擎共享同一套分布式专家池，既分摊单卡权重显存，又汇聚多副本的 token 提升专家 GEMM 利用率。
@@ -653,7 +654,7 @@ flowchart LR
 
 ### 系列前后衔接
 
-- [单引擎分布式并行]({% link _drafts/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，讲清五维 Rank 网格、通信原语、Executor 控制面广播下发以及引擎内的 TP/SP/PP/PCP/DCP，是本文跨引擎 Wide-EP 与 MoE SP 的前置基础。
-- [Worker 与 ModelRunner]({% link _drafts/vllm_v1_worker_model_runner.md %})：单卡与单引擎 V2 `GPUModelRunner` 数据面主线，本文的 `sync_cudagraph_and_dp_padding`、DBO 微批执行与 `EplbState` 均挂载在其前向执行周期中。
-- [KV Cache 管理与核心算法]({% link _drafts/vllm_v1_kv_cache_internals.md %}#kv-block-table)：多引擎 DP 下每个 `EngineCore` 独立持有各自的 `KVCacheManager` 与块池；引擎内部的多卡布局见[单引擎分布式并行篇的 KV 规划]({% link _drafts/vllm_v1_distributed_single_engine.md %}#dist-kv-planning)。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _drafts/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面）；大规模 MoE 可按需与 PD 分离组合（例如 P 池与 D 池采用不同 All-to-All 后端），经由 `KVConnector` 在两池之间交接 KV 状态。
+- [单引擎分布式并行]({% link _llm/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，讲清五维 Rank 网格、通信原语、Executor 控制面广播下发以及引擎内的 TP/SP/PP/PCP/DCP，是本文跨引擎 Wide-EP 与 MoE SP 的前置基础。
+- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：单卡与单引擎 V2 `GPUModelRunner` 数据面主线，本文的 `sync_cudagraph_and_dp_padding`、DBO 微批执行与 `EplbState` 均挂载在其前向执行周期中。
+- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-table)：多引擎 DP 下每个 `EngineCore` 独立持有各自的 `KVCacheManager` 与块池；引擎内部的多卡布局见[单引擎分布式并行篇的 KV 规划]({% link _llm/vllm_v1_distributed_single_engine.md %}#dist-kv-planning)。
+- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面）；大规模 MoE 可按需与 PD 分离组合（例如 P 池与 D 池采用不同 All-to-All 后端），经由 `KVConnector` 在两池之间交接 KV 状态。
