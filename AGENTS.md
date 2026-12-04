@@ -1,6 +1,6 @@
 # 仓库说明
 
-这是一个使用 Jekyll 构建的文档站点。`_notes`、`_llm`、`_readings`、`_cases`、`_scraps` 存放已发布内容（其中 `_llm` 由 `_data/llm_book.yml` 编排书籍目录与章节导航），`_drafts` 存放草稿；`org` 存放orgmode源文件，不会被自动构建；`_site` 是生成目录。
+这是一个使用 Jekyll 构建的文档站点。`_notes`、`_llm`、`_readings`、`_cases`、`_scraps` 存放已发布内容（其中 `_llm` 由 `_data/llm_book.yml` 编排书籍目录、章节导航与 `status: planned` 规划章节，跨章引用优先通过 `_includes/book_ref.html` 按章节 `id` 引用以避开写死编号），`_drafts` 存放草稿；`org` 存放orgmode源文件，不会被自动构建；`_site` 是生成目录。
 
 如需独立验证站点或文章构建（如语法/Liquid 检查），请使用临时目录作为输出目标（例如 `TMP_DEST=$(mktemp -d) && bundle exec jekyll build --drafts --destination "$TMP_DEST" && rm -rf "$TMP_DEST"`），切勿直接输出到默认的 `_site`，否则，会与`jekyll serve` 并发运行时造成竞态导致内容 404。
 

@@ -1044,6 +1044,15 @@ pre:has(.language-mermaid) {
   white-space: nowrap;
 }
 
+.book-ref-planned {
+  color: $grey-color-dark;
+
+  .book-ref-status {
+    color: $grey-color;
+    font-size: 0.9em;
+  }
+}
+
 .book-outline-num {
   flex: none;
   min-width: 22px;

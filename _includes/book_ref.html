@@ -1,0 +1,44 @@
+{%- assign book_key = include.book | default: page.book | default: "llm_book" -%}
+{%- assign book = site.data[book_key] -%}
+{%- assign ref_part = nil -%}
+{%- assign ref_part_index = 0 -%}
+{%- assign ref_chapter = nil -%}
+{%- assign ref_doc = nil -%}
+{%- if book and include.id -%}
+  {%- assign docs = site[book.collection] -%}
+  {%- for part in book.parts -%}
+    {%- for ch in part.chapters -%}
+      {%- if ch.id == include.id -%}
+        {%- assign ref_part = part -%}
+        {%- assign ref_part_index = forloop.index -%}
+        {%- assign ref_chapter = ch -%}
+        {%- if ch.status != "planned" and ch.doc -%}
+          {%- assign ref_doc = docs | where: "relative_path", ch.doc | first -%}
+        {%- endif -%}
+      {%- endif -%}
+    {%- endfor -%}
+  {%- endfor -%}
+{%- endif -%}
+{%- if ref_chapter -%}
+  {%- if include.label -%}
+    {%- assign ref_text = include.label -%}
+  {%- else -%}
+    {%- assign raw_title = ref_doc.title | default: ref_chapter.title -%}
+    {%- capture ref_text -%}《{{ raw_title }}》{%- endcapture -%}
+  {%- endif -%}
+  {%- if include.numbered -%}
+    {%- capture ref_number -%}{%- include book_chapter_number.html part=ref_part index=ref_part_index -%}{%- endcapture -%}
+    {%- capture ref_text -%}第 {{ ref_number }} 章{{ ref_text }}{%- endcapture -%}
+  {%- endif -%}
+  {%- if ref_doc -%}
+    {%- assign ref_url = ref_doc.url | relative_url -%}
+    {%- if include.anchor -%}
+      {%- capture ref_url -%}{{ ref_url }}#{{ include.anchor }}{%- endcapture -%}
+    {%- endif -%}
+    <a class="book-ref" href="{{ ref_url }}">{{ ref_text | escape }}</a>
+  {%- else -%}
+    <span class="book-ref-planned">{{ ref_text | escape }}<span class="book-ref-status">（规划中）</span></span>
+  {%- endif -%}
+{%- else -%}
+  <span class="book-ref-missing">[missing book_ref: {{ include.id | escape }}]</span>
+{%- endif -%}
