@@ -1,6 +1,6 @@
 ---
 layout: post
-title: 神经网络原理与架构（一）：前馈网络、梯度下降与反向传播
+title: 前馈网络、梯度下降与反向传播
 tags: backpropagation 梯度下降 神经网络
 date: 2026-10-19
 update: 2026-11-09

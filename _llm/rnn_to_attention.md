@@ -1,6 +1,6 @@
 ---
 layout: post
-title: 神经网络原理与架构（二）：循环网络、序列学习与注意力
+title: 循环网络、序列学习与注意力
 tags: rnn lstm seq2seq attention transformer 深度学习
 date: 2026-10-22
 update: 2026-11-10

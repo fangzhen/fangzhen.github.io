@@ -3,9 +3,20 @@ layout: default
 ---
 {% assign book = site.data[page.book] %}
 {% assign docs = site[book.collection] %}
-{% assign total_chapters = 0 %}
+{% assign published_chapters = 0 %}
+{% assign planned_chapters = 0 %}
 {% for part in book.parts %}
-  {% assign total_chapters = total_chapters | plus: part.chapters.size %}
+  {% for ch in part.chapters %}
+    {% assign target = nil %}
+    {% if ch.status != "planned" and ch.doc %}
+      {% assign target = docs | where: "relative_path", ch.doc | first %}
+    {% endif %}
+    {% if target %}
+      {% assign published_chapters = published_chapters | plus: 1 %}
+    {% elsif ch.status == "planned" %}
+      {% assign planned_chapters = planned_chapters | plus: 1 %}
+    {% endif %}
+  {% endfor %}
 {% endfor %}
 
 <div class="home book-index">
@@ -14,7 +25,9 @@ layout: default
     {% if book.subtitle %}
       <p class="book-subtitle">{{ book.subtitle | escape }}</p>
     {% endif %}
-    <p class="book-stats">共 {{ book.parts.size }} 部分 · {{ total_chapters }} 篇</p>
+    <p class="book-stats">
+      共 {{ book.parts.size }} 部分 · 已发布 {{ published_chapters }} 篇{% if planned_chapters > 0 %} · 规划中 {{ planned_chapters }} 篇{% endif %}
+    </p>
   </header>
 
   {% assign trimmed_content = content | strip %}
@@ -37,14 +50,17 @@ layout: default
 
         <ol class="book-chapter-list">
           {% for ch in part.chapters %}
-            {% assign target = docs | where: "relative_path", ch.doc | first %}
+            {% assign target = nil %}
+            {% if ch.status != "planned" and ch.doc %}
+              {% assign target = docs | where: "relative_path", ch.doc | first %}
+            {% endif %}
             {% if target %}
               <li class="book-chapter-item">
                 <div class="book-chapter-row">
                   <span class="book-chapter-num">{{ ch.number | escape }}</span>
                   <div class="book-chapter-main">
                     <a class="book-chapter-link" href="{{ target.url | relative_url }}">
-                      {{ ch.short_title | default: target.title | escape }}
+                      {{ target.title | default: ch.title | escape }}
                     </a>
                     {% if ch.summary %}
                       <p class="book-chapter-summary">{{ ch.summary | escape }}</p>
@@ -55,6 +71,19 @@ layout: default
                       {{ target.update | default: target.date | date: "%Y-%m-%d" }}
                     </span>
                   {% endif %}
+                </div>
+              </li>
+            {% elsif ch.status == "planned" %}
+              <li class="book-chapter-item is-planned">
+                <div class="book-chapter-row">
+                  <span class="book-chapter-num">{{ ch.number | escape }}</span>
+                  <div class="book-chapter-main">
+                    <span class="book-chapter-title">{{ ch.title | escape }}</span>
+                    {% if ch.summary %}
+                      <p class="book-chapter-summary">{{ ch.summary | escape }}</p>
+                    {% endif %}
+                  </div>
+                  <span class="book-chapter-badge">规划中</span>
                 </div>
               </li>
             {% endif %}

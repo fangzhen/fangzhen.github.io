@@ -5,15 +5,21 @@
   {% assign current_part = nil %}
   {% assign current_chapter = nil %}
   {% assign current_index = 0 %}
-  {% assign total_chapters = 0 %}
+  {% assign published_chapters = 0 %}
 
   {% for part in book.parts %}
     {% for ch in part.chapters %}
-      {% assign total_chapters = total_chapters | plus: 1 %}
-      {% if ch.doc == page.relative_path %}
-        {% assign current_part = part %}
-        {% assign current_chapter = ch %}
-        {% assign current_index = total_chapters %}
+      {% assign target = nil %}
+      {% if ch.status != "planned" and ch.doc %}
+        {% assign target = docs | where: "relative_path", ch.doc | first %}
+      {% endif %}
+      {% if target %}
+        {% assign published_chapters = published_chapters | plus: 1 %}
+        {% if ch.doc == page.relative_path %}
+          {% assign current_part = part %}
+          {% assign current_chapter = ch %}
+          {% assign current_index = published_chapters %}
+        {% endif %}
       {% endif %}
     {% endfor %}
   {% endfor %}
@@ -22,9 +28,9 @@
     <nav class="book-nav-top" aria-label="章节位置与目录">
       <div class="book-breadcrumb">
         {% if index_doc %}
-          <a href="{{ index_doc.url | relative_url }}">{{ book.short_title | default: book.title | escape }}</a>
+          <a href="{{ index_doc.url | relative_url }}">{{ book.title | escape }}</a>
         {% else %}
-          <span>{{ book.short_title | default: book.title | escape }}</span>
+          <span>{{ book.title | escape }}</span>
         {% endif %}
         <span class="book-breadcrumb-sep" aria-hidden="true">/</span>
         <a href="{{ index_doc.url | relative_url }}#{{ current_part.id | escape }}">{{ current_part.number | escape }}：{{ current_part.title | escape }}</a>
@@ -33,27 +39,38 @@
       </div>
 
       <details class="book-outline">
-        <summary>全书目录（{{ current_index }} / {{ total_chapters }}）</summary>
+        <summary>全书目录（已发布 {{ current_index }} / {{ published_chapters }}）</summary>
         <div class="book-outline-body">
           {% for part in book.parts %}
             <div class="book-outline-part">
               <div class="book-outline-part-title">{{ part.number | escape }}：{{ part.title | escape }}</div>
               <ol class="book-outline-list">
                 {% for ch in part.chapters %}
-                  {% assign target = docs | where: "relative_path", ch.doc | first %}
+                  {% assign target = nil %}
+                  {% if ch.status != "planned" and ch.doc %}
+                    {% assign target = docs | where: "relative_path", ch.doc | first %}
+                  {% endif %}
                   {% if target %}
                     <li>
                       {% if ch.doc == page.relative_path %}
                         <a class="is-current" aria-current="page" href="{{ target.url | relative_url }}">
                           <span class="book-outline-num">{{ ch.number | escape }}</span>
-                          <span>{{ ch.short_title | default: target.title | escape }}</span>
+                          <span>{{ target.title | default: ch.title | escape }}</span>
                         </a>
                       {% else %}
                         <a href="{{ target.url | relative_url }}">
                           <span class="book-outline-num">{{ ch.number | escape }}</span>
-                          <span>{{ ch.short_title | default: target.title | escape }}</span>
+                          <span>{{ target.title | default: ch.title | escape }}</span>
                         </a>
                       {% endif %}
+                    </li>
+                  {% elsif ch.status == "planned" %}
+                    <li class="is-planned">
+                      <span class="book-outline-planned">
+                        <span class="book-outline-num">{{ ch.number | escape }}</span>
+                        <span>{{ ch.title | escape }}</span>
+                        <span class="book-outline-badge">规划中</span>
+                      </span>
                     </li>
                   {% endif %}
                 {% endfor %}

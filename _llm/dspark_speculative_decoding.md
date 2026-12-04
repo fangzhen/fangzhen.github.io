@@ -1,6 +1,6 @@
 ---
 layout: post
-title: 神经网络原理与架构（五）：DSpark 半自回归草拟与推测解码
+title: DSpark 半自回归草拟与推测解码
 tags: deepseek dspark speculative-decoding llm 深度学习 推测解码
 date: 2026-11-09
 update: 2026-11-12

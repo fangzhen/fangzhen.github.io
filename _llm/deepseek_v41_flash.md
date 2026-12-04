@@ -1,6 +1,6 @@
 ---
 layout: post
-title: 神经网络原理与架构（四）：DeepSeek-V4.1-Flash 的主干结构与条件记忆
+title: DeepSeek-V4.1-Flash 的主干结构与条件记忆
 tags: deepseek attention transformer llm 深度学习
 date: 2026-10-27
 update: 2026-11-11
@@ -800,7 +800,7 @@ $$
 
 解码器中每层的 Query 和局部 KV 仍从本层输入产生，而全局条目来自这份共享记忆。因此当前表示继续沿层更新，全局历史的来源则保持在编码器边界。
 
-编码器与解码器处理同一条自回归序列，查询 $$t$$ 只读取其允许的前缀。这种结构也为快速 Prefill 创造了条件；具体如何减少后半段工作并恢复局部状态，见[高效推理架构与系统落地]({% link _llm/deepseek_v41_flash_efficient_inference.md %})。
+编码器与解码器处理同一条自回归序列，查询 $$t$$ 只读取其允许的前缀。这种结构也为长上下文 Prefill 阶段裁剪解码器侧重算创造了条件。
 
 ## 八、训练中的梯度传播与参数更新
 

@@ -5,52 +5,55 @@
   {% assign found_current = false %}
   {% assign prev_part = nil %}
   {% assign prev_chapter = nil %}
+  {% assign prev_doc = nil %}
   {% assign current_chapter = nil %}
   {% assign next_part = nil %}
   {% assign next_chapter = nil %}
+  {% assign next_doc = nil %}
   {% assign last_part = nil %}
   {% assign last_chapter = nil %}
+  {% assign last_doc = nil %}
 
   {% for part in book.parts %}
     {% for ch in part.chapters %}
-      {% if found_current and next_chapter == nil %}
-        {% assign next_part = part %}
-        {% assign next_chapter = ch %}
+      {% assign target = nil %}
+      {% if ch.status != "planned" and ch.doc %}
+        {% assign target = docs | where: "relative_path", ch.doc | first %}
       {% endif %}
-      {% if ch.doc == page.relative_path %}
-        {% assign found_current = true %}
-        {% assign current_chapter = ch %}
-        {% assign prev_part = last_part %}
-        {% assign prev_chapter = last_chapter %}
+      {% if target %}
+        {% if found_current and next_chapter == nil %}
+          {% assign next_part = part %}
+          {% assign next_chapter = ch %}
+          {% assign next_doc = target %}
+        {% endif %}
+        {% if ch.doc == page.relative_path %}
+          {% assign found_current = true %}
+          {% assign current_chapter = ch %}
+          {% assign prev_part = last_part %}
+          {% assign prev_chapter = last_chapter %}
+          {% assign prev_doc = last_doc %}
+        {% endif %}
+        {% assign last_part = part %}
+        {% assign last_chapter = ch %}
+        {% assign last_doc = target %}
       {% endif %}
-      {% assign last_part = part %}
-      {% assign last_chapter = ch %}
     {% endfor %}
   {% endfor %}
 
   {% if current_chapter %}
-    {% assign prev_doc = nil %}
-    {% if prev_chapter %}
-      {% assign prev_doc = docs | where: "relative_path", prev_chapter.doc | first %}
-    {% endif %}
-    {% assign next_doc = nil %}
-    {% if next_chapter %}
-      {% assign next_doc = docs | where: "relative_path", next_chapter.doc | first %}
-    {% endif %}
-
     {% if prev_doc or next_doc %}
       <nav class="book-pager" aria-label="章节翻页">
         {% if prev_doc %}
           <a class="book-pager-link book-pager-prev" href="{{ prev_doc.url | relative_url }}">
             <span class="book-pager-label">← 上一章 · {{ prev_part.number | escape }} {{ prev_chapter.number | escape }}</span>
-            <span class="book-pager-title">{{ prev_chapter.short_title | default: prev_doc.title | escape }}</span>
+            <span class="book-pager-title">{{ prev_doc.title | default: prev_chapter.title | escape }}</span>
           </a>
         {% endif %}
 
         {% if next_doc %}
           <a class="book-pager-link book-pager-next" href="{{ next_doc.url | relative_url }}">
             <span class="book-pager-label">下一章 · {{ next_part.number | escape }} {{ next_chapter.number | escape }} →</span>
-            <span class="book-pager-title">{{ next_chapter.short_title | default: next_doc.title | escape }}</span>
+            <span class="book-pager-title">{{ next_doc.title | default: next_chapter.title | escape }}</span>
           </a>
         {% endif %}
       </nav>

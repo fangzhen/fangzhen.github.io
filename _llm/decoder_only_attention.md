@@ -1,6 +1,6 @@
 ---
 layout: post
-title: 神经网络原理与架构（三）：Decoder-only Transformer 的计算、训练与生成
+title: Decoder-only Transformer 的计算、训练与生成
 tags: attention transformer decoder-only llm 深度学习
 date: 2026-10-23
 update: 2026-11-11

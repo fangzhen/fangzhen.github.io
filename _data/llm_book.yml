@@ -1,87 +1,162 @@
-title: 大模型原理、推理引擎与性能工程
-short_title: 大模型系统工程
-subtitle: 从神经网络与模型结构到 vLLM V1 分布式架构及 GPU 性能剖析
+title: 大模型原理、系统架构与性能工程
+subtitle: 从神经网络与模型结构到推理引擎、GPU 性能工程与大规模分布式训练
 collection: llm
 index_doc: _llm/index.md
+notes: |
+  - 定位边界：聚焦系统机制、底层计算与性能工程；训练与后训练部分聚焦显存、并行、通信与训推协同，不展开语料清洗/配比与纯算法评测。
+  - 字段约定：summary 面向读者展示在索引页；notes 仅用于内部写作规划与边界记录，模板不渲染。已发布章节标题直接取自文章 front matter，规划中章节（status: planned）在 YAML 中保留 title。
+  - 暂缓备选：vLLM V1 投机解码执行体系（草稿器、树验证、GPU 拒绝采样与 KV 回滚）暂不单开章，后续视需要补入第 08/09 章或第 20 章调优实战。
+  - 写作推进顺序建议：阶段一补齐第三部分（15 → 16 → 17 → 18 → 20）；阶段二补齐第 14 章集群调度；阶段三展开第四部分（21 → 22 → 23）。
 
 parts:
   - id: foundations
     number: 第一部分
     title: 神经网络基础与模型架构
-    summary: 围绕“输入逐层形成表示、最终损失通过梯度训练表示变换”的主线，聚焦文本模型结构与计算机理（预训练、指令微调与后训练仅交代作用定位）：从前馈网络、反向传播与序列建模出发，推导 Decoder-only Transformer，再深入 DeepSeek-V4.1-Flash 主干结构与 DSpark 推测解码。
+    summary: 围绕“输入逐层形成表示、最终损失通过梯度训练表示变换”的主线，聚焦文本模型结构与计算机理：从前馈网络、反向传播与序列建模出发，推导 Decoder-only Transformer，再深入 DeepSeek-V4.1-Flash 主干结构与 DSpark 推测解码。
     chapters:
       - doc: _llm/gradient_descent_and_backpropagation.md
         number: "01"
-        short_title: 前馈网络、梯度下降与反向传播
         summary: 线性层、激活函数、损失函数与基于链式法则的反向传播推导。
       - doc: _llm/rnn_to_attention.md
         number: "02"
-        short_title: 循环网络、序列学习与注意力
         summary: RNN 与 LSTM 的序列状态传递、梯度问题以及从 Seq2Seq 到注意力机制的演进。
       - doc: _llm/decoder_only_attention.md
         number: "03"
-        short_title: Decoder-only Transformer 的计算、训练与生成
         summary: 自回归语言模型的张量形状、KV Cache、训练并行性与解码策略。
       - doc: _llm/deepseek_v41_flash.md
         number: "04"
-        short_title: DeepSeek-V4.1-Flash 的主干结构与条件记忆
         summary: 稀疏混合专家、混合注意力与条件记忆模块的参数组织与前向结构。
       - doc: _llm/dspark_speculative_decoding.md
         number: "05"
-        short_title: DSpark 半自回归草拟与推测解码
         summary: 半自回归多 token 草拟架构、验证机制与推理加速原理。
 
   - id: vllm
     number: 第二部分
-    title: 推理引擎架构与实现（vLLM V1）
-    summary: 按“请求控制流 → 启动抽象 → 调度与执行 → KV 存储体系 → 分布式扩展”的顺序拆解 vLLM V1 源码实现。
+    title: 推理引擎与集群调度
+    summary: 按“请求控制流 → 启动抽象 → 调度与执行 → KV 存储体系 → 分布式扩展 → 集群路由与压测”的顺序拆解 vLLM V1 源码实现与多副本服务化架构。
     chapters:
       - doc: _llm/vllm_v1_request_lifecycle.md
         number: "06"
-        short_title: 请求生命周期
         summary: 从 API Frontend、EngineCore 到 Scheduler 与 Worker 的端到端流式生成路径。
       - doc: _llm/vllm_v1_startup.md
         number: "07"
-        short_title: 启动流程与模型抽象
         summary: 模型配置解析、权重加载、KV Cache 静态规划与 CUDA Graph 预热。
       - doc: _llm/vllm_v1_scheduler_kv_cache.md
         number: "08"
-        short_title: 调度器与单步执行闭环
         summary: 连续批处理预算分配、队列状态机、异步调度与抢占恢复逻辑。
       - doc: _llm/vllm_v1_worker_model_runner.md
         number: "09"
-        short_title: Worker 与 ModelRunner
         summary: GPUModelRunner 的状态同步、批次构建、输入准备与前向执行闭环。
       - doc: _llm/vllm_v1_kv_cache_internals.md
         number: "10"
-        short_title: KV Cache 管理与核心算法
         summary: 块池分配、逻辑块表映射、前缀缓存、Copy-on-Write 与混合缓存协调。
       - doc: _llm/vllm_v1_kv_connector_pd_offload.md
         number: "11"
-        short_title: 外部 KV 传输、PD 分离与分层卸载
         summary: KVConnector 协议、Prefill-Decode 分离架构与跨层级存储卸载。
       - doc: _llm/vllm_v1_distributed_single_engine.md
         number: "12"
-        short_title: 单引擎分布式并行
         summary: 通信底座、Executor 控制面下发、全局 KV 规划与 TP/PP/PCP/DCP 数据面并行。
       - doc: _llm/vllm_v1_distributed_moe.md
         number: "13"
-        short_title: 大规模 MoE 分布式并行
         summary: 跨引擎 DP 协同、Wide-EP、双批重叠（DBO）与专家负载均衡。
+      - number: "14"
+        status: planned
+        title: 推理集群调度、KV 感知路由与服务压测
+        summary: 多副本 Prefix-Cache-Aware 路由、PD 分离池化扩缩容、SLO 调度与 Goodput 压测方法。
+        notes: |
+          - 承接第 11 章 PD 分离与第 13 章跨 DP MoE，升维到多副本网关与集群调度层。
+          - 核心内容：KV-Aware Routing（结合 KV Events、热点打散与一致性哈希）、PD 池化配比与弹性扩缩容、面向 TTFT/TPOT SLO 的准入控制与排队模型。
+          - 压测方法并入本章：并发到达模型（Poisson / 真实 trace）、前缀复用率构造、TTFT/TPOT/ITL/Goodput 口径、避免客户端压测器成为瓶颈。
+          - 可对照 llm-d、SGLang Router、Mooncake 全局 KV 池等工业界架构。
 
   - id: performance
     number: 第三部分
-    title: 推理优化与 GPU 性能调优
-    summary: 将模型侧优化设计与硬件底层剖析方法论结合，形成从算法结构到 GPU Roofline 与 Trace 分析的系统调优视角。
+    title: 底层硬件、算子优化与性能工程
+    summary: 从 GPU 集群互联与底层通信出发，深入低精度量化、核心算子、图编译融合与 GPU 性能剖析，并以端到端性能调优实战收官。
+    notes: 第 15 章聚焦卡间与机间硬件拓扑和通信体系，第 19 章聚焦单卡内硬件架构与 Profiling 工具链，两章边界互补、避免重复。
     chapters:
-      - doc: _llm/deepseek_v41_flash_efficient_inference.md
-        number: "14"
-        short_title: DeepSeek-V4.1-Flash 的高效推理架构与系统落地
-        summary: 围绕计算、访存与通信约束的模型协同设计与推理系统落地。
+      - number: "15"
+        status: planned
+        title: GPU 集群硬件拓扑与底层通信体系
+        summary: 机内互联、机间 RDMA 网络、集合通信 NCCL 与面向 MoE/KV 传输的低延迟单边通信原语。
+        notes: |
+          - 机内拓扑：PCIe / NVLink / NVSwitch / NUMA 亲和性与带宽层级（与站内 _notes/CPU_Coprocessor_FPGA.md 及第 19 章单卡架构分工）。
+          - 机间网络：InfiniBand / RoCEv2、GPUDirect RDMA、Rail-Optimized 组网与拥塞控制。
+          - 通信层：NCCL 集合通信原语与 Ring/Tree/NVLS 算法，以及面向 Wide-EP 与 PD 分离的单边通信（NVSHMEM / DeepEP / NIXL 底层机制）。
+          - 衔接：为第 11–13 章分布式推理和第 22–23 章分布式训练提供统一通信底座。
+      - number: "16"
+        status: planned
+        title: 低精度数值格式与量化推理工程
+        summary: FP8/FP4/INT4 硬件特性、权重/激活/KV Cache 量化方案、误差控制与推理引擎落地。
+        notes: |
+          - 数值与硬件：FP16/BF16/FP8(E4M3/E5M2)/MXFP4/NVFP4/INT4 与 Hopper/Blackwell Tensor Core 算力、HBM 带宽收益。
+          - 量化粒度与离群值：per-tensor / per-channel / per-token / blockwise（1x128、128x128），SmoothQuant / AWQ / GPTQ / 旋转变换思路。
+          - KV Cache 低比特量化与误差控制：可结合 DeepSeek-V4.1-Flash 案例（主全局 KV 采用 FP4 E2M1 + 每 16 通道 FP8 E4M3 scale，理想载荷 4.5 bit/通道；局部窗口保留 FP8；索引 Q/K 按 32 通道 FP4）。
+          - 引擎落地：vLLM V1 QuantizationConfig、在线动态量化融合与反量化开销分析。
+      - number: "17"
+        status: planned
+        title: LLM 推理核心 GPU 算子原理与优化
+        summary: FlashAttention、PagedAttention、MLA 融合算子、Fused MoE 与计算-通信重叠内核。
+        notes: |
+          - Attention 系列：FlashAttention-2/3/4（Online Softmax、SRAM 分块、Warp Specialization、TMA 异步流水）、PagedAttention 访存排布与 Split-KV。
+          - MLA 与稀疏注意力：MLA 矩阵吸收算子、长上下文 Top-K 索引与候选池紧凑访存。
+          - MoE 算子：Token 路由重排、Grouped GEMM、小 Batch Decode 下的访存与负载均衡挑战。
+          - 通信计算融合：GEMM + AllReduce / ReduceScatter、EP Dispatch/Combine 与计算流水重叠。
+          - 聚焦原理、访存/计算模型与硬件映射，避免沦为特定 CUDA 版本 API 手册。
+      - number: "18"
+        status: planned
+        title: 推理图编译、CUDA Graph 与内核融合
+        summary: torch.compile、Piecewise CUDA Graph、Triton 内核融合与 CPU Launch 开销治理。
+        notes: |
+          - 承接第 07/09 章图捕获与第 19 章 CPU Launch 瓶颈分析。
+          - 核心内容：静态 CUDA Graph 与动态 shape 冲突的成因、vLLM V1 Piecewise CUDA Graph 切分与 bucket 策略、TorchDynamo/Inductor 图捕获与自定义算子注册。
+          - 内核融合范式：Elementwise/Norm/Residual/Quantization 融合（如 Triton 实现）及 DeepSeek-V4.1-Flash 的 Single-Pass mHC 融合、Engram 异步预取与 CED Bounded Replay 等软硬协同思路。
+          - 工程权衡：编译缓存、冷启动时间与显存占用治理。
       - doc: _llm/nvidia_gpu_inference_profiling.md
-        number: "15"
-        short_title: NVIDIA GPU 推理性能分析方法论
+        number: "19"
         summary: 从 SM/Tensor Core/HBM/NVLink 硬件架构到 Nsight Systems/Compute 的系统级剖析方法。
+      - number: "20"
+        status: planned
+        title: GPU 推理性能调优实战案例
+        summary: 从基准压测复现、Nsight 指标取证到算子、量化与通信优化落地的端到端实战复盘。
+        notes: |
+          - 作为第三部分集大成收官章，建议在 15–18 完成后撰写。
+          - 结构遵循闭环：问题现象 → 压测复现与口径确认 → Roofline 判断 → Nsys/NCU 指标定位 → 优化改动 → 前后对比验证。
+          - 精选 3 类代表性案例：
+            1) 长上下文 Prefill（Compute / Attention 瓶颈）；
+            2) 中低并发 Decode（Memory-bound / CPU Launch-bound，组合量化 + CUDA Graph + 融合，视需要对比投机解码收益拐点）；
+            3) 多卡 MoE / PD 分离（All-to-All 通信、负载不均与尾延迟治理）。
+
+  - id: training
+    number: 第四部分
+    title: 大规模分布式训练与后训练系统
+    summary: 复用前序的模型结构、底层通信、低精度算子与推理引擎基础，拆解大规模分布式训练底座与在线强化学习训推协同架构。
+    notes: 紧扣系统工程主线，不展开数据清洗/配比与纯算法刷榜技巧，聚焦显存、并行、流水、容错与训推协同机制。
+    chapters:
+      - number: "21"
+        status: planned
+        title: 大模型训练全流程与阶段演进
+        summary: 预训练、中期退火与长上下文扩展、SFT、离线偏好对齐及在线强化学习的系统视角全景。
+        notes: |
+          - 轻量级地图章，厘清“训练”与“后训练”的算法目标、数据形态与系统负载差异。
+          - 说明为何预训练/中期训练/SFT 共享同一套分布式训练底座，而在线 RL（PPO / GRPO / RLVR）引入 Rollout 闭环后触发系统架构质变。
+      - number: "22"
+        status: planned
+        title: 大规模分布式训练系统架构
+        summary: 训练显存账本、3D/5D 并行策略组合、流水线气泡调度、FP8 混合精度训练与容错机制。
+        notes: |
+          - 显存模型：权重、梯度、优化器状态、激活值与 Activation Checkpointing / Offload。
+          - 并行组合：DP/ZeRO/FSDP、TP/SP、PP（1F1B / Interleaved / DualPipe 气泡压缩）、CP（Ring/Ulysses）、MoE EP 与通信掩盖。
+          - 数值与稳定性：BF16/FP8 混合精度训练、梯度缩放与通信精度、千卡级故障恢复与异步 Checkpointing、MFU 拆解与慢节点定位。
+      - number: "23"
+        status: planned
+        title: 后训练与 RL（GRPO / RLVR）训推协同系统
+        summary: 在线强化学习中的 Rollout 长尾治理、训推混部与分离架构、权重高效同步与数值一致性。
+        notes: |
+          - 将第二部分推理引擎（vLLM）与第 22 章训练底座贯通的桥梁章。
+          - 核心瓶颈：Rollout 生成长尾（Straggler）拉低集群利用率、环境/Verifier 并发调度。
+          - 系统架构：训推混部（Colocated + vLLM Sleep Mode 显存卸载/重分配）与训推分离（Disaggregated + 异步/流式 Rollout）的权衡。
+          - 关键工程问题：训练侧到推理侧的参数重切分与高效同步（Broadcast / RDMA）、FP8 Rollout 与 BF16 训练的 Train-Inference Mismatch 数值失配治理。
 
   - id: multimodal
     number: 延伸篇
@@ -90,9 +165,7 @@ parts:
     chapters:
       - doc: _llm/minimax_h3.md
         number: "A1"
-        short_title: MiniMax-H3 的模型架构与音视频联合生成
         summary: 音视频联合生成主干、多模态条件注入与全链路架构拆解。
       - doc: _llm/wan2_2_t2v_a14b.md
         number: "A2"
-        short_title: Wan2.2-T2V-A14B 的模型架构与双专家视频生成
         summary: 高/低噪声双专家 MoE DiT 设计、时空 VAE 压缩与视频生成流水线。
