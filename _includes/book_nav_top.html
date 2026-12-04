@@ -4,28 +4,28 @@
   {% assign index_doc = docs | where: "relative_path", book.index_doc | first %}
   {% assign current_part = nil %}
   {% assign current_chapter = nil %}
-  {% assign current_index = 0 %}
-  {% assign published_chapters = 0 %}
 
   {% for part in book.parts %}
     {% for ch in part.chapters %}
-      {% assign target = nil %}
-      {% if ch.status != "planned" and ch.doc %}
-        {% assign target = docs | where: "relative_path", ch.doc | first %}
-      {% endif %}
-      {% if target %}
-        {% assign published_chapters = published_chapters | plus: 1 %}
-        {% if ch.doc == page.relative_path %}
-          {% assign current_part = part %}
-          {% assign current_chapter = ch %}
-          {% assign current_index = published_chapters %}
-          {% assign current_part_index = forloop.index %}
-        {% endif %}
+      {% if ch.status != "planned" and ch.doc == page.relative_path %}
+        {% assign current_part = part %}
+        {% assign current_chapter = ch %}
+        {% assign current_part_index = forloop.index %}
+        {% break %}
       {% endif %}
     {% endfor %}
+    {% if current_chapter %}{% break %}{% endif %}
   {% endfor %}
 
   {% if current_chapter %}
+    {%- capture chapter_number -%}{%- include book_chapter_number.html part=current_part index=current_part_index -%}{%- endcapture -%}
+    {%- capture book_chapter_label -%}
+      {%- if current_part.chapter_prefix -%}
+        附录 {{ chapter_number }}：
+      {%- else -%}
+        第 {{ chapter_number | plus: 0 }} 章：
+      {%- endif -%}
+    {%- endcapture -%}
     <nav class="book-nav-top" aria-label="章节位置与目录">
       <div class="book-breadcrumb">
         {% if index_doc %}
@@ -33,14 +33,12 @@
         {% else %}
           <span>{{ book.title | escape }}</span>
         {% endif %}
-        <span class="book-breadcrumb-sep" aria-hidden="true">/</span>
+        <span class="book-breadcrumb-sep" aria-hidden="true">›</span>
         <a href="{{ index_doc.url | relative_url }}#{{ current_part.id | escape }}">{{ current_part.label | escape }}：{{ current_part.title | escape }}</a>
-        <span class="book-breadcrumb-sep" aria-hidden="true">/</span>
-        <span class="book-breadcrumb-current">{% include book_chapter_number.html part=current_part index=current_part_index %}</span>
       </div>
 
       <details class="book-outline">
-        <summary>全书目录（已发布 {{ current_index }} / {{ published_chapters }}）</summary>
+        <summary>全书目录</summary>
         <div class="book-outline-body">
           {% for part in book.parts %}
             <div class="book-outline-part">
