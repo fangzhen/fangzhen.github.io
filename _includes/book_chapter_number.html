@@ -1,0 +1,12 @@
+{%- if include.part.chapter_prefix -%}
+  {{- include.part.chapter_prefix | escape -}}{{- include.index -}}
+{%- else -%}
+  {%- assign number = include.index -%}
+  {%- for section in book.parts -%}
+    {%- if section.id == include.part.id -%}{%- break -%}{%- endif -%}
+    {%- unless section.chapter_prefix -%}
+      {%- assign number = number | plus: section.chapters.size -%}
+    {%- endunless -%}
+  {%- endfor -%}
+  {%- if number < 10 -%}0{%- endif -%}{{- number -}}
+{%- endif -%}

@@ -4,6 +4,8 @@
 
 如需独立验证站点或文章构建（如语法/Liquid 检查），请使用临时目录作为输出目标（例如 `TMP_DEST=$(mktemp -d) && bundle exec jekyll build --drafts --destination "$TMP_DEST" && rm -rf "$TMP_DEST"`），切勿直接输出到默认的 `_site`，否则，会与`jekyll serve` 并发运行时造成竞态导致内容 404。
 
+`_data/llm_book.yml` 中 `parts` 和 `chapters` 的排列决定阅读顺序。分部用 `label` 指定展示名称；章号按目录顺序跨部分连续生成，规划章节也占号。设置 `chapter_prefix` 的分部独立从 1 编号（如 `A1`），不占正文序号。
+
 ## 写作风格
 
 优先用肯定表达直接说明“是什么、怎样处理、得到什么”，减少“不是……”“不意味着……”等多余的否定和纠偏式表述；仅在说明必要约束、边界或对比时使用否定句。

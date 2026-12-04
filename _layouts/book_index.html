@@ -41,7 +41,7 @@ layout: default
     {% for part in book.parts %}
       <section class="book-part" id="{{ part.id | escape }}">
         <header class="book-part-header">
-          <span class="book-part-number">{{ part.number | escape }}</span>
+          <span class="book-part-number">{{ part.label | escape }}</span>
           <h2 class="book-part-title">{{ part.title | escape }}</h2>
           {% if part.summary %}
             <p class="book-part-summary">{{ part.summary | escape }}</p>
@@ -57,7 +57,7 @@ layout: default
             {% if target %}
               <li class="book-chapter-item">
                 <div class="book-chapter-row">
-                  <span class="book-chapter-num">{{ ch.number | escape }}</span>
+                  <span class="book-chapter-num">{% include book_chapter_number.html part=part index=forloop.index %}</span>
                   <div class="book-chapter-main">
                     <a class="book-chapter-link" href="{{ target.url | relative_url }}">
                       {{ target.title | default: ch.title | escape }}
@@ -76,7 +76,7 @@ layout: default
             {% elsif ch.status == "planned" %}
               <li class="book-chapter-item is-planned">
                 <div class="book-chapter-row">
-                  <span class="book-chapter-num">{{ ch.number | escape }}</span>
+                  <span class="book-chapter-num">{% include book_chapter_number.html part=part index=forloop.index %}</span>
                   <div class="book-chapter-main">
                     <span class="book-chapter-title">{{ ch.title | escape }}</span>
                     {% if ch.summary %}

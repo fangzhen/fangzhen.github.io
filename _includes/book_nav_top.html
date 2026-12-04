@@ -19,6 +19,7 @@
           {% assign current_part = part %}
           {% assign current_chapter = ch %}
           {% assign current_index = published_chapters %}
+          {% assign current_part_index = forloop.index %}
         {% endif %}
       {% endif %}
     {% endfor %}
@@ -33,9 +34,9 @@
           <span>{{ book.title | escape }}</span>
         {% endif %}
         <span class="book-breadcrumb-sep" aria-hidden="true">/</span>
-        <a href="{{ index_doc.url | relative_url }}#{{ current_part.id | escape }}">{{ current_part.number | escape }}：{{ current_part.title | escape }}</a>
+        <a href="{{ index_doc.url | relative_url }}#{{ current_part.id | escape }}">{{ current_part.label | escape }}：{{ current_part.title | escape }}</a>
         <span class="book-breadcrumb-sep" aria-hidden="true">/</span>
-        <span class="book-breadcrumb-current">{{ current_chapter.number | escape }}</span>
+        <span class="book-breadcrumb-current">{% include book_chapter_number.html part=current_part index=current_part_index %}</span>
       </div>
 
       <details class="book-outline">
@@ -43,7 +44,7 @@
         <div class="book-outline-body">
           {% for part in book.parts %}
             <div class="book-outline-part">
-              <div class="book-outline-part-title">{{ part.number | escape }}：{{ part.title | escape }}</div>
+              <div class="book-outline-part-title">{{ part.label | escape }}：{{ part.title | escape }}</div>
               <ol class="book-outline-list">
                 {% for ch in part.chapters %}
                   {% assign target = nil %}
@@ -54,12 +55,12 @@
                     <li>
                       {% if ch.doc == page.relative_path %}
                         <a class="is-current" aria-current="page" href="{{ target.url | relative_url }}">
-                          <span class="book-outline-num">{{ ch.number | escape }}</span>
+                          <span class="book-outline-num">{% include book_chapter_number.html part=part index=forloop.index %}</span>
                           <span>{{ target.title | default: ch.title | escape }}</span>
                         </a>
                       {% else %}
                         <a href="{{ target.url | relative_url }}">
-                          <span class="book-outline-num">{{ ch.number | escape }}</span>
+                          <span class="book-outline-num">{% include book_chapter_number.html part=part index=forloop.index %}</span>
                           <span>{{ target.title | default: ch.title | escape }}</span>
                         </a>
                       {% endif %}
@@ -67,7 +68,7 @@
                   {% elsif ch.status == "planned" %}
                     <li class="is-planned">
                       <span class="book-outline-planned">
-                        <span class="book-outline-num">{{ ch.number | escape }}</span>
+                        <span class="book-outline-num">{% include book_chapter_number.html part=part index=forloop.index %}</span>
                         <span>{{ ch.title | escape }}</span>
                         <span class="book-outline-badge">规划中</span>
                       </span>

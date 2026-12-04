@@ -24,6 +24,7 @@
         {% if found_current and next_chapter == nil %}
           {% assign next_part = part %}
           {% assign next_chapter = ch %}
+          {% assign next_part_index = forloop.index %}
           {% assign next_doc = target %}
         {% endif %}
         {% if ch.doc == page.relative_path %}
@@ -31,10 +32,12 @@
           {% assign current_chapter = ch %}
           {% assign prev_part = last_part %}
           {% assign prev_chapter = last_chapter %}
+          {% assign prev_part_index = last_part_index %}
           {% assign prev_doc = last_doc %}
         {% endif %}
         {% assign last_part = part %}
         {% assign last_chapter = ch %}
+        {% assign last_part_index = forloop.index %}
         {% assign last_doc = target %}
       {% endif %}
     {% endfor %}
@@ -45,14 +48,14 @@
       <nav class="book-pager" aria-label="章节翻页">
         {% if prev_doc %}
           <a class="book-pager-link book-pager-prev" href="{{ prev_doc.url | relative_url }}">
-            <span class="book-pager-label">← 上一章 · {{ prev_part.number | escape }} {{ prev_chapter.number | escape }}</span>
+            <span class="book-pager-label">← 上一章 · {{ prev_part.label | escape }} {% include book_chapter_number.html part=prev_part index=prev_part_index %}</span>
             <span class="book-pager-title">{{ prev_doc.title | default: prev_chapter.title | escape }}</span>
           </a>
         {% endif %}
 
         {% if next_doc %}
           <a class="book-pager-link book-pager-next" href="{{ next_doc.url | relative_url }}">
-            <span class="book-pager-label">下一章 · {{ next_part.number | escape }} {{ next_chapter.number | escape }} →</span>
+            <span class="book-pager-label">下一章 · {{ next_part.label | escape }} {% include book_chapter_number.html part=next_part index=next_part_index %} →</span>
             <span class="book-pager-title">{{ next_doc.title | default: next_chapter.title | escape }}</span>
           </a>
         {% endif %}
