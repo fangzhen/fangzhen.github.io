@@ -86,14 +86,8 @@ parts:
           - 通信层：NCCL 集合通信原语与 Ring/Tree/NVLS 算法，以及面向 Wide-EP 与 PD 分离的单边通信（NVSHMEM / DeepEP / NIXL 底层机制）。
           - 衔接：为分布式推理与分布式训练提供统一通信底座。
       - id: quantization
-        - status: planned
-        title: 低精度数值格式与量化推理工程
+        doc: _llm/low_precision_quantization.md
         summary: FP8/FP4/INT4 硬件特性、权重/激活/KV Cache 量化方案、误差控制与推理引擎落地。
-        notes: |
-          - 数值与硬件：FP16/BF16/FP8(E4M3/E5M2)/MXFP4/NVFP4/INT4 与 Hopper/Blackwell Tensor Core 算力、HBM 带宽收益。
-          - 量化粒度与离群值：per-tensor / per-channel / per-token / blockwise（1x128、128x128），SmoothQuant / AWQ / GPTQ / 旋转变换思路。
-          - KV Cache 低比特量化与误差控制：可结合 DeepSeek-V4.1-Flash 案例（主全局 KV 采用 FP4 E2M1 + 每 16 通道 FP8 E4M3 scale，理想载荷 4.5 bit/通道；局部窗口保留 FP8；索引 Q/K 按 32 通道 FP4）。
-          - 引擎落地：vLLM V1 QuantizationConfig、在线动态量化融合与反量化开销分析。
       - id: gpu_kernels
         status: planned
         title: LLM 推理核心 GPU 算子原理与优化
