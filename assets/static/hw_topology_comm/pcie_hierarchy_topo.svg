@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="516" viewBox="0 0 840 516">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.4px; fill: #64748b; }
+      .sec { font-size: 11.6px; font-weight: 700; }
+      .card { font-size: 10.8px; font-weight: 700; }
+      .small { font-size: 9.4px; fill: #475569; }
+      .pill { font-size: 9.4px; font-weight: 700; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arr-red-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-purple-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="838" height="514" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="24" y="30" class="font title">PCIe 硬件层级与 nvidia-smi 五级拓扑距离（PIX / PXB / PHB / NODE / SYS）</text>
+  <text x="24" y="49" class="font subtitle">以 GPU 0 为参照点：数据包跨越的桥接层级越靠上，路径距离越远（PIX &lt; PXB &lt; PHB &lt; NODE &lt; SYS），P2P/GDR 性能逐级衰减</text>
+
+  <!-- CPU Socket 0 (NUMA 0) -->
+  <rect x="20" y="64" width="600" height="122" rx="10" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4"/>
+  <text x="34" y="83" class="font sec" fill="#92400e">CPU Socket 0（NUMA 0 域 · 含多个独立 Root Complex）</text>
+
+  <!-- RC 0 inside CPU 0 -->
+  <rect x="34" y="92" width="386" height="84" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.3"/>
+  <text x="46" y="109" class="font card" fill="#b45309">Root Complex 0（根复合体 0）</text>
+  <rect x="234" y="96" width="176" height="19" rx="6" fill="#fef3c7" stroke="#f59e0b" stroke-width="1"/>
+  <text x="322" y="109" text-anchor="middle" class="font pill" fill="#92400e">Host Bridge 0（CPU/内存 ↔ PCIe）</text>
+
+  <!-- Root Ports inside RC 0 -->
+  <rect x="78" y="130" width="134" height="36" rx="6" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="145" y="146" text-anchor="middle" class="mono card" fill="#1e3a8a">Root Port 0</text>
+  <text x="145" y="159" text-anchor="middle" class="font small">PCIe 根端口（桥）</text>
+
+  <rect x="293" y="130" width="122" height="36" rx="6" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="354" y="146" text-anchor="middle" class="mono card" fill="#1e3a8a">Root Port 1</text>
+  <text x="354" y="159" text-anchor="middle" class="font small">同 Host Bridge</text>
+
+  <!-- Internal bridge connection inside RC 0 -->
+  <path d="M 145 130 L 145 121 L 354 121 L 354 130" fill="none" stroke="#d97706" stroke-width="1.3"/>
+  <line x1="250" y1="115" x2="250" y2="121" stroke="#d97706" stroke-width="1.3"/>
+
+  <!-- On-die Mesh / Infinity Fabric link between RC 0 and RC 1 -->
+  <line x1="422" y1="134" x2="466" y2="134" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <text x="444" y="124" text-anchor="middle" class="font small" font-weight="700" fill="#6d28d9">片内</text>
+  <text x="444" y="149" text-anchor="middle" class="font small" font-weight="700" fill="#6d28d9">Mesh</text>
+
+  <!-- RC 1 inside CPU 0 -->
+  <rect x="468" y="92" width="140" height="84" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.3"/>
+  <text x="538" y="109" text-anchor="middle" class="font card" fill="#b45309">Root Complex 1</text>
+  <rect x="478" y="116" width="120" height="19" rx="5" fill="#fef3c7" stroke="#f59e0b" stroke-width="0.9"/>
+  <text x="538" y="129" text-anchor="middle" class="font pill" fill="#92400e">Host Bridge 1</text>
+  <rect x="488" y="142" width="100" height="24" rx="5" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="538" y="158" text-anchor="middle" class="mono small" font-weight="700" fill="#1e3a8a">Root Port</text>
+
+  <!-- Cross-NUMA UPI / xGMI link -->
+  <line x1="622" y1="126" x2="674" y2="126" stroke="#dc2626" stroke-width="2.2" marker-start="url(#arr-red-rev)" marker-end="url(#arr-red)"/>
+  <text x="648" y="114" text-anchor="middle" class="mono pill" fill="#b91c1c">UPI</text>
+  <text x="648" y="142" text-anchor="middle" class="mono pill" fill="#b91c1c">xGMI</text>
+
+  <!-- CPU Socket 1 (NUMA 1) -->
+  <rect x="676" y="64" width="144" height="122" rx="10" fill="#fef2f2" stroke="#f87171" stroke-width="1.4"/>
+  <text x="748" y="83" text-anchor="middle" class="font sec" fill="#991b1b">CPU Socket 1</text>
+  <text x="748" y="98" text-anchor="middle" class="font small" fill="#b91c1c">（NUMA 1 域）</text>
+  <rect x="690" y="108" width="116" height="62" rx="7" fill="#ffffff" stroke="#fca5a5" stroke-width="1.2"/>
+  <text x="748" y="126" text-anchor="middle" class="font card" fill="#991b1b">Root Complex</text>
+  <text x="748" y="140" text-anchor="middle" class="font small">Host Bridge</text>
+  <rect x="702" y="146" width="92" height="19" rx="5" fill="#fee2e2" stroke="#f87171" stroke-width="1"/>
+  <text x="748" y="159" text-anchor="middle" class="mono small" font-weight="700" fill="#991b1b">Root Port</text>
+
+  <!-- Physical PCIe link: Root Port 0 -> Switch A Upstream Port -->
+  <line x1="145" y1="166" x2="145" y2="206" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <text x="206" y="196" text-anchor="middle" class="font small" fill="#475569">物理 PCIe 链路</text>
+
+  <!-- PCIe Switch A (external chip) -->
+  <rect x="20" y="208" width="286" height="90" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="32" y="226" class="font sec" fill="#065f46">PCIe Switch A（独立硬件交换芯片）</text>
+  <rect x="76" y="232" width="138" height="22" rx="6" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="145" y="246" text-anchor="middle" class="mono pill" fill="#065f46">Upstream Port (上联桥)</text>
+
+  <!-- Switch A internal virtual bus -->
+  <line x1="145" y1="254" x2="145" y2="263" stroke="#059669" stroke-width="1.4"/>
+  <line x1="65" y1="263" x2="255" y2="263" stroke="#059669" stroke-width="1.4"/>
+  <line x1="65" y1="263" x2="65" y2="270" stroke="#059669" stroke-width="1.4"/>
+  <line x1="160" y1="263" x2="160" y2="270" stroke="#059669" stroke-width="1.4"/>
+  <line x1="255" y1="263" x2="255" y2="270" stroke="#059669" stroke-width="1.4"/>
+
+  <!-- 3 Downstream Ports inside Switch A -->
+  <rect x="30" y="270" width="70" height="21" rx="5" fill="#ffffff" stroke="#10b981" stroke-width="1.1"/>
+  <text x="65" y="284" text-anchor="middle" class="mono small" fill="#047857">DS Port 0</text>
+
+  <rect x="125" y="270" width="70" height="21" rx="5" fill="#ffffff" stroke="#10b981" stroke-width="1.1"/>
+  <text x="160" y="284" text-anchor="middle" class="mono small" fill="#047857">DS Port 1</text>
+
+  <rect x="220" y="270" width="70" height="21" rx="5" fill="#ffffff" stroke="#10b981" stroke-width="1.1"/>
+  <text x="255" y="284" text-anchor="middle" class="mono small" fill="#047857">DS Port 2</text>
+
+  <!-- Cascaded PCIe Switch B under Switch A DS Port 2 -->
+  <line x1="255" y1="291" x2="255" y2="316" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <rect x="206" y="318" width="98" height="36" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>
+  <text x="255" y="334" text-anchor="middle" class="font card" fill="#0369a1">PCIe Switch B</text>
+  <text x="255" y="347" text-anchor="middle" class="font small" fill="#0369a1">（级联下级交换）</text>
+
+  <!-- Links down to Endpoints (y=380) -->
+  <line x1="65"  y1="291" x2="65"  y2="378" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="160" y1="291" x2="160" y2="378" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="255" y1="354" x2="255" y2="378" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="354" y1="166" x2="354" y2="378" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="538" y1="166" x2="538" y2="378" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="748" y1="165" x2="748" y2="378" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+
+  <!-- Endpoint row (y=380, height=52) -->
+  <!-- GPU 0 (Anchor) -->
+  <rect x="24" y="380" width="82" height="52" rx="8" fill="#2563eb" stroke="#1e40af" stroke-width="1.5"/>
+  <text x="65" y="402" text-anchor="middle" class="mono card" fill="#ffffff">GPU 0</text>
+  <text x="65" y="419" text-anchor="middle" class="font pill" fill="#dbeafe">参照设备</text>
+
+  <!-- NIC 0 -> PIX -->
+  <rect x="119" y="380" width="82" height="52" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="160" y="399" text-anchor="middle" class="mono card" fill="#065f46">NIC 0</text>
+  <rect x="136" y="407" width="48" height="17" rx="8" fill="#059669"/>
+  <text x="160" y="419" text-anchor="middle" class="mono pill" fill="#ffffff">PIX</text>
+
+  <!-- NIC 1 -> PXB -->
+  <rect x="214" y="380" width="82" height="52" rx="8" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.5"/>
+  <text x="255" y="399" text-anchor="middle" class="mono card" fill="#075985">NIC 1</text>
+  <rect x="231" y="407" width="48" height="17" rx="8" fill="#0284c7"/>
+  <text x="255" y="419" text-anchor="middle" class="mono pill" fill="#ffffff">PXB</text>
+
+  <!-- NIC 2 -> PHB -->
+  <rect x="313" y="380" width="82" height="52" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="354" y="399" text-anchor="middle" class="mono card" fill="#1e3a8a">NIC 2</text>
+  <rect x="330" y="407" width="48" height="17" rx="8" fill="#2563eb"/>
+  <text x="354" y="419" text-anchor="middle" class="mono pill" fill="#ffffff">PHB</text>
+
+  <!-- NIC 3 -> NODE -->
+  <rect x="497" y="380" width="82" height="52" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="538" y="399" text-anchor="middle" class="mono card" fill="#5b21b6">NIC 3</text>
+  <rect x="512" y="407" width="52" height="17" rx="8" fill="#7c3aed"/>
+  <text x="538" y="419" text-anchor="middle" class="mono pill" fill="#ffffff">NODE</text>
+
+  <!-- NIC 4 -> SYS -->
+  <rect x="707" y="380" width="82" height="52" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="748" y="399" text-anchor="middle" class="mono card" fill="#991b1b">NIC 4</text>
+  <rect x="724" y="407" width="48" height="17" rx="8" fill="#dc2626"/>
+  <text x="748" y="419" text-anchor="middle" class="mono pill" fill="#ffffff">SYS</text>
+
+  <!-- Bottom crisp summary legend bar -->
+  <rect x="20" y="446" width="800" height="54" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>
+  <text x="34" y="466" class="font small" fill="#0f172a">
+    <tspan font-weight="700" fill="#047857">PIX</tspan>：同 Switch A 直通（不进 CPU）　
+    <tspan font-weight="700" fill="#0369a1">PXB</tspan>：经级联 Switch A↔B（仍不碰 Host Bridge）　
+    <tspan font-weight="700" fill="#1d4ed8">PHB</tspan>：经同一个 Host Bridge 0 折返
+  </text>
+  <text x="34" y="486" class="font small" fill="#0f172a">
+    <tspan font-weight="700" fill="#6d28d9">NODE</tspan>：同 NUMA 0 内经片内 Mesh 跨 Host Bridge 0↔1　
+    <tspan font-weight="700" fill="#b91c1c">SYS</tspan>：跨 UPI/xGMI 至另一颗 CPU Socket（性能最低）
+  </text>
+</svg>

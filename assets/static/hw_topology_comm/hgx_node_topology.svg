@@ -1,0 +1,202 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="532" viewBox="0 0 840 532">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.6px; fill: #64748b; }
+      .sec { font-size: 11.8px; font-weight: 700; }
+      .card { font-size: 11px; font-weight: 700; }
+      .small { font-size: 9.6px; fill: #475569; }
+      .pill { font-size: 9.5px; font-weight: 700; }
+    </style>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-amber-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-slate-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-purple-rev" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 9 1.5 L 1.5 5 L 9 8.5 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="838" height="530" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="24" y="30" class="font title">双路 8 卡 HGX 节点内部拓扑：NUMA 边界、PIX 亲和与 NVSwitch 矩阵</text>
+  <text x="24" y="49" class="font subtitle">对称双路结构将 8 张 GPU 与 8 块 RDMA HCA 按 2+2 挂入 4 颗 PCIe Switch（PIX 黄金亲和），底层由 NVSwitch 全无阻塞互联</text>
+
+  <!-- NUMA 0 & NUMA 1 domain frames -->
+  <rect x="20" y="62" width="388" height="332" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="32" y="80" class="font sec" fill="#334155">NUMA 0 域（CPU Socket 0 · GPU 0–3）</text>
+
+  <rect x="432" y="62" width="388" height="332" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="444" y="80" class="font sec" fill="#334155">NUMA 1 域（CPU Socket 1 · GPU 4–7）</text>
+
+  <!-- CPU Socket 0 & 1 -->
+  <rect x="86" y="90" width="256" height="44" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4"/>
+  <text x="214" y="109" text-anchor="middle" class="font card" fill="#b45309">CPU Socket 0（Root Complex）</text>
+  <text x="214" y="125" text-anchor="middle" class="font small">NUMA 0 本地 Host DRAM · 绑定 Worker 0–3</text>
+
+  <rect x="498" y="90" width="256" height="44" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.4"/>
+  <text x="626" y="109" text-anchor="middle" class="font card" fill="#b45309">CPU Socket 1（Root Complex）</text>
+  <text x="626" y="125" text-anchor="middle" class="font small">NUMA 1 本地 Host DRAM · 绑定 Worker 4–7</text>
+
+  <!-- UPI / xGMI cross-NUMA link -->
+  <line x1="344" y1="112" x2="496" y2="112" stroke="#d97706" stroke-width="2" marker-start="url(#arr-amber-rev)" marker-end="url(#arr-amber)"/>
+  <rect x="366" y="96" width="108" height="32" rx="7" fill="#fef3c7" stroke="#f59e0b" stroke-width="1"/>
+  <text x="420" y="110" text-anchor="middle" class="mono pill" fill="#92400e">UPI / xGMI</text>
+  <text x="420" y="123" text-anchor="middle" class="font small" fill="#b45309">跨 NUMA (SYS)</text>
+
+  <!-- CPU to 4 PCIe Switches -->
+  <path d="M 164 134 L 164 148 L 116 148 L 116 164" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+  <path d="M 264 134 L 264 148 L 312 148 L 312 164" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+  <path d="M 576 134 L 576 148 L 528 148 L 528 164" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+  <path d="M 676 134 L 676 148 L 724 148 L 724 164" fill="none" stroke="#475569" stroke-width="1.4" marker-end="url(#arr-slate)"/>
+
+  <!-- 4 PCIe Switches + PIX pods (x centers: 116, 312, 528, 724; box width 180) -->
+  <!-- Switch 0 -->
+  <rect x="28" y="166" width="176" height="32" rx="7" fill="#ffffff" stroke="#64748b" stroke-width="1.4"/>
+  <text x="116" y="180" text-anchor="middle" class="font card" fill="#0f172a">PCIe Gen5 Switch 0</text>
+  <text x="116" y="193" text-anchor="middle" class="font small">同 Switch 直通 P2P（关 ACS）</text>
+
+  <!-- Switch 1 -->
+  <rect x="224" y="166" width="176" height="32" rx="7" fill="#ffffff" stroke="#64748b" stroke-width="1.4"/>
+  <text x="312" y="180" text-anchor="middle" class="font card" fill="#0f172a">PCIe Gen5 Switch 1</text>
+  <text x="312" y="193" text-anchor="middle" class="font small">同 Switch 直通 P2P（关 ACS）</text>
+
+  <!-- Switch 2 -->
+  <rect x="440" y="166" width="176" height="32" rx="7" fill="#ffffff" stroke="#64748b" stroke-width="1.4"/>
+  <text x="528" y="180" text-anchor="middle" class="font card" fill="#0f172a">PCIe Gen5 Switch 2</text>
+  <text x="528" y="193" text-anchor="middle" class="font small">同 Switch 直通 P2P（关 ACS）</text>
+
+  <!-- Switch 3 -->
+  <rect x="636" y="166" width="176" height="32" rx="7" fill="#ffffff" stroke="#64748b" stroke-width="1.4"/>
+  <text x="724" y="180" text-anchor="middle" class="font card" fill="#0f172a">PCIe Gen5 Switch 3</text>
+  <text x="724" y="193" text-anchor="middle" class="font small">同 Switch 直通 P2P（关 ACS）</text>
+
+  <!-- Vertical connectors Switch -> PIX Group -->
+  <line x1="116" y1="198" x2="116" y2="216" stroke="#475569" stroke-width="1.4" marker-start="url(#arr-slate-rev)" marker-end="url(#arr-slate)"/>
+  <line x1="312" y1="198" x2="312" y2="216" stroke="#475569" stroke-width="1.4" marker-start="url(#arr-slate-rev)" marker-end="url(#arr-slate)"/>
+  <line x1="528" y1="198" x2="528" y2="216" stroke="#475569" stroke-width="1.4" marker-start="url(#arr-slate-rev)" marker-end="url(#arr-slate)"/>
+  <line x1="724" y1="198" x2="724" y2="216" stroke="#475569" stroke-width="1.4" marker-start="url(#arr-slate-rev)" marker-end="url(#arr-slate)"/>
+
+  <!-- 4 PIX Affinity Pods -->
+  <!-- Pod 0 -->
+  <rect x="28" y="218" width="176" height="164" rx="9" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3"/>
+  <rect x="52" y="224" width="128" height="18" rx="9" fill="#d1fae5" stroke="#6ee7b7" stroke-width="0.9"/>
+  <text x="116" y="236" text-anchor="middle" class="font pill" fill="#047857">PIX 黄金亲和（GDR 线速）</text>
+
+  <rect x="38" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="75" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 0</text>
+  <text x="75" y="276" text-anchor="middle" class="font small">400G/800G</text>
+  <rect x="120" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="157" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 1</text>
+  <text x="157" y="276" text-anchor="middle" class="font small">400G/800G</text>
+
+  <text x="116" y="298" text-anchor="middle" class="font small" fill="#047857">↕ 出机接 Rail 0 / Rail 1 Leaf</text>
+
+  <rect x="38" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="75" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 0</text>
+  <text x="75" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+  <rect x="120" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="157" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 1</text>
+  <text x="157" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+
+  <!-- Pod 1 -->
+  <rect x="224" y="218" width="176" height="164" rx="9" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3"/>
+  <rect x="248" y="224" width="128" height="18" rx="9" fill="#d1fae5" stroke="#6ee7b7" stroke-width="0.9"/>
+  <text x="312" y="236" text-anchor="middle" class="font pill" fill="#047857">PIX 黄金亲和（GDR 线速）</text>
+
+  <rect x="234" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="271" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 2</text>
+  <text x="271" y="276" text-anchor="middle" class="font small">400G/800G</text>
+  <rect x="316" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="353" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 3</text>
+  <text x="353" y="276" text-anchor="middle" class="font small">400G/800G</text>
+
+  <text x="312" y="298" text-anchor="middle" class="font small" fill="#047857">↕ 出机接 Rail 2 / Rail 3 Leaf</text>
+
+  <rect x="234" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="271" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 2</text>
+  <text x="271" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+  <rect x="316" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="353" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 3</text>
+  <text x="353" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+
+  <!-- Pod 2 -->
+  <rect x="440" y="218" width="176" height="164" rx="9" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3"/>
+  <rect x="464" y="224" width="128" height="18" rx="9" fill="#d1fae5" stroke="#6ee7b7" stroke-width="0.9"/>
+  <text x="528" y="236" text-anchor="middle" class="font pill" fill="#047857">PIX 黄金亲和（GDR 线速）</text>
+
+  <rect x="450" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="487" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 4</text>
+  <text x="487" y="276" text-anchor="middle" class="font small">400G/800G</text>
+  <rect x="532" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="569" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 5</text>
+  <text x="569" y="276" text-anchor="middle" class="font small">400G/800G</text>
+
+  <text x="528" y="298" text-anchor="middle" class="font small" fill="#047857">↕ 出机接 Rail 4 / Rail 5 Leaf</text>
+
+  <rect x="450" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="487" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 4</text>
+  <text x="487" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+  <rect x="532" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="569" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 5</text>
+  <text x="569" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+
+  <!-- Pod 3 -->
+  <rect x="636" y="218" width="176" height="164" rx="9" fill="#ecfdf5" stroke="#10b981" stroke-width="1.3"/>
+  <rect x="660" y="224" width="128" height="18" rx="9" fill="#d1fae5" stroke="#6ee7b7" stroke-width="0.9"/>
+  <text x="724" y="236" text-anchor="middle" class="font pill" fill="#047857">PIX 黄金亲和（GDR 线速）</text>
+
+  <rect x="646" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="683" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 6</text>
+  <text x="683" y="276" text-anchor="middle" class="font small">400G/800G</text>
+  <rect x="728" y="250" width="74" height="32" rx="6" fill="#ffffff" stroke="#10b981" stroke-width="1.2"/>
+  <text x="765" y="264" text-anchor="middle" class="mono card" fill="#065f46">NIC 7</text>
+  <text x="765" y="276" text-anchor="middle" class="font small">400G/800G</text>
+
+  <text x="724" y="298" text-anchor="middle" class="font small" fill="#047857">↕ 出机接 Rail 6 / Rail 7 Leaf</text>
+
+  <rect x="646" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="683" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 6</text>
+  <text x="683" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+  <rect x="728" y="310" width="74" height="58" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="765" y="335" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 7</text>
+  <text x="765" y="352" text-anchor="middle" class="font small">NVLink ×18</text>
+
+  <!-- 8 clean vertical NVLink pipes from GPU 0..7 down to NVSwitch -->
+  <line x1="75"  y1="370" x2="75"  y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <line x1="157" y1="370" x2="157" y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <line x1="271" y1="370" x2="271" y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <line x1="353" y1="370" x2="353" y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <line x1="487" y1="370" x2="487" y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <line x1="569" y1="370" x2="569" y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <line x1="683" y1="370" x2="683" y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+  <line x1="765" y1="370" x2="765" y2="424" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+
+  <!-- Label pill on NVLink bus -->
+  <rect x="290" y="399" width="260" height="18" rx="9" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="420" y="411" text-anchor="middle" class="font pill" fill="#6d28d9">8× 高速 NVLink 通道（全互联等距 · 无跨 NUMA 惩罚）</text>
+
+  <!-- Bottom NVSwitch fabric bar -->
+  <rect x="20" y="428" width="800" height="58" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="420" y="451" text-anchor="middle" class="font sec" fill="#5b21b6">NVSwitch 全无阻塞交换矩阵（HGX H100: 4 颗 NVSwitch 3 · HGX B200: 2 颗 NVSwitch 4）</text>
+  <text x="420" y="471" text-anchor="middle" class="font small" fill="#6d28d9">单卡双向 900 – 1,800 GB/s · 整机聚合 7.2 – 14.4 TB/s · 硬件 SHARP 在网多播与归约（NVLS） · 跨卡 PXN 代理借道</text>
+
+  <!-- Footer takeaway -->
+  <text x="24" y="510" class="font small" fill="#475569">亲和要点：① Worker 进程与 Host Pinned 内存严格绑定对应 NUMA 节点；② GPU k 绑定同 PCIe Switch 下游 NIC k（PIX）；③ 机内跨 NUMA 卡间流量直走底层 NVSwitch，绕开 UPI/xGMI。</text>
+</svg>

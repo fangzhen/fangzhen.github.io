@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="504" viewBox="0 0 840 504">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.6px; fill: #64748b; }
+      .sec { font-size: 11.6px; font-weight: 700; }
+      .card { font-size: 11px; font-weight: 700; }
+      .small { font-size: 9.6px; fill: #475569; }
+      .pill { font-size: 9.4px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="838" height="502" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="24" y="30" class="font title">GPU 集群 Rail-Optimized（轨道优化）物理组网拓扑</text>
+  <text x="24" y="49" class="font subtitle">所有节点的第 k 块网卡（对应第 k 张 GPU）统一接入 Rail k Leaf 交换机，使同号 GPU 跨机流量 1 跳闭合、零 Spine 碰撞</text>
+
+  <!-- LAYER 1: Spine -->
+  <rect x="20" y="64" width="800" height="66" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="34" y="82" class="font sec" fill="#334155">Spine 交换层（跨轨互联 · 仅跨 Rail 流量经过）</text>
+
+  <rect x="112" y="90" width="116" height="30" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.3"/>
+  <text x="170" y="109" text-anchor="middle" class="mono card" fill="#0f172a">Spine 0</text>
+
+  <rect x="278" y="90" width="116" height="30" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.3"/>
+  <text x="336" y="109" text-anchor="middle" class="mono card" fill="#0f172a">Spine 1</text>
+
+  <rect x="446" y="90" width="116" height="30" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.3"/>
+  <text x="504" y="109" text-anchor="middle" class="mono card" fill="#0f172a">Spine 2</text>
+
+  <rect x="612" y="90" width="116" height="30" rx="6" fill="#ffffff" stroke="#64748b" stroke-width="1.3"/>
+  <text x="670" y="109" text-anchor="middle" class="mono card" fill="#0f172a">Spine 3</text>
+
+  <!-- Spine <-> Leaf fabric mesh (cleanly terminated between Spine bottom y=130 and Leaf top y=162) -->
+  <g stroke="#cbd5e1" stroke-width="1.3" fill="none">
+    <line x1="170" y1="120" x2="134" y2="162"/>
+    <line x1="336" y1="120" x2="134" y2="162"/>
+    <line x1="504" y1="120" x2="134" y2="162"/>
+    <line x1="670" y1="120" x2="134" y2="162"/>
+
+    <line x1="170" y1="120" x2="336" y2="162"/>
+    <line x1="336" y1="120" x2="336" y2="162"/>
+    <line x1="504" y1="120" x2="336" y2="162"/>
+    <line x1="670" y1="120" x2="336" y2="162"/>
+
+    <line x1="170" y1="120" x2="706" y2="162"/>
+    <line x1="336" y1="120" x2="706" y2="162"/>
+    <line x1="504" y1="120" x2="706" y2="162"/>
+    <line x1="670" y1="120" x2="706" y2="162"/>
+  </g>
+  <rect x="356" y="135" width="128" height="18" rx="9" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.9"/>
+  <text x="420" y="147" text-anchor="middle" class="font small" fill="#64748b">Fat-Tree 全互联上行</text>
+
+  <!-- LAYER 2: Leaf (ToR) by Rail -->
+  <rect x="20" y="162" width="800" height="82" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="34" y="180" class="font sec" fill="#334155">Leaf（ToR）交换层：按 GPU 轨道（Rail 0–7）物理分组</text>
+
+  <rect x="44" y="189" width="180" height="45" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="134" y="208" text-anchor="middle" class="mono card" fill="#1e3a8a">Rail 0 Leaf</text>
+  <text x="134" y="224" text-anchor="middle" class="font small" fill="#1d4ed8">接入全部节点的 NIC 0</text>
+
+  <rect x="246" y="189" width="180" height="45" rx="8" fill="#d1fae5" stroke="#059669" stroke-width="1.6"/>
+  <text x="336" y="208" text-anchor="middle" class="mono card" fill="#065f46">Rail 1 Leaf</text>
+  <text x="336" y="224" text-anchor="middle" class="font small" fill="#047857">接入全部节点的 NIC 1</text>
+
+  <rect x="454" y="193" width="134" height="37" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="521" y="215" text-anchor="middle" class="font small" fill="#64748b">… Rail 2 – 6 Leaf …</text>
+
+  <rect x="616" y="189" width="180" height="45" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="706" y="208" text-anchor="middle" class="mono card" fill="#5b21b6">Rail 7 Leaf</text>
+  <text x="706" y="224" text-anchor="middle" class="font small" fill="#6d28d9">接入全部节点的 NIC 7</text>
+
+  <!-- LAYER 3: Scalable Unit (Nodes) - title placed cleanly at bottom of SU container so top wires never cross text -->
+  <rect x="20" y="308" width="800" height="126" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+
+  <!-- Node 0: NIC ports at top row (y=320) -> zero wire crossing over node title -->
+  <rect x="36" y="318" width="220" height="86" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.3"/>
+  <rect x="46" y="326" width="54" height="22" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+  <text x="73" y="341" text-anchor="middle" class="mono pill" fill="#1e3a8a">NIC 0</text>
+  <rect x="108" y="326" width="54" height="22" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="135" y="341" text-anchor="middle" class="mono pill" fill="#065f46">NIC 1</text>
+  <text x="174" y="341" text-anchor="middle" class="font small">…</text>
+  <rect x="186" y="326" width="60" height="22" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.2"/>
+  <text x="216" y="341" text-anchor="middle" class="mono pill" fill="#5b21b6">NIC 7</text>
+  <text x="146" y="368" text-anchor="middle" class="mono card" fill="#0f172a">Node 0（8× GPU）</text>
+  <rect x="46" y="377" width="200" height="19" rx="5" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="146" y="390" text-anchor="middle" class="font small" fill="#6d28d9">机内 NVSwitch 全互联（900–1800 GB/s）</text>
+
+  <!-- Node 1 -->
+  <rect x="284" y="318" width="220" height="86" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.3"/>
+  <rect x="294" y="326" width="54" height="22" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+  <text x="321" y="341" text-anchor="middle" class="mono pill" fill="#1e3a8a">NIC 0</text>
+  <rect x="356" y="326" width="54" height="22" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="383" y="341" text-anchor="middle" class="mono pill" fill="#065f46">NIC 1</text>
+  <text x="422" y="341" text-anchor="middle" class="font small">…</text>
+  <rect x="434" y="326" width="60" height="22" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.2"/>
+  <text x="464" y="341" text-anchor="middle" class="mono pill" fill="#5b21b6">NIC 7</text>
+  <text x="394" y="368" text-anchor="middle" class="mono card" fill="#0f172a">Node 1（8× GPU）</text>
+  <rect x="294" y="377" width="200" height="19" rx="5" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="394" y="390" text-anchor="middle" class="font small" fill="#6d28d9">机内 NVSwitch 全互联（900–1800 GB/s）</text>
+
+  <text x="544" y="366" text-anchor="middle" class="font sec" fill="#64748b">· · ·</text>
+
+  <!-- Node 31 -->
+  <rect x="584" y="318" width="220" height="86" rx="8" fill="#ffffff" stroke="#64748b" stroke-width="1.3"/>
+  <rect x="594" y="326" width="54" height="22" rx="5" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+  <text x="621" y="341" text-anchor="middle" class="mono pill" fill="#1e3a8a">NIC 0</text>
+  <rect x="656" y="326" width="54" height="22" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="683" y="341" text-anchor="middle" class="mono pill" fill="#065f46">NIC 1</text>
+  <text x="722" y="341" text-anchor="middle" class="font small">…</text>
+  <rect x="734" y="326" width="60" height="22" rx="5" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.2"/>
+  <text x="764" y="341" text-anchor="middle" class="mono pill" fill="#5b21b6">NIC 7</text>
+  <text x="694" y="368" text-anchor="middle" class="mono card" fill="#0f172a">Node 31（8× GPU）</text>
+  <rect x="594" y="377" width="200" height="19" rx="5" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="694" y="390" text-anchor="middle" class="font small" fill="#6d28d9">机内 NVSwitch 全互联（900–1800 GB/s）</text>
+
+  <text x="420" y="424" text-anchor="middle" class="font sec" fill="#475569">SU（Scalable Unit，如 32 台 8 卡节点 = 256 GPU · 每节点 GPU k 与同号 NIC k 保持 PIX 亲和）</text>
+
+  <!-- Color-coded orthogonal rail buses cleanly terminating at NIC top (y=326) with zero text overlap -->
+  <!-- Rail 0 (Blue) lane y=260 -->
+  <g stroke="#2563eb" stroke-width="1.8" fill="none">
+    <path d="M 134 234 L 134 260"/>
+    <path d="M 73 260 L 621 260"/>
+    <path d="M 73 260 L 73 326"/>
+    <path d="M 321 260 L 321 326"/>
+    <path d="M 621 260 L 621 326"/>
+  </g>
+  <circle cx="134" cy="260" r="3" fill="#2563eb"/>
+  <circle cx="321" cy="260" r="2.8" fill="#2563eb"/>
+
+  <!-- Rail 1 (Green) lane y=276 -->
+  <g stroke="#059669" stroke-width="1.6" fill="none">
+    <path d="M 336 234 L 336 276"/>
+    <path d="M 135 276 L 683 276"/>
+    <path d="M 135 276 L 135 326"/>
+    <path d="M 383 276 L 383 326"/>
+    <path d="M 683 276 L 683 326"/>
+  </g>
+  <circle cx="336" cy="276" r="3" fill="#059669"/>
+  <circle cx="383" cy="276" r="2.8" fill="#059669"/>
+
+  <!-- Rail 7 (Purple) lane y=292 -->
+  <g stroke="#7c3aed" stroke-width="1.6" fill="none">
+    <path d="M 706 234 L 706 292"/>
+    <path d="M 216 292 L 764 292"/>
+    <path d="M 216 292 L 216 326"/>
+    <path d="M 464 292 L 464 326"/>
+    <path d="M 764 292 L 764 326"/>
+  </g>
+  <circle cx="706" cy="292" r="3" fill="#7c3aed"/>
+  <circle cx="464" cy="292" r="2.8" fill="#7c3aed"/>
+
+  <!-- Bottom routing summary legend -->
+  <rect x="20" y="446" width="392" height="42" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.1"/>
+  <text x="32" y="463" class="font pill" fill="#1d4ed8">同轨跨机通信（Node A GPU k ↔ Node B GPU k）：仅 1 跳 Leaf</text>
+  <text x="32" y="479" class="font small" fill="#1e40af">DP / FSDP / PP 与同号跨机通信完全在 Rail k 内闭合，零 Spine 争抢</text>
+
+  <rect x="428" y="446" width="392" height="42" rx="8" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.1"/>
+  <text x="440" y="463" class="font pill" fill="#6d28d9">跨轨通信（GPU 0 → 远端 GPU 7）：机内 NVLink + 同轨 1 跳</text>
+  <text x="440" y="479" class="font small" fill="#5b21b6">DeepEP / PXN 借机内高速 NVLink 换轨或就地分发，规避 Spine 3 跳碰撞</text>
+</svg>

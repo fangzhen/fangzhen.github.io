@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="476" viewBox="0 0 840 476">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.4px; fill: #64748b; }
+      .sec { font-size: 11.8px; font-weight: 700; }
+      .card { font-size: 10.6px; font-weight: 700; }
+      .small { font-size: 9.4px; fill: #475569; }
+      .pill { font-size: 9.3px; font-weight: 700; }
+    </style>
+  </defs>
+
+  <rect x="1" y="1" width="838" height="474" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <text x="24" y="30" class="font title">NVLink 18 链路多平面接线架构：单机 HGX 基板 vs 整机柜 GB200 NVL72</text>
+  <text x="24" y="49" class="font subtitle">单卡 18 条全双工 NVLink 均匀分接至全部 NVSwitch 芯片，构成并行多平面无阻塞二分图（任意两卡同时走 18 条独立 1 跳通道）</text>
+
+  <!-- LEFT PANEL: Single-Node 8-GPU HGX B200 (x=20..308, width=288) -->
+  <rect x="20" y="64" width="288" height="346" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.3"/>
+  <text x="34" y="84" class="font sec" fill="#1e3a8a">单机 8 卡 HGX（以 B200 为例）</text>
+  <text x="34" y="100" class="font small">8 GPU × 18 Link = 144 链路 · 2 颗 72 口 NVSwitch 4</text>
+
+  <!-- Left NVSwitch row (2 chips) -->
+  <rect x="34" y="114" width="122" height="52" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="95" y="135" text-anchor="middle" class="mono card" fill="#5b21b6">NVSwitch 0</text>
+  <text x="95" y="151" text-anchor="middle" class="font small" fill="#6d28d9">72 口（8×9 打满）</text>
+
+  <rect x="172" y="114" width="122" height="52" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="233" y="135" text-anchor="middle" class="mono card" fill="#5b21b6">NVSwitch 1</text>
+  <text x="233" y="151" text-anchor="middle" class="font small" fill="#6d28d9">72 口（8×9 打满）</text>
+
+  <!-- Clean mesh lines: 4 representative GPU slots to 2 NVSwitches -->
+  <!-- GPU centers: 66, 130, 198, 262 -->
+  <g stroke="#a78bfa" stroke-width="1.4" fill="none">
+    <line x1="66"  y1="234" x2="95"  y2="166"/>
+    <line x1="130" y1="234" x2="95"  y2="166"/>
+    <line x1="198" y1="234" x2="95"  y2="166"/>
+    <line x1="262" y1="234" x2="95"  y2="166"/>
+
+    <line x1="66"  y1="234" x2="233" y2="166"/>
+    <line x1="130" y1="234" x2="233" y2="166"/>
+    <line x1="198" y1="234" x2="233" y2="166"/>
+    <line x1="262" y1="234" x2="233" y2="166"/>
+  </g>
+  <!-- Highlight GPU 0's 9+9 links -->
+  <g stroke="#2563eb" stroke-width="2.2" fill="none">
+    <line x1="66" y1="234" x2="95"  y2="166"/>
+    <line x1="66" y1="234" x2="233" y2="166"/>
+  </g>
+
+  <rect x="52" y="191" width="224" height="22" rx="11" fill="#ffffff" stroke="#93c5fd" stroke-width="1.1"/>
+  <text x="164" y="205" text-anchor="middle" class="font pill" fill="#1d4ed8">每卡 9 + 9 条分接两颗芯片（单向 900 GB/s）</text>
+
+  <!-- Left GPU row -->
+  <rect x="36"  y="234" width="60" height="50" rx="7" fill="#2563eb" stroke="#1e40af" stroke-width="1.5"/>
+  <text x="66"  y="256" text-anchor="middle" class="mono card" fill="#ffffff">GPU 0</text>
+  <text x="66"  y="272" text-anchor="middle" class="font small" style="fill:#dbeafe">18 Links</text>
+
+  <rect x="102" y="234" width="56" height="50" rx="7" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="130" y="256" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 1</text>
+  <text x="130" y="272" text-anchor="middle" class="font small">18 Links</text>
+
+  <text x="166" y="263" text-anchor="middle" class="font sec" fill="#64748b">…</text>
+
+  <rect x="174" y="234" width="54" height="50" rx="7" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="201" y="256" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 6</text>
+  <text x="201" y="272" text-anchor="middle" class="font small">18 Links</text>
+
+  <rect x="234" y="234" width="56" height="50" rx="7" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="262" y="256" text-anchor="middle" class="mono card" fill="#1e3a8a">GPU 7</text>
+  <text x="262" y="272" text-anchor="middle" class="font small">18 Links</text>
+
+  <!-- Left note box for HGX H100 comparison -->
+  <rect x="34" y="298" width="260" height="98" rx="8" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.1"/>
+  <text x="46" y="317" class="font card" fill="#334155">基板接线对比（单卡均为 18 Links）</text>
+  <text x="46" y="336" class="font small">• <tspan font-weight="700" fill="#1d4ed8">HGX B200</tspan>：2 颗 NVSwitch 4，每卡 <tspan class="mono" font-weight="700">9+9</tspan> 条</text>
+  <text x="46" y="352" class="font small">　每条 50 GB/s 单向 → 单卡 900 GB/s 单向</text>
+  <text x="46" y="370" class="font small">• <tspan font-weight="700" fill="#475569">HGX H100</tspan>：4 颗 NVSwitch 3，每卡 <tspan class="mono" font-weight="700">5+5+4+4</tspan> 条</text>
+  <text x="46" y="386" class="font small">　每条 25 GB/s 单向 → 单卡 450 GB/s 单向</text>
+
+  <!-- RIGHT PANEL: GB200 NVL72 Rack-Scale MNNVL (x=324..820, width=496) -->
+  <rect x="324" y="64" width="496" height="346" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.4"/>
+  <text x="338" y="84" class="font sec" fill="#5b21b6">整机柜 GB200 NVL72（MNNVL 72×18 二分图全互联）</text>
+  <text x="338" y="100" class="font small" fill="#6d28d9">18 计算托盘（72 GPU） × 9 交换托盘（18 颗 72 口 NVSwitch 4） = 1,296 条背板高速链路</text>
+
+  <!-- Right NVSwitch Trays layer (top) -->
+  <rect x="338" y="112" width="468" height="72" rx="8" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.3"/>
+  <text x="350" y="129" class="font card" fill="#5b21b6">9× NVLink Switch 托盘（每托盘 2 颗芯片 · 共 18 颗 NVSwitch 4 = 18 个并行交换平面）</text>
+
+  <!-- Switch chips: NVSW 0, NVSW 1, ..., NVSW 17 -->
+  <rect x="350" y="138" width="96" height="36" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="398" y="154" text-anchor="middle" class="mono card" fill="#5b21b6">NVSwitch 0</text>
+  <text x="398" y="167" text-anchor="middle" class="font small" fill="#6d28d9">72 口接 72 卡</text>
+
+  <rect x="456" y="138" width="96" height="36" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="504" y="154" text-anchor="middle" class="mono card" fill="#5b21b6">NVSwitch 1</text>
+  <text x="504" y="167" text-anchor="middle" class="font small" fill="#6d28d9">72 口接 72 卡</text>
+
+  <rect x="562" y="142" width="124" height="28" rx="6" fill="#f8fafc" stroke="#a78bfa" stroke-width="1.1" stroke-dasharray="4 3"/>
+  <text x="624" y="160" text-anchor="middle" class="font small" fill="#6d28d9">… NVSwitch 2 – 16 …</text>
+
+  <rect x="696" y="138" width="98" height="36" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="745" y="154" text-anchor="middle" class="mono card" fill="#5b21b6">NVSwitch 17</text>
+  <text x="745" y="167" text-anchor="middle" class="font small" fill="#6d28d9">72 口接 72 卡</text>
+
+  <!-- Backplane Copper Cartridge mesh lines between Switch Trays (y=184) and Compute Trays (y=260) -->
+  <!-- Compute tray GPU anchor points: Tray 0 GPU 0 = 376, Tray 0 GPU 3 = 446, Tray 1 GPU 4 = 528, Tray 17 GPU 71 = 768 -->
+  <g stroke="#c4b5fd" stroke-width="1.2" fill="none">
+    <line x1="446" y1="260" x2="398" y2="184"/>
+    <line x1="446" y1="260" x2="504" y2="184"/>
+    <line x1="446" y1="260" x2="745" y2="184"/>
+
+    <line x1="528" y1="260" x2="398" y2="184"/>
+    <line x1="528" y1="260" x2="504" y2="184"/>
+    <line x1="528" y1="260" x2="745" y2="184"/>
+
+    <line x1="768" y1="260" x2="398" y2="184"/>
+    <line x1="768" y1="260" x2="504" y2="184"/>
+    <line x1="768" y1="260" x2="745" y2="184"/>
+  </g>
+  <!-- Highlight GPU 0's 1-to-1 fan-out across all 18 NVSwitch chips -->
+  <g stroke="#2563eb" stroke-width="2.1" fill="none">
+    <line x1="376" y1="260" x2="398" y2="184"/>
+    <line x1="376" y1="260" x2="504" y2="184"/>
+    <line x1="376" y1="260" x2="624" y2="184" stroke-dasharray="4 3"/>
+    <line x1="376" y1="260" x2="745" y2="184"/>
+  </g>
+
+  <!-- Copper Backplane Banner Pill -->
+  <rect x="394" y="210" width="356" height="24" rx="12" fill="#ffffff" stroke="#7c3aed" stroke-width="1.2"/>
+  <text x="572" y="226" text-anchor="middle" class="font pill" fill="#5b21b6">NVLink Cartridge 无源铜缆背板：每卡 18 条 Link 分别连 18 颗芯片各 1 条</text>
+
+  <!-- Right Compute Trays layer (bottom) -->
+  <rect x="338" y="260" width="468" height="136" rx="8" fill="#ffffff" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="350" y="278" class="font card" fill="#1e3a8a">18× 计算托盘（每托盘 2 Grace CPU + 4 Blackwell GPU · 共 72 GPU 统一寻址域）</text>
+
+  <!-- Compute Tray 0 -->
+  <rect x="350" y="288" width="136" height="96" rx="7" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="418" y="304" text-anchor="middle" class="mono card" fill="#1e3a8a">Compute Tray 0</text>
+  <rect x="358" y="312" width="40" height="32" rx="5" fill="#2563eb" stroke="#1e40af" stroke-width="1.3"/>
+  <text x="378" y="332" text-anchor="middle" class="mono pill" fill="#ffffff">G0</text>
+  <rect x="403" y="312" width="34" height="32" rx="5" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="420" y="332" text-anchor="middle" class="mono pill" fill="#1e3a8a">G1</text>
+  <rect x="442" y="312" width="36" height="32" rx="5" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="460" y="332" text-anchor="middle" class="mono pill" fill="#1e3a8a">G2,3</text>
+  <rect x="358" y="352" width="120" height="22" rx="5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1"/>
+  <text x="418" y="367" text-anchor="middle" class="font small" fill="#92400e">2× Grace (NVLink-C2C)</text>
+
+  <!-- Compute Tray 1 -->
+  <rect x="498" y="288" width="122" height="96" rx="7" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="559" y="304" text-anchor="middle" class="mono card" fill="#1e3a8a">Compute Tray 1</text>
+  <rect x="506" y="312" width="106" height="32" rx="5" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="559" y="332" text-anchor="middle" class="mono pill" fill="#1e3a8a">GPU 4 – 7</text>
+  <rect x="506" y="352" width="106" height="22" rx="5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1"/>
+  <text x="559" y="367" text-anchor="middle" class="font small" fill="#92400e">2× Grace CPU</text>
+
+  <!-- Ellipsis -->
+  <text x="646" y="340" text-anchor="middle" class="font sec" fill="#64748b">· · ·</text>
+
+  <!-- Compute Tray 17 -->
+  <rect x="672" y="288" width="122" height="96" rx="7" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="733" y="304" text-anchor="middle" class="mono card" fill="#1e3a8a">Compute Tray 17</text>
+  <rect x="680" y="312" width="106" height="32" rx="5" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="733" y="332" text-anchor="middle" class="mono pill" fill="#1e3a8a">GPU 68 – 71</text>
+  <rect x="680" y="352" width="106" height="22" rx="5" fill="#fffbeb" stroke="#f59e0b" stroke-width="1"/>
+  <text x="733" y="367" text-anchor="middle" class="font small" fill="#92400e">2× Grace CPU</text>
+
+  <!-- Bottom unified engineering summary bar -->
+  <rect x="20" y="422" width="800" height="40" rx="8" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2"/>
+  <text x="34" y="439" class="font pill" fill="#065f46">多平面并行转发原理（任意 GPU A ↔ GPU B）：</text>
+  <text x="34" y="454" class="font small" fill="#047857">数据包切分至全部 18 条 Link，同时穿过所有 NVSwitch 芯片 1 跳直达对端：NVL72 聚合 18 × 50 = 900 GB/s 单向（1,800 GB/s 双向），整柜 130 TB/s 无阻塞且支持全局 NVLS 硬件归约。</text>
+</svg>

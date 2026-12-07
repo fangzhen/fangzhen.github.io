@@ -14,7 +14,7 @@ notes: |
     * Wan2.2-T2V-A14B-Diffusers | 5be7df9619b54f4e2667b2755bc6a756675b5cd7 | 2025-08-09
     * sglang | 1776e2dcf8ec663054901e0e371eedd546cd00f3 | 2026-10-28
   - 暂缓备选：vLLM V1 投机解码执行体系（草稿器、树验证、GPU 拒绝采样与 KV 回滚）暂不单开章，后续视需要补入调度器、模型执行或调优实战章节。
-  - 写作推进顺序建议：阶段一补齐底层性能专项的规划章节（hw_topology_comm → gpu_kernels → graph_compile → tuning_cases）；阶段二补齐集群调度章节（cluster_routing）；阶段三展开训练与后训练系统（training_overview → distributed_training → rl_post_training）。
+  - 写作推进顺序建议：阶段一补齐底层性能专项的规划章节（gpu_kernels → graph_compile → tuning_cases）；阶段二补齐集群调度章节（cluster_routing）；阶段三展开训练与后训练系统（training_overview → distributed_training → rl_post_training）。
 writing_rules:
   front_matter: '普通章节统一设 featured: false 与 invisible: true（仅通过 _llm/index.md 组织阅读）；仅在发布后发生实质性修订时填写 update 实际修改日期。'
   structure: '长章节在 front matter 后插入 * TOC + {:toc}；开篇导读直接放在 {:toc} 之后、## 一、... 之前（不设无编号的 ## ...整体视角）；标题概括本节达成的目的或功能、不罗列动作清单，编号统一为 ## 一、... → ### 1. ...（不用 ### 1.1）→ #### ...，最深到四级，更细层次用加粗或列表；文末按章节性质使用 ## N、总结与源码导航（+ ### 系列前后衔接）或 ## N、总结与后续衔接 + ## 参考资料与版本边界。'
@@ -98,14 +98,8 @@ parts:
     notes: hw_topology_comm 聚焦卡间与机间硬件拓扑和通信体系，gpu_profiling 聚焦单卡内硬件架构与 Profiling 工具链，两章边界互补、避免重复。
     chapters:
       - id: hw_topology_comm
-        status: planned
-        title: GPU 集群硬件拓扑与底层通信体系
+        doc: _llm/gpu_cluster_topology_and_comm.md
         summary: 机内互联、机间 RDMA 网络、集合通信 NCCL 与面向 MoE/KV 传输的低延迟单边通信原语。
-        notes: |
-          - 机内拓扑：PCIe / NVLink / NVSwitch / NUMA 亲和性与带宽层级（与站内 _notes/CPU_Coprocessor_FPGA.md 及 gpu_profiling 单卡架构分工）。
-          - 机间网络：InfiniBand / RoCEv2、GPUDirect RDMA、Rail-Optimized 组网与拥塞控制。
-          - 通信层：NCCL 集合通信原语与 Ring/Tree/NVLS 算法，以及面向 Wide-EP 与 PD 分离的单边通信（NVSHMEM / DeepEP / NIXL 底层机制）。
-          - 衔接：为分布式推理与分布式训练提供统一通信底座。
       - id: quantization
         doc: _llm/low_precision_quantization.md
         summary: FP8/FP4/INT4 硬件特性、权重/激活/KV Cache 量化方案、误差控制与推理引擎落地。
