@@ -3,15 +3,13 @@ layout: post
 title: "vLLM V1 架构与实现：外部 KV 传输、PD 分离与分层卸载（KV Connector）"
 tags: llm vllm architecture distributed-systems memory-management
 date: 2026-11-23
-update: 2026-11-27
+update: 2026-12-07
 featured: false
 invisible: true
 ---
 
 * TOC
 {:toc}
-
-<!-- vllm repo: ~/develop/upstream/vllm (baseline: 0c81a0371) -->
 
 当推理服务进入长上下文与高并发阶段，单实例 GPU 显存往往同时承受两重压力：其一，Prefill 阶段的计算密集特性与 Decode 阶段的访存带宽特性相互干扰，集群需要将二者拆分到独立的 Prefill 池与 Decode 池（PD 分离）；其二，多轮对话与热点系统提示词的复用跨度远超单机显存容量，需要把冷热 KV Cache 分层卸载到主机内存（CPU RAM）乃至共享文件、对象存储或邻近节点。
 
@@ -169,7 +167,7 @@ Decode Scheduler.schedule() → 分配目的块，进入 WAITING_FOR_REMOTE_KVS�
   └─ [若 D 侧校验失败或队列拒绝] 发送清理通知至 P 侧，尽快释放锁定源块而不必死等租约超时
 ```
 
-两条实现约定值得明确：其一，`kv_transfer_params` 入站时寄存在 `SamplingParams.extra_args` 内，由 `Request.from_engine_core_request()` 提取，并非 `EngineCoreRequest` 顶层字段；其二，代理通常为 P 侧设置 `max_tokens=1`，至于首个生成 Token 由 P 直接返回客户端还是由 D 重新采样返回，由外部 Router/Proxy 策略决定。
+两条实现约定值得明确：其一，`kv_transfer_params` 入站时寄存在 `SamplingParams.extra_args` 内，由 `Request.from_engine_core_request()` 提取，作为请求附加参数独立于 `EngineCoreRequest` 顶层字段；其二，代理通常为 P 侧设置 `max_tokens=1`，至于首个生成 Token 由 P 直接返回客户端还是由 D 重新采样返回，由外部 Router/Proxy 策略决定。
 
 #### 路径 B：单实例分层卸载与外部共享缓存
 
@@ -207,7 +205,6 @@ Scheduler.schedule()
 将镜头拉近到单个 `EngineCore.step()`，KV Connector 的所有行为都严格嵌入“**Scheduler 调度准入 → 下发 `SchedulerOutput` → Worker 执行前向与搬运 → 回传 `ModelRunnerOutput` → Scheduler 结算终态**”的闭环之中。本章第 1 节的三段调用链（① `Scheduler.schedule()`、② `GPUModelRunner` / `ActiveKVConnector`、③ `Scheduler.update_from_output()`）构成所有后端共用的**单步执行骨架与固定插槽**，第三章（NIXL）、第四章（Offloading）与第五章的具体调用链均直接填入这些插槽中运行。
 
 ### 1. 单步交接时序与调用链
-{: id="1-单步交接时序谁在什么时机交接什么"}
 
 单步执行闭环先以一张宏观时序图呈现四方角色的跨边界交接节拍，再通过三段函数调用链展开各阶段的条件分支与源码入口。
 
@@ -474,7 +471,7 @@ NixlPushWorker.get_transfer_results()                                # vllm/dist
    - **TP 缩小（$$\mathrm{TP}_{P} = 4 \to \mathrm{TP}_{D} = 2$$）**：D-Rank 0 向 P-Rank 0 和 P-Rank 1 并发发起 READ，分别写入本地 split handle 的 `fa_slot 0` 和 `fa_slot 1` 拼回完整 2 个 Head。当 P 端存在复制 KV 头（$$\mathrm{TP}_{P} > H_{\mathrm{kv}}$$）时，D 端通过 `np.unique` 对唯一头去重，每个逻辑头只读一份源 rank，避免重复网络流量。
    - **独立边界架构**：复制型 MLA 组各 TP rank 持有完整 Latent，跳过按头切分，直接按对等源 rank 传输；MLA 启用 DCP 交错时走 `TransferTopology.dcp_source_ranks()` 与 `dcp_consumer_count()` 单独计算源 rank 与消费者计数；Mamba Conv/SSM 状态组走独立分片路径，在 $$\mathrm{TP}_{D} < \mathrm{TP}_{P}$$ 时读取全部对应子分片且不做去重。
 2. **增量前缀扣除**：当 D 侧本地 `BlockPool` 已缓存部分前缀块时，传输前会跳过已命中的前缀段，仅拉取缺失增量。常规同构/按组路径直接按本地命中块数裁剪源/目的块表；仅在按区域分别维护块表（`block_ids_by_region`）的受限路径下才走 `_apply_prefix_caching_by_region()` 逐区域扣除。
-3. **逻辑块号到 Kernel 物理页展开（`_logical_to_kernel_block_ids()`）**：当调度器使用的逻辑块大小大于注意力 kernel 物理页大小（分割比 $$\text{ratio} > 1$$）时，每个待传输的物理全局块号 `blk` 展开为 $$\text{ratio}$$ 个连续 kernel 页 `blk * ratio + {0, ..., ratio - 1}`（如图三中 `blk 12 → k24, k25`）。Mamba/SSM 状态槽维持 1:1 映射，不按 attention ratio 展开。
+3. **逻辑块号到 Kernel 物理页展开（`_logical_to_kernel_block_ids()`）**：当调度器使用的逻辑块大小大于注意力 kernel 物理页大小（分割比 $$\text{ratio} > 1$$）时，每个待传输的物理全局块号 `blk` 展开为 $$\text{ratio}$$ 个连续 kernel 页 `blk * ratio + {0, ..., ratio - 1}`（如上图中 `blk 12 → k24, k25`）。Mamba/SSM 状态槽维持 1:1 映射，不按 attention ratio 展开。
 4. **接收后处理**：若 P 与 D 的块大小不同、布局方向不同（如 `enable_permute_local_kv` 开启 HND↔NHD 转换）或存在异构注意力层，D 侧在字节落地后调用 `post_process_device_kv_on_receive()` 或 `post_process_device_kv_on_receive_heterogeneous_attn()` 完成就地重排，并将尾部未覆盖的子块清零，随后才将请求标记为 `finished_recving`。
 
 ### 4. 源块租约、心跳续期与防泄漏回收

@@ -3,6 +3,7 @@ layout: post
 title: 低精度数值格式与量化推理工程
 tags: llm quantization fp8 fp4 int4 kv-cache vllm
 date: 2026-12-04
+update: 2026-12-07
 featured: false
 invisible: true
 ---
@@ -10,7 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-在[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})中，Roofline 模型揭示了大模型推理的两类核心硬件约束：长提示词的 Prefill 阶段受限于 Tensor Core 浮点吞吐（Compute-bound），逐 token 自回归的 Decode 阶段受限于 HBM 显存带宽与容量（Memory-bound）。**低精度量化（Quantization）**是同时撬动这两道天花板的最直接工程手段：降低参数与 KV Cache 的存储位宽可以直接压缩显存占用并成倍提升 Decode 有效带宽；配合 Hopper/Blackwell 架构原生的 FP8 与 FP4 Tensor Core 指令，Prefill 与大 Batch Decode 的矩阵计算峰值也能同步翻倍甚至四倍提升。
+大模型推理存在两类截然不同的硬件约束：长提示词的 Prefill 阶段主要受限于 Tensor Core 浮点吞吐（Compute-bound），逐 token 自回归的 Decode 阶段则主要受限于 HBM 显存带宽与容量（Memory-bound）（详见后文[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})中的 Roofline 系统建模）。**低精度量化（Quantization）**是同时撬动这两道天花板的最直接工程手段：降低参数与 KV Cache 的存储位宽可以直接压缩显存占用并成倍提升 Decode 有效带宽；配合 Hopper/Blackwell 架构原生的 FP8 与 FP4 Tensor Core 指令，Prefill 与大 Batch Decode 的矩阵计算峰值也能同步翻倍甚至四倍提升。
 
 然而，比特数的压缩伴随着动态范围收缩与舍入噪声放大。在千亿参数、超长上下文和复杂推理链场景下，粗粒度的截断会迅速引发激活离群值失真、注意力分布偏移乃至长程推理崩塌。本章沿**“数值编码与硬件算力 → 量化数学与误差控制 → 权重/激活/KV 分层策略 → vLLM V1 引擎落地与开销剖析”**的主线，建立一套可直接用于工程选型与源码落地的低精度推理体系。
 
@@ -22,7 +23,7 @@ invisible: true
 
 在进入具体格式之前，先统一量化工程中最常用的组合记法 **`WxAy`**（扩展形式 **`WxAyKVz`**）：**`W`** 表示权重（Weight）位宽，**`A`** 表示线性层/MoE 输入激活（Activation）位宽，**`KV`** 表示 KV Cache 位宽。例如，`W4A16` 指 4-bit 权重搭配 16-bit（BF16/FP16）激活的仅权重量化；`W8A8` 指权重与激活均压至 8-bit 的权激联合量化；`W4A8` 指 4-bit 权重搭配 8-bit 激活；`W4A4` 指权重与激活均采用 4-bit。该记法只标明位宽而不区分整型与浮点，工程中通常会补注具体编码类型（如 `W4A16-INT4`、`W8A8-FP8`、`W4A4-NVFP4`），累加器默认采用 FP32、输出写回 BF16/FP16，一般不在简称中写出。
 
-### 1.1 IEEE-754 浮点编码与位宽分工
+### 1. IEEE-754 浮点编码与位宽分工
 
 一个遵循 IEEE-754 思路的浮点数由三部分比特拼接而成：1 位符号位 $$S$$、$$e$$ 位指数位 $$E$$（含偏置 $$\text{bias}$$）以及 $$m$$ 位尾数位 $$M$$。对规格化数（Normal），其真实数值为：
 
@@ -38,7 +39,7 @@ $$
 
 在总比特数固定时，**指数位宽 $$e$$ 决定动态范围（能表示的最大值与最小值跨度）**，**尾数位宽 $$m$$ 决定相对精度（相邻两个可表示数的步长比例）**。大模型参数与激活跨层变化剧烈，动态范围不足会直接导致大量数值溢出截断（Overflow）或归零（Underflow），因此现代 AI 硬件的演进趋势是**优先保证足够的指数位，或通过外部共享缩放因子弥补指数位宽的不足**。
 
-### 1.2 从 FP32/FP16/BF16 到 FP8 双格式
+### 2. 从 FP32/FP16/BF16 到 FP8 双格式
 
 16 位浮点中，`FP16` 与 `BF16` 的取舍最能体现这一原则：
 
@@ -52,7 +53,7 @@ $$
 
 > **平台变体提示（`E4M3FNUZ`）**：早期 AMD MI300 系列硬件采用 `float8_e4m3fnuz`（无负零、偏置 $$\text{bias}=8$$），其最大可表示值为 $$240$$ 而非 `e4m3fn` 的 $$448$$，整体数值缩小了一半。在推理引擎跨平台加载标准 `e4m3fn` 权重或 KV Cache 缩放因子时（如后文 vLLM `BaseKVCacheMethod` 中的 `current_platform.is_fp8_fnuz()` 分支），必须对静态 `scale` 乘以 $$2$$ 才能保证数值语义等价。
 
-### 1.3 FP4 与微缩放格式：OCP MXFP4 vs NVIDIA NVFP4
+### 3. FP4 与微缩放格式：OCP MXFP4 vs NVIDIA NVFP4
 
 降至 4 位浮点（**FP4**）后，总编码空间只有 $$2^4 = 16$$ 个状态。当前主流硬件统一采用 **`E2M1`**（1 位符号、2 位指数、1 位尾数，$$\text{bias}=1$$，无 `Inf`/`NaN`），其全部 16 个离散码点仅覆盖 $$[-6, 6]$$ 的极窄区间。
 
@@ -89,7 +90,7 @@ $$
    - **有效位宽**：忽略摊薄后近乎为零的张量级 FP32 缩放，每元素有效载荷为 $$4 + \frac{8}{16} = 4.5\ \text{bit/元素}$$。
    - **精度优势**：分组减半（$$32 \to 16$$）大幅削弱单个离群值污染邻近元素的半径，而 `E4M3` 的 3 位尾数消除了 `UE8M0` 向上取 2 的幂次造成的量化区间浪费，使 NVFP4 在 W4A4 原生推理中显著缩小了与 FP8 的精度差距。
 
-### 1.4 低比特浮点与整型格式全景对比
+### 4. 低比特浮点与整型格式全景对比
 
 整型格式（`INT8`、`INT4`）在整个值域内采用**均匀间距**，对均匀分布信号误差最小；而大模型权重与激活高度集中在零点附近、尾部拖长，低比特浮点的**对数间距**把更多码点配置在零点周围，在 4-bit 及 8-bit 下的信噪比（SQNR）通常优于同位宽整型。下表汇总主流推理数值格式的关键参数：
 
@@ -106,9 +107,9 @@ $$
 | `MXFP4` | 1 / 2 / 1 | 每 32 元素 `UE8M0` | $$4.25$$ | $$\pm 6 \times 2^{\pm 127}$$ | Blackwell MoE 专家权重与 W4A8/W4A4 推理 |
 | `NVFP4` | 1 / 2 / 1 | 每 16 元素 `E4M3` + `FP32` 全局 | $$4.50$$ | $$\pm 6 \times 448 \times s_{\text{global}}$$ | Blackwell 高精度 W4A4 原生推理 |
 
-### 1.5 硬件 Roofline 与 Tensor Core 代际收益
+### 5. 硬件 Roofline 与 Tensor Core 代际收益
 
-量化能否转化为真实端到端加速，取决于**所选量化方案压缩的开销是否命中当前负载的主导瓶颈**（访存受限区需要减少 HBM 搬运字节数，算力受限区需要提升 Tensor Core 峰值吞吐）。回顾[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})中单层线性投影 $$Y = XW$$ 的算术强度模型（设输入含 $$B$$ 个有效 Token，权重单参数字节数为 $$b_w$$）：当批大小 $$B$$ 远小于权重维度时，矩阵乘的算术强度近似为：
+量化能否转化为真实端到端加速，取决于**所选量化方案压缩的开销是否命中当前负载的主导瓶颈**（访存受限区需要减少 HBM 搬运字节数，算力受限区需要提升 Tensor Core 峰值吞吐）。以单层线性投影 $$Y = XW$$ 的算术强度模型为例（详见后文[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})，设输入含 $$B$$ 个有效 Token，权重单参数字节数为 $$b_w$$）：当批大小 $$B$$ 远小于权重维度时，矩阵乘的算术强度（每搬运 1 字节权重执行的浮点运算数）近似为：
 
 $$
 I \approx \frac{2 B}{b_w}\ \text{FLOPs/Byte}.
@@ -127,7 +128,7 @@ $$
 1. **仅权重量化（W4A16）只移动带宽边界，不提高算力天花板**：在 `B` 很小的 Decode 区间（$$I < I^\ast$$），将权重从 BF16（$$b_w=2$$）压到 INT4/FP4（$$b_w \approx 0.5$$）使 HBM 权重搬运量降为 $$1/4$$，带来接近 3–4 倍的理论带宽加速；但一旦进入大 Batch Decode 或 Prefill（$$I > I^\ast$$），因为计算仍走 BF16/FP16 Tensor Core（且多出寄存器内反量化指令），W4A16 的算力上限与 BF16 持平甚至略慢。
 2. **权激联合低精度（W8A8 / W4A4）同步释放算力与带宽**：在 Hopper FP8 或 Blackwell NVFP4 上，$$b_w$$ 减半/减至 $$1/4$$ 的同时，$$P_{\text{peak}}$$ 翻倍/增至 4 倍，Roofline 拐点 $$I^\ast$$ 与算术强度 $$I$$ 同比例右移——跨过拐点所需的临界 Batch Size 基本保持稳定，而在拐点左侧享受 2×–4× 带宽加速，在拐点右侧享受 2×–4× Tensor Core 算力加速。
 
-### 1.6 混合精度执行模型：量化时机、异构计算与微缩放软硬件分工
+### 6. 混合精度执行模型：量化时机、异构计算与微缩放软硬件分工
 
 在真实推理与训练流水线中，低精度运算由**不同生命周期的量化/反量化动作**、**混合精度矩阵乘指令**以及**内核库对硬件约束的显式适配**共同组成。
 
@@ -157,7 +158,7 @@ $$
 
 #### 3. MXFP / NVFP 的软硬件职责边界
 
-Blackwell 对 MXFP8/MXFP4/NVFP4 的“硬件原生支持”聚焦在底层矩阵乘加指令，**对上层内核与框架栈并非黑盒透明**：
+Blackwell 对 MXFP8/MXFP4/NVFP4 的“硬件原生支持”聚焦在底层矩阵乘加指令，**仍需上层内核与框架栈显式适配**：
 
 - **硬件承担**：在单条 `tcgen05` MMA 指令内同步读取低精度数据块与对应的 8-bit 块缩放因子（`UE8M0` 或 `E4M3`），在电路内完成逐块缩放与高精度累加，省去了 Hopper 软件级 `K=128` tile 搬出至 CUDA Core 重缩放的开销。
 - **软件必须承担**：
@@ -174,7 +175,7 @@ Blackwell 对 MXFP8/MXFP4/NVFP4 的“硬件原生支持”聚焦在底层矩阵
 
 理解硬件收益后，核心工程问题转化为：**在给定比特预算下，如何设计映射关系、缩放粒度与前处理变换，使模型输出分布的扰动最小化**。
 
-### 2.1 对称与非对称量化映射
+### 1. 对称与非对称量化映射
 
 给定浮点张量 $$x$$ 及其目标量化整数/低精度浮点区间 $$[q_{\min}, q_{\max}]$$，线性量化包含两类基本形式：
 
@@ -197,7 +198,7 @@ $$
 
 若将截断阈值 $$\alpha$$ 设为整个张量的绝对最大值（AbsMax），截断误差为零，但单个极端离群值会撑大步长 $$s$$，导致绝大多数正常数值落入粗糙刻度、舍入误差暴增；反之若激进压低 $$\alpha$$，正常值精度提高，但头部离群值被暴力削平同样会毁掉语义。所有高级量化算法（粒度细分、裁剪搜索、通道平滑、旋转变换）的本质，都是在优化这两项误差的帕累托边界。
 
-### 2.2 量化粒度谱系与规约维度分块
+### 2. 量化粒度谱系与规约维度分块
 
 缩小每个缩放因子 $$s$$ 覆盖的元素数量，是压缩动态范围跨度最直接的方法。以线性层矩阵乘 $$Y = XW$$ 为例，设输入激活 $$X \in \mathbb{R}^{M \times K}$$、权重 $$W \in \mathbb{R}^{K \times N}$$，其中 $$M$$ 为当前批次的 Token 数，$$K$$ 为输入特征维（即内积求和 $$\sum_{k=1}^{K} x_{m,k} w_{k,n}$$ 的**规约维**），$$N$$ 为输出特征维（对应权重的 $$N$$ 个输出通道）。按共享同一缩放因子的元素范围从粗到细，量化粒度分为五个层级：
 
@@ -217,12 +218,12 @@ $$
 2. **指令集与解包路径约束**：W4A16 原本就在寄存器执行权重解包，顺手乘入 1D 组缩放几乎零额外开销；而 32/16 元素级别的微缩放若全靠软件逐块重缩放代价过高，只有由 Blackwell `tcgen05` 将块长与 8-bit `scale` 格式固化进硅片指令后才具备实用价值，因此落地时直接对应硬件支持的 `MXFP8` / `MXFP4` / `NVFP4`。
 3. **Hopper FP8 累加精度与 Block-wise 缩放的协同**：Hopper 架构的 `wgmma` FP8 指令虽标称采用 FP32 累加器，但其内部高位累加截断至约 14 位有效尾数（约等于 22 位浮点精度），在大 $$K$$ 维长累加时会出现可观的漂移。DeepSeek-V3/V4 采用 `1×128` 激活分组与 `128×128` 权重分块，在数值上隔离离群值的同时，让软件内核每完成一个 `K=128` tile 的 Tensor Core 乘加，便将部分和提升到 CUDA Core 的完整 FP32 寄存器中乘以块缩放因子再累加，从根源上消除了 Hopper FP8 硬件累加误差。
 
-### 2.3 量化误差来源与四类主流控制算法
+### 3. 量化误差来源与四类主流控制算法
 
 细化缩放粒度能缩小局部动态范围，但在极低比特下仍面临两类性质不同、彼此叠加的误差来源：
 
-- **低比特固有舍入误差**：将连续实数映射到有限离散刻度时必然产生离散化误差（对应 2.1 中的舍入误差项）。即使张量分布平滑、无极端尖峰（例如近似高斯分布的线性层权重 $$W$$），压至 4-bit（总共仅 16 个码点）时，刻度本身的粗糙度仍会造成显著的层输出漂移。
-- **激活系统性离群值（分布放大器）**：大量实证研究表明，一旦 Transformer 参数规模超过约 6.7B，隐藏层激活张量 $$X \in \mathbb{R}^{M \times K}$$ 中会稳定涌现**系统性离群值（Emergent Outliers）**——幅值超出均值 20–100 倍的极大值稳定集中在极少数固定特征通道（不到总维度的 $$0.1\% \sim 1\%$$），且几乎对每一个输入 Token 都会触发，而线性层权重 $$W$$ 沿通道的分布则相对平缓。在 Per-Token 激活量化下，同一 Token 的全部 $$K$$ 个通道共享一个缩放因子 $$s^X_m$$：只要其中 1 个离群通道的值高达 $$80$$，其余 $$4095$$ 个通道都在 $$[-1, 1]$$ 内，整个 Token 的刻度就会被撑大 80 倍，使 2.1 中的“截断 vs 舍入”矛盾急剧恶化——保留离群值会让超过 $$99\%$$ 的正常通道遭遇严重舍入压缩，压低截断阈值则会暴力削平关键离群特征。
+- **低比特固有舍入误差**：将连续实数映射到有限离散刻度时必然产生离散化误差（对应第二章第 1 节中的舍入误差项）。即使张量分布平滑、无极端尖峰（例如近似高斯分布的线性层权重 $$W$$），压至 4-bit（总共仅 16 个码点）时，刻度本身的粗糙度仍会造成显著的层输出漂移。
+- **激活系统性离群值（分布放大器）**：大量实证研究表明，一旦 Transformer 参数规模超过约 6.7B，隐藏层激活张量 $$X \in \mathbb{R}^{M \times K}$$ 中会稳定涌现**系统性离群值（Emergent Outliers）**——幅值超出均值 20–100 倍的极大值稳定集中在极少数固定特征通道（不到总维度的 $$0.1\% \sim 1\%$$），且几乎对每一个输入 Token 都会触发，而线性层权重 $$W$$ 沿通道的分布则相对平缓。在 Per-Token 激活量化下，同一 Token 的全部 $$K$$ 个通道共享一个缩放因子 $$s^X_m$$：只要其中 1 个离群通道的值高达 $$80$$，其余 $$4095$$ 个通道都在 $$[-1, 1]$$ 内，整个 Token 的刻度就会被撑大 80 倍，使上节所述的“截断 vs 舍入”矛盾急剧恶化——保留离群值会让超过 $$99\%$$ 的正常通道遭遇严重舍入压缩，压低截断阈值则会暴力削平关键离群特征。
 
 围绕**激活离群值重塑**与**低比特舍入误差补偿**，工业界演化出四类主流控制算法，沿“对角缩放 → 局部误差补偿 → 正交旋转 → 训练期端到端适应”的路径层层递进，并随目标位宽与粒度按需组合：
 
@@ -233,7 +234,7 @@ $$
 Y = X W = \bigl(X \operatorname{diag}(s)^{-1}\bigr)\bigl(\operatorname{diag}(s) W\bigr) = \hat{X} \hat{W}.
 $$
 
-容易产生的疑问是：量化本身已有缩放因子 `scale`，再乘 $$\operatorname{diag}(s)$$ 是否多余？关键在于**两者的缩放方向互相垂直**：硬件友好的激活量化（Per-Token）必须让同一 Token 的全部 $$K$$ 个通道共享一个标量 `scale`（按**行**缩放），受 2.2 节规约维 $$K$$ 约束，无法在推理矩阵乘里给激活按列单独配 `scale`；而等价变换 $$\operatorname{diag}(s)^{-1}$$ 恰恰沿输入通道维（按**列**）逐通道调整幅值，并将 $$s_j^{-1}$$ 离线吸收进前一层 LayerNorm/RMSNorm 的仿射权重、把 $$s_j$$ 乘进权重对应行，推理期引入零额外计算。基于同一恒等式，两大经典方法面向不同量化目标：
+等价变换 $$\operatorname{diag}(s)$$ 与量化缩放因子 `scale` 各自作用于正交维度：硬件友好的激活量化（Per-Token）必须让同一 Token 的全部 $$K$$ 个通道共享一个标量 `scale`（按**行**缩放），受第二章第 2 节规约维 $$K$$ 约束，无法在推理矩阵乘里给激活按列单独配 `scale`；而等价变换 $$\operatorname{diag}(s)^{-1}$$ 恰恰沿输入通道维（按**列**）逐通道调整幅值，并将 $$s_j^{-1}$$ 离线吸收进前一层 LayerNorm/RMSNorm 的仿射权重、把 $$s_j$$ 乘进权重对应行，推理期引入零额外计算。基于同一恒等式，两大经典方法面向不同量化目标：
 
 - **SmoothQuant（面向 W8A8）**：通过迁移系数 $$\alpha \in [0, 1]$$（典型取 $$0.5$$）定义 $$s_j = \max(\lvert X_{:,j} \rvert)^\alpha / \max(\lvert W_{j,:} \rvert)^{1-\alpha}$$，利用“激活尖、权重平”的不对称性，把激活单侧高达数十上百倍的动态跨度开方分摊给权重，使 $$\hat{X}$$ 与 $$\hat{W}$$ 在 8-bit 刻度下同时落入舒适区。
 - **AWQ（Activation-aware Weight Quantization，面向 W4A16）**：在 W4A16 中激活保持 FP16/BF16、无需压平，核心洞见在于**与高幅值激活通道相乘的那 $$0.1\% \sim 1\%$$ 显著权重通道哪怕出现微小舍入误差，也会被大激活放大百倍**。AWQ 用少量校准集统计激活通道均值，以网格搜索确定最优 $$s_j = \bar{x}_j^\alpha$$ 主动放大显著权重通道（在不撑大或微调组内 `scale` 的前提下让显著权重占据更多 4-bit 刻度、提升相对分辨率），同时将高精度激活对应缩小 $$s_j^{-1}$$，无需反向传播即可稳住 4-bit 权重精度。
@@ -329,9 +330,9 @@ $$
 
 真实生产模型极少对全网所有张量“一刀切”使用单一精度，而是结合并发场景、硬件代际和模块数值敏感度做分层组合。
 
-### 3.1 权重与激活的粒度-算法协同与组合选型
+### 1. 权重与激活的粒度-算法协同与组合选型
 
-将第一章的位宽、2.2 节的**细化粒度**与 2.3 节的**控制算法**组装为具体部署方案时，核心在于把握两条路径的协同边界：细化粒度走**空间隔离**路线，缩小每个 `scale` 覆盖范围以压缩离群值污染半径；控制算法走**分布重塑与误差补偿**路线，直接改造数值分布或通过优化抵消离散误差。二者在不同位宽下呈现**“8-bit 逐步替代、4-bit 深度互补”**的规律：
+将第一章的位宽、第二章第 2 节的**细化粒度**与第二章第 3 节的**控制算法**组装为具体部署方案时，核心在于把握两条路径的协同边界：细化粒度走**空间隔离**路线，缩小每个 `scale` 覆盖范围以压缩离群值污染半径；控制算法走**分布重塑与误差补偿**路线，直接改造数值分布或通过优化抵消离散误差。二者在不同位宽下呈现**“8-bit 逐步替代、4-bit 深度互补”**的规律：
 
 - **8-bit 区间（细粒度逐步替代离群值搬运算法）**：`SmoothQuant` 专为不切分规约维 $$K$$ 的粗粒度硬件（如 Ampere `Per-Token / Per-Channel` INT8 与早期静态 FP8）设计；演进至 Hopper `Block-wise (1×128 / 128×128)` 与 Blackwell `MXFP8 (1×32)` 后，沿 $$K$$ 维的空间隔离已将单个离群通道锁在局部块内，现代 FP8 生产推理普遍直接采用在线动态块量化，不再需要 SmoothQuant 等离线平滑变换。
 - **4-bit 区间（细粒度与控制算法强互补）**：降至 4-bit 后整个值域仅有 16 个离散码点，即便微块缩小至 16 或 32 个元素，仍面临**块内离群值**（块内混入 1 个大值就会压扁同块其余元素）与 **16 码点固有舍入误差**，因此各控制算法与目标粒度深度配合：
@@ -340,7 +341,7 @@ $$
   - **QuaRot / SpinQuant** 与 `Microscaling` 强互补，全局旋转或对齐 16/32/128 块长的**分块 Hadamard 旋转**可有效拉平微块内尖峰，常与 GPTQ 串联构成高精度 W4A4 PTQ 流水线；
   - **QAT / 原生微块训练**与部署粒度**强绑定（训推粒度一致）**，训练前向直接模拟目标部署的块/微块格式（如 DeepSeek-V3/V4 的 `1×128`/`128×128` FP8 或 Blackwell `16`/`32` 微块 FP4），粒度越细收敛越逼近 BF16 基线，部署时切回粗粒度则会破坏训练收益。
 
-综合上述协同规律与 1.5 节 Roofline 约束，主流权重与激活组合方案的显存与吞吐选型如下：
+综合上述协同规律与第一章第 5 节的 Roofline 约束，主流权重与激活组合方案的显存与吞吐选型如下：
 
 | 量化方案 | 典型粒度与算法组合 | 显存压缩比 | 低并发 Decode 表现 | 高并发 / Prefill 表现 | 典型适用场景 |
 | --- | --- | --- | --- | --- | --- |
@@ -352,7 +353,7 @@ $$
 
 表中 4-bit 与 8-bit 的实际显存压缩比约为 $$3.5\times$$ 和 $$1.9\times$$（略低于理论上的 $$4\times$$ 与 $$2\times$$），差额来自三项固定开销：块/组缩放因子元数据（如每元素 $$0.25 \sim 0.5\ \text{bit}$$）、下文保留高精度的敏感模块权重，以及硬件访存对齐填充。对于 MoE 模型，**W4A8（专家权重 FP4 + 激活与稠密层 FP8）**往往呈现极高的工程性价比：MoE 模型 $$90\%$$ 以上的静态参数量集中在路由专家（如 DeepSeek-V4.1-Flash 每层 384 个路由专家），将其压至 MXFP4/NVFP4 即可大幅减少部署所需卡数并提速 Decode；同时保留 8-bit 激活避免了 4-bit 激活在极端长思维链下的精度抖动。
 
-### 3.2 敏感模块保护（Ignored Layers）
+### 2. 敏感模块保护（Ignored Layers）
 
 无论主干采用 FP8 还是 FP4，以下模块的参数占比极小（通常不足全网 $$1\% \sim 3\%$$），但对输出质量高度敏感，在生产配置中应通过忽略列表保留 `BF16` 或 `FP32`：
 
@@ -361,7 +362,7 @@ $$
 - **注意力局部轻量投影与压缩器**：例如 MLA 的压缩/升维小矩阵、稀疏索引器的轻量 `wk`/`wq` 投影以及所有 RMSNorm/LayerNorm 权重。
 - **首尾关键层或特定敏感层**：在极低比特（W4A4）PTQ 场景下，首层与末层线性投影也常视评测结果保持 FP8/BF16。
 
-### 3.3 KV Cache 低比特量化与不对称敏感度
+### 3. KV Cache 低比特量化与不对称敏感度
 
 在长上下文（$$32\mathrm{k} \sim 128\mathrm{k}+$$）与高并发批处理下，KV Cache 取代模型权重成为第一大显存与带宽开销（详见[KV Cache 内部机制篇]({% link _llm/vllm_v1_kv_cache_internals.md %})）。将 KV Cache 从 BF16 压缩至 FP8 甚至 FP4，能直接把并发容量翻倍至四倍，但工程落地需处理好两个特性：
 
@@ -372,7 +373,7 @@ $$
    - **静态 Per-Tensor FP8（`fp8_e4m3`）**：每层仅维护一对标量 `k_scale` / `v_scale`（由离线校准或默认 `1.0` 提供），KV 写入与读取零元数据膨胀，兼容最广泛的 FlashAttention/FlashInfer 内核；但在长上下文或分布偏移输入下存在截断风险。
    - **在线 Per-Token-Head / Block 动态量化**：在将新 Token 写入 Paged KV Cache 的融合核中实时计算当前 `(token, head)` 或微块的 `amax` 与缩放因子，并与量化后的数据紧凑打包存放在同一物理槽位内，精度几乎无损，仅引入数个百分点（约 $$3\% \sim 12\%$$）的元数据字节开销。
 
-### 3.4 案例剖析：DeepSeek-V4.1-Flash 的混合低比特 KV 与权重体系
+### 4. 案例剖析：DeepSeek-V4.1-Flash 的混合低比特 KV 与权重体系
 
 作为全书对照模型，**DeepSeek-V4.1-Flash** 展示了模型架构（CSA2 压缩潜在向量 + 局部滑窗 + 稀疏索引）与低比特存储协同设计的两种典型工程口径——**技术报告的极致打包设计**与 **vLLM V1 在 SM100 上的生产物理布局**（与[启动篇第三章]({% link _llm/vllm_v1_startup.md %}#startup-flash-four-groups)数值严格一致）：
 
@@ -395,7 +396,7 @@ $$
 
 算法和数值格式最终必须落到推理引擎的模块树、权重加载管线与 CUDA 内核上。本节基于全书统一的 vLLM 提交 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)，拆解其量化抽象如何做到“模型定义与量化后端正交解耦”，并剖析在线量化/反量化的真实执行成本。
 
-### 4.1 `QuantizationConfig` 与 `QuantizeMethodBase` 三阶段契约
+### 1. `QuantizationConfig` 与 `QuantizeMethodBase` 三阶段契约
 
 在 vLLM V1 中，模型代码（如 `LinearBase`、`RoutedExperts`、`Attention`）将具体低精度算子统一委托给配置对象 `QuantizationConfig`（`vllm/model_executor/layers/quantization/base_config.py`），实现模型结构与量化后端解耦。整个量化体系围绕两个核心抽象展开：
 
@@ -415,37 +416,45 @@ $$
 direction: down
 
 vllm_cfg: "VllmConfig.quant_config\n(如 DeepseekV4FP8Config / Fp8Config / ModelOptNvFp4Config)" {
-  style.fill: "#e8f0fe"
+  class: endpoint
 }
 
 dispatch: "模块树构造：quant_config.get_quant_method(layer, prefix)" {
-  style.fill: "#fef3c7"
+  class: rank
 }
 
 vllm_cfg -> dispatch
 
 linear: "LinearBase\n(QKV / O / GateUp / Down)" {
-  style.fill: "#f8f9fa"
+  class: stage
 }
 moe: "RoutedExperts\n(MoE 路由专家组)" {
-  style.fill: "#f8f9fa"
+  class: stage
 }
 attn: "Attention / MLA\n(KV Cache 读写层)" {
-  style.fill: "#f8f9fa"
+  class: stage
 }
 skip: "Ignored / 敏感层\n(lm_head / router / compressor)" {
-  style.fill: "#f3f4f6"
+  class: group
 }
 
-dispatch -> linear: "块量化 / MXFP8"
-dispatch -> moe: "expert_dtype 路由"
-dispatch -> attn: "KV 缩放契约"
-dispatch -> skip: "命中 ignored_layers"
+dispatch -> linear: "块量化 / MXFP8" {class: edge-label}
+dispatch -> moe: "expert_dtype 路由" {class: edge-label}
+dispatch -> attn: "KV 缩放契约" {class: edge-label}
+dispatch -> skip: "命中 ignored_layers" {class: edge-label}
 
-m_linear: "ModelOptLinearMethod / Fp8LinearMethod\n(Static MXFP8/FP8 W + Dynamic Act)"
-m_moe: "Mxfp4MoEMethod / ModelOptNvFp4FusedMoE\n(MXFP4/NVFP4 W + Dynamic MXFP8/FP4 Act)"
-m_kv: "Fp8KVCacheMethod / BaseKVCacheMethod\n(k_scale / v_scale 与动态每头缩放)"
-m_unq: "UnquantizedLinearMethod\n(保持 BF16/FP32 原精度)"
+m_linear: "ModelOptLinearMethod / Fp8LinearMethod\n(Static MXFP8/FP8 W + Dynamic Act)" {
+  class: rank
+}
+m_moe: "Mxfp4MoEMethod / ModelOptNvFp4FusedMoE\n(MXFP4/NVFP4 W + Dynamic MXFP8/FP4 Act)" {
+  class: rank
+}
+m_kv: "Fp8KVCacheMethod / BaseKVCacheMethod\n(k_scale / v_scale 与动态每头缩放)" {
+  class: rank
+}
+m_unq: "UnquantizedLinearMethod\n(保持 BF16/FP32 原精度)" {
+  class: group
+}
 
 linear -> m_linear
 moe -> m_moe
@@ -453,7 +462,7 @@ attn -> m_kv
 skip -> m_unq
 
 lifecycle: "统一生命周期：create_weights() → 权重加载 → process_weights_after_loading() → apply()" {
-  style.fill: "#ecfdf5"
+  class: endpoint
 }
 
 m_linear -> lifecycle
@@ -467,7 +476,7 @@ m_unq -> lifecycle
 - `RoutedExperts` 按 `moe_quant_algo` 与忽略模式分别路由至 `ModelOptNvFp4FusedMoE`（NVFP4，16 通道组缩放）或 `Mxfp4MoEMethod`（MXFP4 权重 + 动态 MXFP8 激活）；当 checkpoint 为 `expert_dtype == "fp8"` 时，则回落到基类 `Fp8Config` 的 `Fp8MoEMethod`（`float32` 块级 scale）；
 - 位于忽略列表的敏感层自动回退为 `UnquantizedLinearMethod` / `UnquantizedFusedMoEMethod`。
 
-### 4.2 在线动态量化与反量化的执行开销剖析
+### 2. 在线动态量化与反量化的执行开销剖析
 
 在线推理路径中，**激活的动态量化**与 **W4A16 的权重反量化**都会引入额外指令和显存流量，在中小 Batch 下若缺乏融合优化，这部分开销可能抵消过半的低精度收益。
 
@@ -502,7 +511,7 @@ flowchart LR
    - **切分粒度对齐**：采用组量化（如 `group_size=128`）或块量化（`128×128`、`32×32`、`16`）时，张量并行（TP）切分到单卡的局部矩阵维度必须整除对应分组/块大小，且 `weight_scale` 随权重按同一分片维度同步切分（衔接[单引擎分布式篇]({% link _llm/vllm_v1_distributed_single_engine.md %})）。
    - **低精度通信减半**：在大规模 MoE 的 Wide-EP 中（衔接[大规模 MoE 分布式篇]({% link _llm/vllm_v1_distributed_moe.md %})），Dispatch 阶段可先将 Token 激活量化为 FP8/MXFP8 再执行跨卡 All-to-All 发送，使通信载荷直接减半；Combine 阶段汇总多专家加权输出时则通常保持 BF16/FP32 精度以防止跨专家累加误差放大。
 
-### 4.3 量化精度评估与退化排查清单
+### 3. 量化精度评估与退化排查清单
 
 量化上线前最常见的工程失误，是**仅看短文本困惑度（PPL）就放行模型**。经验表明，很多在 WikiText-2 PPL 上仅上升 $$0.02$$ 的激进量化方案，会在长思维链推理、多步工具调用或超长上下文检索中出现明显退化。建议按以下三层建立回归验收与排障闭环：
 
@@ -520,7 +529,7 @@ flowchart LR
 2. **误差控制兼顾舍入精度与离群值**：对称与细粒度分块是硬件友好的基石；面对低比特固有舍入误差与系统性激活离群值，通道缩放（SmoothQuant/AWQ）、二阶补偿（GPTQ）、正交旋转（QuaRot/SpinQuant）与原生块量化训练构成了互补工具箱。
 3. **引擎落地决胜于细节**：在 vLLM V1 中，`QuantizationConfig` 与 `QuantizeMethodBase` 将存储加载、离线重排与热路径算子解耦；而线上真实吞吐是否达标，取决于动态量化融合、敏感层保护、对齐打包以及面向目标并发区间的精度组合选型。
 
-本章确立了数值格式与量化策略的边界。后续{% include book_ref.html id="gpu_kernels" %}将下潜至 GPU 算子内部，拆解低精度数据如何在 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核中通过 SRAM 分块与寄存器排布跑满 Tensor Core；{% include book_ref.html id="graph_compile" %}将进一步展开动态量化与上游算子的图编译融合及 Piecewise CUDA Graph 执行。
+本章确立了数值格式与量化策略的边界。后续{% include book_ref.html id="gpu_kernels" %}将下潜至 GPU 算子内部，拆解低精度数据如何在 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核中通过 SRAM 分块与寄存器排布跑满 Tensor Core；{% include book_ref.html id="graph_compile" %}将进一步展开动态量化与上游算子的图编译融合及 Piecewise CUDA Graph 执行；[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})则会通过 Roofline 与 `nsys`/`ncu` 实证方法度量低精度方案的真实端到端收益。
 
 ---
 

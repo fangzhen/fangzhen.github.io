@@ -3,7 +3,7 @@ layout: post
 title: "vLLM V1 架构与实现：请求生命周期"
 tags: llm vllm architecture distributed-systems
 date: 2026-10-30
-update: 2026-11-23
+update: 2026-12-07
 featured: false
 invisible: true
 ---
@@ -11,13 +11,11 @@ invisible: true
 * TOC
 {:toc}
 
-## 请求生命周期的整体视角
-
 将 decoder-only 语言模型变成可持续并发服务多用户的推理系统，核心问题在于跨进程分工与状态归属：协议接入与文本解码需要高并发非阻塞事件循环，调度决策需要集中掌握所有请求的进度与显存账本，模型前向与采样则需要贴近 GPU 显存做批量张量计算。
 
-本文作为 vLLM V1 架构精读系列的总览与端到端闭环篇，沿一条流式 `POST /v1/chat/completions` 请求走完完整生命周期：**Frontend 负责协议接入、模板渲染、增量解码与 SSE 封装，ZMQ IPC 衔接跨进程消息，EngineCore 驱动调度与缓存账本，Worker 内的 V2 `GPUModelRunner` 将调度计划落实为模型前向与 GPU 采样。** 全文保持模型无关，完整覆盖端到端机制；涉及启动资源建立、异构缓存管理器和 GPU 核级执行的深度展开，分别衔接同系列其余三篇。
+本文作为 vLLM V1 架构精读系列的总览与端到端闭环篇，沿一条流式 `POST /v1/chat/completions` 请求走完完整生命周期：**Frontend 负责协议接入、模板渲染、增量解码与 SSE 封装，ZMQ IPC 衔接跨进程消息，EngineCore 驱动调度与缓存账本，Worker 内的 V2 `GPUModelRunner` 将调度计划落实为模型前向与 GPU 采样。** 全文保持模型无关，完整覆盖端到端机制；涉及启动资源建立、异构缓存管理器和 GPU 核级执行的深度展开，分别衔接同系列后续各篇。
 
-### 1. 核心组件职责与进程布局
+**1. 核心组件职责与进程布局**
 
 Frontend 与 EngineCore 各自持有面向本层职责的请求对象：前端围绕文本增量、停止字符串与 HTTP 流状态展开，后端围绕 Token 进度、执行预算与物理块归属展开。
 
@@ -55,9 +53,9 @@ flowchart TB
     W -->|"AsyncOutput → ModelRunnerOutput"| E
 ```
 
-### 2. 端到端请求调用总链
+**2. 端到端请求调用总链**
 
-下面用一张四段式调用树固定完整主线，并标明后文各章放大区域与同系列其余三篇的深入入口：
+下面用一张四段式调用树固定完整主线，并标明后文各章放大区域与同系列后续各篇的深入入口：
 
 ```text
 [阶段 1：Frontend 接入与预处理（第二章放大）]
@@ -92,7 +90,7 @@ EngineCoreProc.process_output_sockets() (PUSH 发帧线程) → AsyncMPClient (P
   → AsyncLLM.generate() 产出 RequestOutput → OpenAIServingChat 封装 SSE chunk → 客户端（终结发送 [DONE]）
 ```
 
-### 3. 源码基线与阅读边界
+**3. 源码基线与阅读边界**
 
 - **固定源码基线**：vLLM 提交 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)（2026-10-29），所有代码路径均相对于该仓库根目录。
 - **运行拓扑与执行器路径**：单个 Python API Server、多进程 EngineCore（`AsyncMPClient` ↔ `EngineCoreProc`）、执行侧统一采用 **V2 Runner**，即 `vllm/v1/worker/gpu/model_runner.py::GPUModelRunner`。**V1 是引擎架构名称，V2 Runner 是该架构下的新一代 GPU 执行侧实现**（同一提交保留的旧版 `vllm/v1/worker/gpu_model_runner.py` 不在本文主线内）。
@@ -320,7 +318,7 @@ query_start_loc = [0, 64, 65]                             # A 占切片 [0, 64)�
 seq_lens        = [64, 901]                               # 本步结束时两请求各自的因果可见总长度
 ```
 
-由此可见，vLLM 中的“一个 batch”并非固定绑定在一起的静态请求组，而是**每个调度步按预算与缓存实时拼装出的 Token 工作集合**；每个请求的完整历史与块表跨步保留，本步只计算尚未覆盖的增量区间。
+由此可见，vLLM 中的“一个 batch”是**每个调度步按预算与缓存实时拼装出的 Token 工作集合**；每个请求的完整历史与块表跨步保留，本步只计算尚未覆盖的增量区间。
 
 ### 3. 前缀缓存复用与边界约束
 
@@ -455,7 +453,7 @@ AsyncMPClient 输出接收任务 (ZMQ PULL) → recv_multipart() → MsgpackDeco
             └─ await engine_core.abort_requests_async(reqs_to_abort) # 经 ZMQ ROUTER 发送 ABORT 终止后端
 ```
 
-这里有两点极易忽略的流式语义：第一，**单次 Token 更新并不必然产生可发送的文本增量**——例如一个汉字跨越多个字节级 BPE Token 时，前几个 Token 解码末尾会出现未闭合的 UTF-8 替代字符，增量解码器会暂缓输出直至完整字符闭合；存在需要剔除的 Stop String 时，解码器也会暂留一段尾部缓冲区直到确认前缀不会匹配停止串。第二，异步模式下 `OutputProcessor.process_outputs()` 内部直接把 `RequestOutput` 投入每个请求的 `RequestOutputCollector`，再由 `output_handler` 统一对 `reqs_to_abort` 发起后端中止请求。
+这里有两点极易忽略的流式语义：第一，**单次 Token 更新不一定立即产生可发送的文本增量**——例如一个汉字跨越多个字节级 BPE Token 时，前几个 Token 解码末尾会出现未闭合的 UTF-8 替代字符，增量解码器会暂缓输出直至完整字符闭合；存在需要剔除的 Stop String 时，解码器也会暂留一段尾部缓冲区直到确认前缀不会匹配停止串。第二，异步模式下 `OutputProcessor.process_outputs()` 内部直接把 `RequestOutput` 投入每个请求的 `RequestOutputCollector`，再由 `output_handler` 统一对 `reqs_to_abort` 发起后端中止请求。
 
 ### 3. `RequestOutputCollector` 合并与 SSE 流式封装
 

@@ -3,19 +3,13 @@ layout: post
 title: "vLLM V1 架构与实现：调度器与单步执行闭环（以 DeepSeek-V4.1 Flash 为例）"
 tags: llm vllm architecture distributed-systems deepseek scheduling
 date: 2026-10-30
-update: 2026-11-23
+update: 2026-12-07
 featured: false
 invisible: true
 ---
 
 * TOC
 {:toc}
-
-<!-- vllm repo: ~/develop/upstream/vllm
-huggingface repo for deepseek v4.1 flash: ~/develop/upstream/DeepSeek-V4.1-Flash-1017
--->
-
-## 调度器与单步执行闭环的整体视角
 
 [启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %}#startup-state-layer)完成了模型加载、显存张量绑定与静态分组规划；[KV Cache 管理与核心算法篇]({% link _llm/vllm_v1_kv_cache_internals.md %})承接静态规划产物，建立了共享 `BlockPool`、多组协调器、各组专用 Manager 与逻辑块表寻址，并向上暴露请求级 `KVCacheManager` 窄接口。
 
@@ -30,7 +24,7 @@ flowchart LR
     Exec --> Update["Scheduler.update_from_output()<br/>清算输出与占位、回滚草稿、释放完成请求"]
 ```
 
-### 1. 端到端单步调度主线
+**1. 端到端单步调度主线**
 
 `EngineCore.__init__()` 据启动期规划实例化 `Scheduler` 与 `KVCacheManager`（实例化调用链与四层缓存对象详见[KV Cache 管理与核心算法篇第一章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)）。进入服务态后，每次 `EngineCore.step()` 沿如下闭环推进：
 
@@ -50,7 +44,7 @@ EngineCore.step() / step_with_batch_queue()                  # vllm/v1/engine/co
        └─ _free_request() → _free_blocks() → KVCacheManager.free() / pop_blocks_for_free()
 ```
 
-### 2. 源码基线、Flash 前置资产与贯穿场景
+**2. 源码基线、Flash 前置资产与贯穿场景**
 
 本文沿用全系列同一代码基线与 SM100 固定场景（vLLM 提交 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)，**DeepSeek-V4.1-Flash-1017** 40 层主干，无投机解码、`PP=PCP=DCP=1`，开启混合缓存管理、前缀缓存与 SWA bounded replay，SM100 FlashMLA MXFP8 packed 路径）。
 

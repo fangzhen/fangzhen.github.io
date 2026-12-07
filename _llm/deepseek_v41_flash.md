@@ -3,7 +3,8 @@ layout: post
 title: DeepSeek-V4.1-Flash 的主干结构与条件记忆
 tags: deepseek attention transformer llm 深度学习
 date: 2026-10-27
-update: 2026-11-11
+update: 2026-12-07
+featured: false
 invisible: true
 ---
 
@@ -13,8 +14,6 @@ invisible: true
 上一篇建立了共同骨架：**token ID → Embedding → 多层 block → 最终归一化 → LM Head → 下一 token 分布**。本文沿用这条计算链，重点解释几个结构选择：表示怎样沿深度传递、历史怎样组织、每个位置使用哪些参数，以及短 token 模式怎样提供额外信息。
 
 实现对象固定为 **DeepSeek-V4.1-Flash-1017**，文本路径是讨论范围。模型也支持视觉输入，视觉编码器与对齐器不在本文展开。正文用符号、发布参数和小算例解释机制，并在对应章节以折叠块提供完整层表、哈希实现及约束推导，版本信息见文末。下文以实数运算描述结构关系，省略量化、并行切分和缓存布局；具体数值常数与离散选择另行说明。[1]—[6]
-
-<!-- huggingface repo for deepseek v4.1 flash: ~/develop/upstream/DeepSeek-V4.1-Flash-1017 -->
 
 ## 一、标准骨架与新的模块分工
 

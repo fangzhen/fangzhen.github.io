@@ -53,6 +53,7 @@ exclude:
   - vendor/ruby/
   - org
   - materials
+  - AGENTS.md
 collections:
   notes:
     output: true

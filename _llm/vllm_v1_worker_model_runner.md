@@ -3,15 +3,13 @@ layout: post
 title: "vLLM V1 架构与实现：Worker 与 ModelRunner（以 DeepSeek-V4.1 Flash 为例）"
 tags: llm vllm architecture distributed-systems deepseek gpu-kernel
 date: 2026-10-30
-update: 2026-11-25
+update: 2026-12-07
 featured: false
 invisible: true
 ---
 
 * TOC
 {:toc}
-
-## 模型执行的整体视角
 
 [启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})在 GPU Worker 上建立了模型模块树、绑定了物理 KV Cache 张量并预热捕获了 CUDA Graph 候选；[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})在每个调度步为活跃请求分配了 Token 预算与各组物理块号，并打包出 `SchedulerOutput`。本文承接这两个上游产出，聚焦单个执行步在 GPU 侧的完整闭环：**V2 `GPUModelRunner` 同步持久请求状态、匹配执行图、构造输入与注意力元数据、驱动 Flash 40 层前向计算，并完成 GPU 采样与异步回传**。
 
@@ -33,7 +31,7 @@ flowchart LR
     S4 --> MRO["ModelRunnerOutput<br/>回传 Scheduler.update_from_output()"]
 ```
 
-### 1. 端到端单步执行与采样调用总链
+**1. 端到端单步执行与采样调用总链**
 
 单步执行被 EngineCore 拆成两次紧邻的 RPC 调用——`execute_model()` 与 `sample_tokens()`（便于 CPU 在 GPU 前向期间并行计算结构化输出语法掩码）。底层工作进程中的类名为 `Worker`（`vllm/v1/worker/gpu_worker.py`），其持有的 V2 Runner 为 `vllm/v1/worker/gpu/model_runner.py::GPUModelRunner`（别名 `GPUModelRunnerV2`，区别于旧版 `vllm/v1/worker/gpu_model_runner.py`）：
 
@@ -66,7 +64,7 @@ Worker.init_device() → load_model() / init_model_state() → initialize_kv_cac
             └─ 返回 AsyncOutput；消费方调用 AsyncOutput.get_output() 同步取出最终 ModelRunnerOutput
 ```
 
-### 2. 源码基线与贯穿请求
+**2. 源码基线与贯穿请求**
 
 本文沿用同系列固定基线与场景参数：
 

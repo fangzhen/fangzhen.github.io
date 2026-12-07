@@ -3,15 +3,13 @@ layout: post
 title: "vLLM V1 架构与实现：启动流程与模型抽象（以 DeepSeek-V4.1 Flash 为例）"
 tags: llm vllm architecture deepseek distributed-systems
 date: 2026-11-04
-update: 2026-11-23
+update: 2026-12-07
 featured: false
 invisible: true
 ---
 
 * TOC
 {:toc}
-
-## 模型抽象的整体视角
 
 给 `vllm serve` 一个模型目录，vLLM 在接收请求之前，需要跨越 Frontend、EngineCore 和 GPU Worker 三个进程角色，依次建立三层递进的模型表示：
 
@@ -61,7 +59,7 @@ flowchart TB
 
 从读取磁盘文件到显存绑定就绪，vLLM 在不同阶段布置了职责独立的扩展点——配置文件适配、架构字段归一化、配置校验钩子、多模态与量化注册表、模型类内部层工厂、缓存规格与注意力后端——把通用引擎框架与模型特有逻辑分层解耦。
 
-### 1. 启动进程拓扑与跨进程交接
+**1. 启动进程拓扑与跨进程交接**
 
 单 API Server 模式的启动入口位于 `vllm/entrypoints/cli/serve.py::ServeSubcommand.cmd()`。整个启动主线依次穿越 Frontend、EngineCore 与 Worker 三个进程；下面给出端到端调用链，并显式标出后三章各自放大的核心节点：
 
@@ -117,13 +115,15 @@ EngineCoreProc.run_engine_core(vllm_config, ...)            # v1/engine/core.py
 - **完整 `VllmConfig` 随 `multiprocessing.Process` 参数传递**：Frontend 与 EngineCore 之间的 ZMQ 握手（`vllm/v1/engine/core.py:1400–1505`）使用 msgpack 仅交换通信端点地址与轻量并行元数据。完整的 `VllmConfig` 通过子进程启动 `kwargs` 逐级传入 EngineCore 与 Worker——采用 `fork` 时子进程通过写时复制（COW）共享内存对象；采用 `spawn` 时，vLLM 通过 `multiprocessing.reducer.register(VllmConfig, ...)`（`vllm/transformers_utils/config.py:1169–1233`）注册了基于 `cloudpickle` 的序列化规约器，使包含动态加载 HF 配置类的 `VllmConfig` 能够按值还原，子进程直接复原已有配置对象，省去重复解析 CLI 与磁盘 JSON 的开销。
 - **多 API Server 模式的启动分工**：开启多前端进程（`run_multi_api_server`）时，CLI 父进程构造一份配置启动 EngineCore，随后向各个子前端进程传递原始 CLI `args` 与 `client_config`（ZMQ 地址），由各子前端自行构建本地配置并连接到已有 EngineCore。
 
-### 2. 源码基线与贯穿案例 {#startup-baseline}
+<a id="startup-baseline"></a>
+
+**2. 源码基线与贯穿案例**
 
 本文与同系列文章保持同一固定基线：
 
 - **vLLM 代码基线**：提交 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)（2026-10-29），文中源码路径均相对于 vLLM 仓库根目录。
 - **执行路径**：单 Python API Server、独立 `EngineCoreProc` 进程、`MultiprocExecutor`、GPU Worker 上的 **V2 `GPUModelRunner`**（`vllm/v1/worker/gpu/model_runner.py`），硬件分支以 NVIDIA 为主线。
-- **实例模型**：**DeepSeek-V4.1-Flash-1017**（下文简称 Flash），配置取自本地 Hugging Face 仓库提交 `1bae0e1088993b9b82de08f59de5be5a34e42170` 的 `config.json`。
+- **实例模型**：**DeepSeek-V4.1-Flash-1017**（下文简称 Flash），配置取自 DeepSeek-V4.1-Flash 仓库提交 `1bae0e1088993b9b82de08f59de5be5a34e42170` 的 `config.json`。
 
 Flash 在同一份 checkpoint 中叠加了嵌套视觉/文本配置、MXFP8 线性层与 MXFP4 专家混合量化、40 层非均质滑窗/压缩 MLA 拓扑、跨层 KV 与 Indexer K 共享、压缩器环形工作状态、Engram 查表、mHC 残差流以及 DSpark 草稿头。下文每一章都先确立该层的核心数据结构与契约，再放大总览调用链中的对应节点并标明扩展点，最后严格按流水线步骤追踪 Flash 的落位，并附标准 Dense/GQA 模型（如 Llama）作为基线参照。
 
@@ -322,8 +322,6 @@ Flash 的 `config.json` 顶层声明了 `"architectures": ["DeepseekV41ForCausal
 
 ---
 
-<a id="阶段三执行器创建与模型加载"></a>
-
 ## 二、执行层抽象：从 `VllmConfig` 到 `nn.Module` 模块树与权重加载 {#startup-execution-layer}
 
 本章放大总览调用链中的第二个核心环节：从 `EngineCore` 创建 `Executor`、拉起 GPU Worker，到 **`GPUModelRunner.load_model()`** 完成模块树构造与权重装填。执行层依赖一组分层解耦的运行时组件承接配置分发、调度决策、分布式调用与单卡计算；模块树正是在这条调用链的末端依据 `VllmConfig` 构造并装填权重，再通过统一协议暴露给 Runner。
@@ -336,13 +334,13 @@ Flash 的 `config.json` 顶层声明了 `"architectures": ["DeepseekV41ForCausal
 | --- | --- | --- | --- |
 | **Engine**（`AsyncLLM` / `EngineCore`） | `AsyncLLM` 位于 Frontend 进程；`EngineCore` 位于后端 `EngineCoreProc`，由 `EngineCoreClient` 通过 IPC/ZMQ 衔接 | `AsyncLLM` 确定 `Executor` 类型、装配 `InputProcessor`/`OutputProcessor` 并拉起后端；`EngineCore` 创建 `Executor`、编排全局 KV Cache 规格收集与规划并初始化 `Scheduler` | `AsyncLLM` 负责分词渲染、增量解码与异步流关联；`EngineCore` 驱动主循环 `schedule() → execute_model() / sample_tokens() → update_from_output()` |
 | **Scheduler** | 由 `EngineCore` 创建并持有，内置 `KVCacheManager` | 接收规划完成的 `KVCacheConfig`，初始化各缓存组管理器与 `BlockPool` | 维护后端跨步 `Request` 状态、等待/运行队列、每步 Token 预算、分块 Prefill、块分配/前缀复用/抢占，产出本步 `SchedulerOutput` 并消费执行结果更新进度 |
-| **Executor** | 由 `EngineCore` 创建并持有（如 `UniProcExecutor`、`MultiprocExecutor`、`RayDistributedExecutor`） | 按 `parallel_config` 启动并管理所有 Worker 进程/实例，下发 `VllmConfig` 与初始化 RPC | 屏蔽单进程单卡、多进程多卡与跨机集群的拓扑差异，将 `EngineCore` 的单次调用广播分发给各 Worker 并回收结果 |
+| **Executor** | 由 `EngineCore` 创建并持有（如 `UniProcExecutor`、`MultiprocExecutor`、`RayExecutorV2`） | 按 `parallel_config` 启动并管理所有 Worker 进程/实例，下发 `VllmConfig` 与初始化 RPC | 屏蔽单进程单卡、多进程多卡与跨机集群的拓扑差异，将 `EngineCore` 的单次调用广播分发给各 Worker 并回收结果 |
 | **Worker** | 由 `Executor` 创建，每个并行 Rank 对应一个实例（GPU 路径下类名为 `vllm/v1/worker/gpu_worker.py::Worker`） | 调用 `init_device()` 绑定 CUDA 设备、初始化 TP/PP/EP 等分布式通信组、记录初始显存快照、组织可用显存探测与模型编译预热 | 承接来自 `Executor` 的 RPC 调用，协调设备级资源并将其委派给内部的 `ModelRunner` |
 | **ModelRunner** | 由 `Worker` 创建并持有（本文路径为 V2 `GPUModelRunner`） | 调用 `load_model()` 构造模块树并装填权重，汇报 `KVCacheSpec`，按 `KVCacheConfig` 分配并绑定显存张量，准备可复用缓冲与 CUDA Graph 候选 | 维护跨步持久请求槽位（`RequestState`）与输入缓冲（`InputBuffers`），将 `SchedulerOutput` 整理为 GPU 输入张量与注意力元数据，按执行模式调用模型 `forward()` 与采样，返回精简 `ModelRunnerOutput` |
 
 五个组件按总览代码调用链中的“控制面 → 调度与拓扑面 → 设备与计算面”逐层委托，确立了三项架构边界，并将执行模型中的其他关键抽象挂接在对应层次上：
 
-- **执行拓扑与引擎控制解耦**：`EngineCore` 面对 `Executor` 时始终按单一逻辑加速器交互。单卡模式下 `UniProcExecutor` 让 Worker 与 `EngineCore` 同进程运行；多卡模式下 `MultiprocExecutor` 为每个本地 Rank 启动独立子进程，跨机则交由 `RayDistributedExecutor` 调度。
+- **执行拓扑与引擎控制解耦**：`EngineCore` 面对 `Executor` 时始终按单一逻辑加速器交互。单卡模式下 `UniProcExecutor` 让 Worker 与 `EngineCore` 同进程运行；多卡模式下 `MultiprocExecutor` 为每个本地 Rank 启动独立子进程，跨机则交由 `RayExecutorV2` 调度。
 - **逻辑调度与物理状态分离**：CPU 侧的 `Scheduler` 与 `KVCacheManager` 只追踪请求进度与逻辑块号；GPU 侧的 `Worker` 与 `ModelRunner` 持有模型权重、物理 KV Cache 张量及跨步请求状态。每一步仅通过增量的 `SchedulerOutput` 下发新请求、本步 Token 预算与新增块号，执行后只回传少量有效 Token 组成的 `ModelRunnerOutput`，历史缓存始终留在显存中。
 - **核心骨架之上的执行抽象**：围绕这五个宿主组件，vLLM 借助多组专用抽象解耦异构模型与硬件——通过 `AttentionLayerBase`、`KVCacheSpec` 与 `KVCacheConfig` 打通状态申报与显存规划（第三章展开），通过 `AttentionBackend`、`AttentionMetadata` 与 `ForwardContext` 封装具体注意力内核与元数据透传，通过 `BatchDescriptor`、`CudaGraphManager`、`Sampler`、`ModelState` 与 `Speculator` 管理图捕获回放、采样、模型专属输入及投机解码，并由 `GroupCoordinator`（并行通信组）、`KVConnector`（外部/PD 分离 KV 传输）与 `Platform` 隔离分布式通信与硬件后端差异。
 

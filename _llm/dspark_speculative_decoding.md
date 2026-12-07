@@ -3,7 +3,8 @@ layout: post
 title: DSpark 半自回归草拟与推测解码
 tags: deepseek dspark speculative-decoding llm 深度学习 推测解码
 date: 2026-11-09
-update: 2026-11-12
+update: 2026-12-07
+featured: false
 invisible: true
 ---
 
@@ -15,8 +16,6 @@ invisible: true
 推测解码（Speculative Decoding）通过引入辅助机制突破这一串行瓶颈：先由轻量草拟模型快速提出一段连续候选，再交由大主干在一次前向中并行评分并无偏验证。本文聚焦 DeepSeek-V4.1 采用的 DSpark 体系，沿着“草拟候选、选择验证前缀、恢复目标分布”的一轮计算，分析半自回归网络、置信度调度与训练方法。[1]—[5]
 
 本文区分三个层次：V4.1 技术报告说明模型配置与训练阶段；1017 参考源码展示草拟器前向；DSpark 原论文给出训练目标、校准与调度算法。参考源码中的 `forward_spec` 尚未接入 `generate.py` 的逐 token 生成循环，因而完整的调度、拒绝采样与缓存回滚应结合论文和推理引擎理解。[1][3][4]
-
-<!-- huggingface repo for deepseek v4.1 flash: ~/develop/upstream/DeepSeek-V4.1-Flash-1017 -->
 
 ## 一、自回归的串行困境与推测解码
 

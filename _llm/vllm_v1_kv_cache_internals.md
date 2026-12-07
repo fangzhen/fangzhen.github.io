@@ -3,17 +3,13 @@ layout: post
 title: "vLLM V1 架构与实现：KV Cache 管理与核心算法"
 tags: llm vllm architecture distributed-systems memory-management
 date: 2026-11-23
-update: 2026-11-26
+update: 2026-12-07
 featured: false
 invisible: true
 ---
 
 * TOC
 {:toc}
-
-<!-- vllm repo: ~/develop/upstream/vllm (baseline: 0c81a0371) -->
-
-## 整体抽象与控制面接口边界
 
 [启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %}#startup-state-layer)完成了模型模块树构建、`KVCacheSpec` 收集、分组规划、跨 Worker 统一 `num_blocks` 计算及物理显存张量绑定，向 EngineCore 交付精简后的 `scheduler_kv_cache_config`。本文承接这一静态规划产物，完整展开 vLLM V1 控制面 KV Cache 管理系统的**对象模型、逻辑寻址、接口、核心算法不变量与关键函数调用链**，并介绍[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})用到的 `KVCacheManager` 请求级接口。
 
@@ -204,7 +200,7 @@ KVCacheManager.pop_blocks_for_free(request)                        # kv_cache_ma
 
 ### 5. 端到端读—写路径总览 {#kv-rw-overview}
 
-上述接口在运行期并非孤立调用，而是由四层控制面共同拼出**前缀读路径**、**槽位与缓存写路径**以及**跨请求反馈闭环**。当前 vLLM V1 生产部署中，主流纯注意力 / MLA 与 Full + SWA 混合模型均沿**标准整块主干**运行（命中边界对齐 `scheduler_block_size`）；仅当模型含 `MambaSpec`（`align` 模式）且配置了更细 `hash_block_size` 时，才激活 Partial Block Caching 与 CoW 扩展分支。
+上述接口在运行期由四层控制面协同调用，共同拼出**前缀读路径**、**槽位与缓存写路径**以及**跨请求反馈闭环**。当前 vLLM V1 生产部署中，主流纯注意力 / MLA 与 Full + SWA 混合模型均沿**标准整块主干**运行（命中边界对齐 `scheduler_block_size`）；仅当模型含 `MambaSpec`（`align` 模式）且配置了更细 `hash_block_size` 时，才激活 Partial Block Caching 与 CoW 扩展分支。
 
 ```mermaid
 flowchart TB

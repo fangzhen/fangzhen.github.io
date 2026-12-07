@@ -3,17 +3,13 @@ layout: post
 title: "vLLM V1 架构与实现：大规模 MoE 分布式并行（跨引擎 DP 协同、Wide-EP、DBO 与弹性伸缩）"
 tags: llm vllm architecture distributed-systems moe
 date: 2026-11-24
-update: 2026-11-26
+update: 2026-12-07
 featured: false
 invisible: true
 ---
 
 * TOC
 {:toc}
-
-<!-- vllm repo: ~/develop/upstream/vllm (baseline: 0c81a0371) -->
-
-## 跨引擎 MoE 分布式并行的整体视角
 
 在[单引擎分布式并行篇]({% link _llm/vllm_v1_distributed_single_engine.md %})中，唯一一个 `EngineCore` 做出调度决策，再把同一份 `SchedulerOutput` 广播下发给旗下的所有 Worker 共同执行。然而在部署具备上百个路由专家的大规模稀疏混合专家模型（MoE，例如 DeepSeek-V3 架构）时，Attention 与 MoE 两个子模块对并行维度的需求明显分叉：
 
@@ -178,7 +174,7 @@ sequenceDiagram
 
 ### 3. Worker 逐步元信息协商与 Padding 策略
 
-即便所有 DP 引擎进入了同一执行步，各引擎本地的批次形态仍存在显著差异：DP 0 可能处理 512 个 Prefill token，DP 1 只有 4 个 Decode 请求，DP 2 则是 1 个 dummy token。如果各个引擎各自选用了不同的执行模式（例如一方 Eager、一方 FULL CUDA Graph，或一方拆微批、一方不拆），跨 DP 集合通信就会因算子次序或形状不一致而失败。因此，**Worker 逐步协商的是这一步共同遵守的执行描述（执行模式、微批开关与张量形状元数据），而不是请求内容本身**。
+即便所有 DP 引擎进入了同一执行步，各引擎本地的批次形态仍存在显著差异：DP 0 可能处理 512 个 Prefill token，DP 1 只有 4 个 Decode 请求，DP 2 则是 1 个 dummy token。如果各个引擎各自选用了不同的执行模式（例如一方 Eager、一方 FULL CUDA Graph，或一方拆微批、一方不拆），跨 DP 集合通信就会因算子次序或形状不一致而失败。因此，**Worker 逐步协商的是这一步共同遵守的执行描述（执行模式、微批开关与张量形状元数据），各引擎仍各自独立处理本副本的请求内容**。
 
 ![Worker 逐步元信息协商与三种 Padding 形态决策]({{ '/assets/static/vllm_v1/moe_dp_sync_padding.svg' | relative_url }})
 
@@ -194,7 +190,7 @@ sequenceDiagram
 2. **开启 Microbatching 但回退至 Eager**（例如某 rank 的第二微批为空、放弃微批 FULL CUDA Graph）：不按图捕获桶填充，而是把各 rank 的执行行数统一对齐到全局最大 token 数 `max(num_tokens_across_dp)`，使双微批切分与跨 DP 通信保持对齐。
 3. **无 Microbatching 的 Eager 路径**：保留各 rank 各自原有的异构行数（例如 `[5, 8]` 或 `[512, 4, 1]`），通过 `DPMetadata.num_tokens_across_dp_cpu`（`vllm/forward_context.py`）把每个 rank 的精确切片长度传给后续 MoE 通信算子。
 
-> **区分普通填充、全 Dummy 与真实 Token 上限**：填充对齐会引入无效行，vLLM V1 按用途区分三类信号——`ForwardContext.is_padding`（V1 与 V2 Runner 均有维护）供部分专用 MoE/megamoe 内核屏蔽填充行的专家路由与权重，并非所有下游算子逐行跳过计算的通用掩码；全 dummy 批次由引擎层的 dummy 路径显式标记；EPLB 负载统计等组件则通过显式传入真实 token 上限与 dummy 标志来剔除无效负载。
+> **区分普通填充、全 Dummy 与真实 Token 上限**：填充对齐会引入无效行，vLLM V1 按用途区分三类信号——`ForwardContext.is_padding`（V1 与 V2 Runner 均有维护）专门供部分 MoE/megamoe 内核屏蔽填充行的专家路由与权重，其余常规算子仍按填充后的张量形状整体执行；全 dummy 批次由引擎层的 dummy 路径显式标记；EPLB 负载统计等组件则通过显式传入真实 token 上限与 dummy 标志来剔除无效负载。
 
 <details markdown="1">
 <summary>补充：V1 Legacy Runner 与 V2 GPUModelRunner 逐步同步的差异</summary>
@@ -467,7 +463,7 @@ $$
 
 #### vLLM V1 工程实现
 
-以采用异步接收钩子的后端（如 `deepep_low_latency` 与 `nixl_ep`，对应 `modular_kernel.py` 的 `prepare_async` / `finalize_async` 路径）为例，下面展示单个 MoE 层内 **CPU 单线程交替发射与钩子交接的协议**：注意 `dbo_register_recv_hook(hook)` 并非把钩子存在当前微批，而是**挂到对端微批的 `UBatchContext` 上**，由对端在进入自己的下一次通信前通过 `dbo_maybe_run_recv_hook()` 代为触发。
+以采用异步接收钩子的后端（如 `deepep_low_latency` 与 `nixl_ep`，对应 `modular_kernel.py` 的 `prepare_async` / `finalize_async` 路径）为例，下面展示单个 MoE 层内 **CPU 单线程交替发射与钩子交接的协议**：注意 `dbo_register_recv_hook(hook)` 会将钩子**挂到对端微批的 `UBatchContext` 上**，由对端在进入自己的下一次通信前通过 `dbo_maybe_run_recv_hook()` 代为触发。
 
 ```mermaid
 sequenceDiagram
@@ -577,7 +573,7 @@ $$
 - **滑动窗口与 Dummy Step 同步**：`EplbState.step()` 用环形缓冲统计最近 `window_size`（默认 1000）步的负载，每 `step_interval`（默认 3000，首轮预推进约 $$3/4$$ 以加快冷启动均衡）步触发重排。面对 DP dummy step，系统清零该步负载防止污染统计，但**依然推进全局步数计数**，保证所有 EP rank 在同一 step 触发重排。
 - **分层与全局重排（`DefaultEplbPolicy.rebalance_experts`）**：先把物理负载归回逻辑专家并跨 rank 汇总得到全局分布；专家组数与 rank 数均整除节点数时采用**分层放置**——先将专家组打包到节点，再在节点内按最大 `load / replica_count` 贪心分配冗余副本并打包到单卡；否则退化为全局放置。可选 `preserve_intragpu_slots` 尽量复用原有卡内槽位以减少搬运。
 - **同步与异步热迁移（默认 `use_async = True`）**：同步模式在主前向路径原地完成全部层权重搬移；默认异步模式由后台工作循环（`async_worker.py::transfer_run_periodically`）在独立 CUDA 流上逐层把新权重搬入 staging buffer，全组确认某层传输就绪后，主线程才原子切换该层权重与映射表（并用 CUDA Event 防止后台覆写正在切换的缓冲区）。
-- **独立 `_EPLB` 进程组与通信分工**：`_EPLB` 与 `_EP` 成员完全一致，但拥有独立的进程组与后端，专门承载后台权重迁移，防止其与主前向每步的 `_EP` 集合通信交错死锁（基线禁止异步 EPLB 显式使用 NCCL/PyNCCL，默认优先 NIXL；Elastic EP 搭配异步 EPLB 强制要求 NIXL）。需要区分的是，并非所有 EPLB 同步都走 `_EPLB`——负载统计全局汇总走 `_EP` 设备组，主线程就绪检查走 `_EP.cpu_group`，后台异步 worker 内部同步走 `_EPLB.cpu_group`。
+- **独立 `_EPLB` 进程组与通信分工**：`_EPLB` 与 `_EP` 成员完全一致，但拥有独立的进程组与后端，专门承载后台权重迁移，防止其与主前向每步的 `_EP` 集合通信交错死锁（基线禁止异步 EPLB 显式使用 NCCL/PyNCCL，默认优先 NIXL；Elastic EP 搭配异步 EPLB 强制要求 NIXL）。需要区分的是，EPLB 的三类同步分别走不同通信组：负载统计全局汇总走 `_EP` 设备组，主线程就绪检查走 `_EP.cpu_group`，后台异步 worker 内部同步走 `_EPLB.cpu_group`。
 
 ---
 
@@ -611,7 +607,7 @@ flowchart LR
 ```
 
 这一过程有四点关键行为边界：
-- **服务暂停与 KV 边界**：切换并非零停顿透明迁移——Pause 阶段会暂停新请求接入并等待全 DP 暂停共识，在途请求按模式被排空或中止。Prepare 阶段的 `SYNC_KV_CACHE_MEMORY_SIZE` 只对齐各 rank 的 KV 块容量上限，不迁移运行中请求的 KV Cache 数据。
+- **服务暂停与 KV 边界**：切换过程包含受控暂停窗口——Pause 阶段会暂停新请求接入并等待全 DP 暂停共识，在途请求按模式被排空或中止。Prepare 阶段的 `SYNC_KV_CACHE_MEMORY_SIZE` 只对齐各 rank 的 KV 块容量上限，不迁移运行中请求的 KV Cache 数据。
 - **扩容与缩容的重排次序相反**：扩容时先切换到新 EP 组，再把路由专家重排到新加入的 rank；**缩容时必须在旧 EP 组内由保留 rank 与退出 rank 共同完成同步重排**（将退出 rank 的目标映射置 `-1`、迁回其独有专家权重），之后保留 rank 才切入新组、退出 rank 销毁退出。因此退出 rank 在缩容完成前必须保持存活，且缩容后的剩余总物理槽位仍须满足 $$E_{\mathrm{phys}}^{\mathrm{new}} \ge E_{\mathrm{logic}}$$（冗余专家数 $$\ge 0$$）。
 - **内核复用条件**：`can_reuse_fused_moe_kernel` 仅对 `nixl_ep` 返回 `True`，表示该后端在 EP rank 变化时可保留其 `FusedMoEKernel` 与对应图项；其他后端切换后需重热内核或重捕图，也不能把 `nixl_ep` 的内核复用泛化为任意配置组合皆免重捕。
 - **控制面实现差异**：Internal LB 的扩缩容基于 Ray（由 `CoreEngineActorManager` 启停 EngineCore Actor）；External LB 由 `ExternalElasticEPScaleCoordinator` 借助共享 store epoch 推进阶段，扩容时 rank 0 拉起 ZMQ 握手服务接收新 rank 的 `HELLO / READY` 注册。`DPCoordinatorProc` 不参与通信器重建，仅按新 DP 规模更新统计表维度。
@@ -633,8 +629,8 @@ flowchart LR
 ## 四、设计总结与源码导航
 
 大规模 MoE 分布式并行可以沿三条主线串联理解：
-- **多引擎为何以及怎样同步**：每个 DP `EngineCore` 独立调度请求与管理 KV Cache，External LB 仅剥离请求路由；只要共享跨 DP 专家池，就由 `DPCoordinator` 的 Wave 协议唤醒空闲引擎执行 dummy batch、EngineCore CPU Gloo 组周期性达成完成/暂停共识，再由 Worker 在每步前向入口通过 CPU Gloo 协商一致的执行模式、微批开关与张量行数（图桶与微批按需对齐，无微批 Eager 保留异构行数）。
-- **一个 token 怎样去到专家并回来**：EP 组建立、专家放置（EP vs 展平分片）、全局通信器与层内 Prepare/Finalize 逐层解耦；`FusedMoEKernel(prepare_finalize, experts)` 用 `Standard` / `BatchedExperts` 两种布局协议统一变长与固定容量后端，并在 $$k < N_{\mathrm{EP}}$$ 时借助定向 All-to-All 压缩跨卡带宽；MoE SP 在 Attention 末尾改做补齐 + `reduce_scatter(dim=0)` 并在连续 SP 层间延迟 `all_gather`，将 EP 路由与通信流量降至 $$1/\mathrm{TP}$$。
+- **多引擎步调协同机制**：每个 DP `EngineCore` 独立调度请求与管理 KV Cache，External LB 仅剥离请求路由；只要共享跨 DP 专家池，就由 `DPCoordinator` 的 Wave 协议唤醒空闲引擎执行 dummy batch、EngineCore CPU Gloo 组周期性达成完成/暂停共识，再由 Worker 在每步前向入口通过 CPU Gloo 协商一致的执行模式、微批开关与张量行数（图桶与微批按需对齐，无微批 Eager 保留异构行数）。
+- **Wide-EP 数据面路由与回传路径**：EP 组建立、专家放置（EP vs 展平分片）、全局通信器与层内 Prepare/Finalize 逐层解耦；`FusedMoEKernel(prepare_finalize, experts)` 用 `Standard` / `BatchedExperts` 两种布局协议统一变长与固定容量后端，并在 $$k < N_{\mathrm{EP}}$$ 时借助定向 All-to-All 压缩跨卡带宽；MoE SP 在 Attention 末尾改做补齐 + `reduce_scatter(dim=0)` 并在连续 SP 层间延迟 `all_gather`，将 EP 路由与通信流量降至 $$1/\mathrm{TP}$$。
 - **三类按需组合的优化与运维能力**：DBO 在 Worker 单步前向内拆双微批，通过单发射双线程与异步钩子/双流交接争取将周期压缩至 $$\max(T_{\mathrm{comp}}, T_{\mathrm{comm}})$$；EPLB 用逻辑—物理—副本三张映射表、贪心副本分配与独立 `_EPLB` 进程组热迁移热门专家；Elastic EP 借 `StatelessGroupCoordinator` 实现计划内无须重启进程的扩缩容（扩容先切组再重排、缩容先重排再切组），而 Fault Tolerance 负责受限场景下由外部触发的原成员集 `retry` 恢复。
 
 ### 源码导航

@@ -3,11 +3,32 @@ subtitle: 从神经网络与模型结构到推理引擎、GPU 性能工程与大
 collection: llm
 index_doc: _llm/index.md
 notes: |
-  - 定位边界：聚焦系统机制、底层计算与性能工程；训练与后训练部分聚焦显存、并行、通信与训推协同，不展开语料清洗/配比与纯算法评测。
-  - 字段约定：summary 面向读者展示在索引页；notes 仅用于内部写作规划与边界记录，模板不渲染。已发布章节标题直接取自文章 front matter，规划中章节（status: planned）在 YAML 中保留 title。章节编号由目录顺序与分篇 chapter_prefix 自动推算。
-  - 跨章引用：正文中不写死章节编号，使用 book_ref.html 按章节 id 引用（支持可选 label、anchor、numbered=true）；规划中章节自动渲染为纯文本加“（规划中）”，上线后自动升级为超链接。
+  - 定位边界：聚焦神经网络原理、现代模型架构、推理引擎源码、底层硬件与性能工程，以及大规模分布式训练与后训练（RL）训推协同系统；不展开语料配比、数据清洗与纯算法评测技巧。
+  - 字段约定：summary 面向读者展示在索引页；notes 与 writing_rules 仅用于内部写作规划与约束记录，模板不渲染。已发布章节标题直接取自文章 front matter，规划中章节（status: planned）在 YAML 中保留 title。章节编号由目录顺序与分篇 chapter_prefix 自动推算。
+  - 跨章引用：正文中不写死章节编号；已发布章节优先使用 `{% link _llm/... %}`（可拼接 `#anchor`），规划中章节使用 `{% include book_ref.html id="..." %}`（支持可选 label、anchor、numbered=true），自动渲染为纯文本加“（规划中）”，上线后可按需改为 `{% link %}` 或保留自动升级为超链接。
+  - 参考仓库与锁定基线（需要交代版本出处时统一在篇首导读或文末“参考资料与版本边界”写明仓库名与 Commit / 修订号，不残留本机路径）：
+    * DeepSeek-V4.1-Flash-1017 | 1bae0e1088993b9b82de08f59de5be5a34e42170 | 2026-10-17
+    * vllm | 0c81a0371f586cc50a0daad6d216fbac21cf1a2d | 2026-10-29
+    * vllm-omni | 6acff2a58062349cf8349dd39f0bd4b1fd903fe5 | 2026-11-27
+    * MiniMax-H3 | 12253298adb81e36757eabebb81d2ba1c0cc70cc | 2026-11-24
+    * Wan2.2-T2V-A14B-Diffusers | 5be7df9619b54f4e2667b2755bc6a756675b5cd7 | 2025-08-09
+    * sglang | 1776e2dcf8ec663054901e0e371eedd546cd00f3 | 2026-10-28
   - 暂缓备选：vLLM V1 投机解码执行体系（草稿器、树验证、GPU 拒绝采样与 KV 回滚）暂不单开章，后续视需要补入调度器、模型执行或调优实战章节。
-  - 写作推进顺序建议：阶段一补齐底层性能专项的规划章节；阶段二补齐集群调度章节；阶段三展开训练与后训练系统。
+  - 写作推进顺序建议：阶段一补齐底层性能专项的规划章节（hw_topology_comm → gpu_kernels → graph_compile → tuning_cases）；阶段二补齐集群调度章节（cluster_routing）；阶段三展开训练与后训练系统（training_overview → distributed_training → rl_post_training）。
+writing_rules:
+  front_matter: '普通章节统一设 featured: false 与 invisible: true（仅通过 _llm/index.md 组织阅读）；仅在发布后发生实质性修订时填写 update 实际修改日期。'
+  structure: '长章节在 front matter 后插入 * TOC + {:toc}；开篇导读直接放在 {:toc} 之后、## 一、... 之前（不设无编号的 ## ...整体视角）；标题概括本节达成的目的或功能、不罗列动作清单，编号统一为 ## 一、... → ### 1. ...（不用 ### 1.1）→ #### ...，最深到四级，更细层次用加粗或列表；文末按章节性质使用 ## N、总结与源码导航（+ ### 系列前后衔接）或 ## N、总结与后续衔接 + ## 参考资料与版本边界。'
+  organization: |
+    以下面向说明型技术章节，按需取舍，不必生搬硬套。**写作以可理解性为优先：通过清晰的组织顺序、因果衔接与直观说明降低理解门槛，同时保留完整的关键机制与核心细节，不以省略细节换取通俗：**
+    - **按读者理解问题的顺序组织，而非按材料清单平铺罗列；写一组组件时交代分工与协作关系，写工具时围绕任务说明何时用、看什么、怎样判读。**
+    - 进入算法、流程或实现细节前，先交代要解决的问题或约束、全局位置、产出与必要的设计取舍；核心概念、关键符号与反复出现的术语在首次需要处简要说明，避免未解释就叠加前置知识。
+    - 复杂机制先给出直观图景或主线逻辑，再逐步展开完整细节并写清步间因果衔接；涉及关键公式时给出实际公式、直观含义，必要时标明矩阵/张量形状与各轴含义；例子用于解释一般关系而不替代一般关系，算例中的关键数值须交代来历；原理与工程结合的章节可按“直观原理 → 关键公式/示例 → 工程实现”递进，不强套固定模板。
+    - 按本节要解释的问题取舍材料，核心机制写到可核对，保留理解与落地必需的细节：讲通用原理、硬件或方法时，说明机理、数学模型、输入输出与必要的外部接口；讲具体实现时，以锁定版本为准，核对源码路径、类名、配置参数和必要的调用链。调用链可配简短注释说明各步作用，不写死行号；核心数据结构交代存什么、谁生成、谁消费，易混处区分框架通用机制与模型特例。
+    - 修订重排而非追加：新解释融入读者第一次需要它的位置；两节回答同一问题时合并，结论改变时替换旧文；一个追问值得回答，不等于需要单开一节。
+  notation: |
+    - 除 `backprop` 与 `rnn_attention` 两章按列向量推导外，全书统一采用行向量约定（激活形态如 (B, S, d) 或 (T, d)，线性变换写为 XW）；正文中张量形状用数学圆括号或集合记号，图表中可用方括号 [S, d]。
+    - 数学推导用公式，纯代码计算逻辑直接用源码变量名和代码块，避免同一变量在公式与代码记法间频繁混用。
+  folding: '<details markdown="1"> 折叠判据以“跳过它能否读懂下文”为准：理解下文必需的信息留在正文，不影响主线的较长算例、推导或背景补充就近折叠；极短内容不必折叠。'
 
 parts:
   - id: foundations
@@ -34,7 +55,7 @@ parts:
   - id: vllm
     label: 第二部分
     title: 推理引擎与集群调度
-    summary: 按“请求控制流 → 启动抽象 → 调度与执行 → KV 存储体系 → 分布式扩展 → 集群路由与压测”的顺序拆解 vLLM V1 源码实现与多副本服务化架构。
+    summary: 按“请求控制流 → 启动抽象 → KV 存储体系 → 调度与执行 → 外部 KV 与分布式扩展 → 集群路由与压测”的顺序拆解 vLLM V1 源码实现与多副本服务化架构。
     chapters:
       - id: vllm_lifecycle
         doc: _llm/vllm_v1_request_lifecycle.md
@@ -42,15 +63,15 @@ parts:
       - id: vllm_startup
         doc: _llm/vllm_v1_startup.md
         summary: 模型配置解析、权重加载、KV Cache 静态规划与 CUDA Graph 预热。
+      - id: vllm_kv_internals
+        doc: _llm/vllm_v1_kv_cache_internals.md
+        summary: 块池分配、逻辑块表映射、前缀缓存、Copy-on-Write 与混合缓存协调。
       - id: vllm_scheduler
         doc: _llm/vllm_v1_scheduler_kv_cache.md
         summary: 连续批处理预算分配、队列状态机、异步调度与抢占恢复逻辑。
       - id: vllm_worker
         doc: _llm/vllm_v1_worker_model_runner.md
         summary: GPUModelRunner 的状态同步、批次构建、输入准备与前向执行闭环。
-      - id: vllm_kv_internals
-        doc: _llm/vllm_v1_kv_cache_internals.md
-        summary: 块池分配、逻辑块表映射、前缀缓存、Copy-on-Write 与混合缓存协调。
       - id: vllm_kv_connector
         doc: _llm/vllm_v1_kv_connector_pd_offload.md
         summary: KVConnector 协议、Prefill-Decode 分离架构与跨层级存储卸载。

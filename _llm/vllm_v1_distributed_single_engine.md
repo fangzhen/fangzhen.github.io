@@ -3,17 +3,13 @@ layout: post
 title: "vLLM V1 架构与实现：单引擎分布式并行（通信底座、Executor、TP/PP 与上下文并行）"
 tags: llm vllm architecture distributed-systems
 date: 2026-11-24
-update: 2026-11-26
+update: 2026-12-07
 featured: false
 invisible: true
 ---
 
 * TOC
 {:toc}
-
-<!-- vllm repo: ~/develop/upstream/vllm (baseline: 0c81a0371) -->
-
-## 单引擎分布式并行的整体视角
 
 在前序的[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})、[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})与[Worker 与 ModelRunner 篇]({% link _llm/vllm_v1_worker_model_runner.md %})中，主干推演聚焦在 $$\text{PP}=\text{PCP}=\text{DCP}=1$$ 的单段执行路径上。`EngineCore` 本质上是**调度边界**而非 GPU 数量或物理节点边界：单个 `EngineCore` 可以驱动一张卡，也可以同时驱动跨多卡甚至多节点的多个 Worker。
 
