@@ -574,7 +574,7 @@ NVIDIA GPU 推理性能分析是一套自上而下逐层缩小假设空间的验
 
 - [GPU 集群硬件拓扑与底层通信体系]({% link _llm/gpu_cluster_topology_and_comm.md %})：补充卡间与机间互联（NVLink/NVSwitch、RDMA 与 NCCL 通信模型），与本文聚焦的单卡 SM 微架构及局部存储层次形成互补。
 - [低精度数值格式与量化推理工程]({% link _llm/low_precision_quantization.md %})：结合本文 Roofline 模型中的算术强度与算力屋顶移动规律，展开 FP8/FP4/INT4 格式设计、量化误差控制与 vLLM V1 落地开销。
-- {% include book_ref.html id="gpu_kernels" %}：承接本文 `ncu` 对单 Kernel 的诊断指标，深入 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核内部的 SRAM 分块与通信-计算重叠实现。
+- [LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})：承接本文 `ncu` 对单 Kernel 的诊断指标，深入 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核内部的 SRAM 分块与通信-计算重叠实现。
 - {% include book_ref.html id="graph_compile" %}：系统展开本文第 1 章涉及的 Piecewise CUDA Graph 切分、TorchInductor 编译与算子融合机制。
 - {% include book_ref.html id="tuning_cases" %}：作为第三部分收官，沿用本文的漏斗排查方法论与测量准则，拆解长上下文 Prefill、低并发 Decode 与多卡 MoE/PD 分离的端到端实战调优案例。
 

@@ -103,7 +103,7 @@ $$
 
 1. **硬件算力与互联带宽的匹配比（$$P_{\text{eff}} / \beta$$）决定 TP 扩展上限**：当 GPU 算力从 FP16 升级到 FP8/FP4 使 $$P_{\text{eff}}$$ 翻倍甚至四倍时，若跨卡带宽 $$\beta$$ 停留在原地，计算时间被压缩后，原本隐藏良好的通信立刻暴露为首要瓶颈。这正是 Hopper/Blackwell 必须将 NVLink 同步翻倍至 $$900 / 1{,}800\ \text{GB/s}$$ 的物理动因。
 2. **小 Batch Decode 无法靠增大模型隐藏 $$\alpha$$**：上述公式省略了 $$\alpha$$。在 Decode 低并发区，$$B$$ 很小且计算受限于 HBM 带宽（$$T_{\text{comp}} \propto W / (N_{\text{TP}} \cdot \mathrm{BW}_{\text{HBM}})$$），若通信仍被 $$\alpha$$ 卡住，扩大 $$N_{\text{TP}}$$ 甚至会让固定延迟 $$\alpha$$ 占比不断膨胀，收益递减。
-3. **重叠必须解开数据依赖**：在普通单微批串行执行中，MLP 末尾的 `AllReduce` 必须等矩阵乘结束才能开始，下一层 `RMSNorm` 又必须等 `AllReduce` 完成才能启动，此时计算与通信存在硬串行依赖。打破这一依赖需要**微批交错**（如第二部分介绍的 MoE 双批重叠 DBO、训练中的 DualPipe）或**算子级分块流水**（如 GEMM 分片与 ReduceScatter / AllGather 重叠，详见{% include book_ref.html id="gpu_kernels" %}）。
+3. **重叠必须解开数据依赖**：在普通单微批串行执行中，MLP 末尾的 `AllReduce` 必须等矩阵乘结束才能开始，下一层 `RMSNorm` 又必须等 `AllReduce` 完成才能启动，此时计算与通信存在硬串行依赖。打破这一依赖需要**微批交错**（如第二部分介绍的 MoE 双批重叠 DBO、训练中的 DualPipe）或**算子级分块流水**（如 GEMM 分片与 ReduceScatter / AllGather 重叠，详见[LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})）。
 
 ---
 
@@ -525,7 +525,7 @@ GPU 集群通信的本质，是在**片内 HBM（TB/s）→ 机内 NVLink/NVSwit
 - **承接第二部分推理引擎**：本章补齐了[外部 KV 与 PD 分离篇]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})（NIXL 单边传输底座）、[单引擎分布式篇]({% link _llm/vllm_v1_distributed_single_engine.md %})（NCCL / `CustomAllreduce` / CUDA IPC 与五维网格物理映射）以及[跨引擎分布式与 MoE 篇]({% link _llm/vllm_v1_distributed_moe.md %})（DeepEP High-Throughput 与 Low-Latency 底层原语）所依赖的硬件与网络机理。
 - **衔接第三部分后续章节**：
   - [低精度数值格式与量化推理篇]({% link _llm/low_precision_quantization.md %})从比特压缩维度降低通信与访存字节数（如 FP8 Dispatch 与低精度 KV 迁移）；
-  - {% include book_ref.html id="gpu_kernels" %}将深入算子内部，拆解通信原语与 GEMM / MoE 计算在同一内核或细粒度流水线中的融合重叠实现；
+  - [LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})深入算子内部，拆解通信原语与 GEMM / MoE 计算在同一内核或细粒度流水线中的融合重叠实现；
   - [性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})补齐单卡 SM 微架构与 `nsys`/`ncu` 实证观测手段，并在{% include book_ref.html id="tuning_cases" %}中通过多卡 MoE 与 PD 分离实战案例串联完整调优闭环。
 - **支撑第四部分训练与后训练**：本章建立的机内互联、Rail-Optimized 组网、NCCL 算法与单边 RDMA 机制，将直接用于第四部分{% include book_ref.html id="distributed_training" %}（3D/5D 并行通信掩盖、FP8 梯度同步）与{% include book_ref.html id="rl_post_training" %}（训练侧到推理侧的高效参数重切分与 RDMA 权重同步）。
 

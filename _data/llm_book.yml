@@ -104,15 +104,8 @@ parts:
         doc: _llm/low_precision_quantization.md
         summary: FP8/FP4/INT4 硬件特性、权重/激活/KV Cache 量化方案、误差控制与推理引擎落地。
       - id: gpu_kernels
-        status: planned
-        title: LLM 推理核心 GPU 算子原理与优化
+        doc: _llm/llm_gpu_kernels.md
         summary: FlashAttention、PagedAttention、MLA 融合算子、Fused MoE 与计算-通信重叠内核。
-        notes: |
-          - Attention 系列：FlashAttention-2/3/4（Online Softmax、SRAM 分块、Warp Specialization、TMA 异步流水）、PagedAttention 访存排布与 Split-KV。
-          - MLA 与稀疏注意力：MLA 矩阵吸收算子、长上下文 Top-K 索引与候选池紧凑访存。
-          - MoE 算子：Token 路由重排、Grouped GEMM、小 Batch Decode 下的访存与负载均衡挑战。
-          - 通信计算融合：GEMM + AllReduce / ReduceScatter、EP Dispatch/Combine 与计算流水重叠。
-          - 聚焦原理、访存/计算模型与硬件映射，避免沦为特定 CUDA 版本 API 手册。
       - id: graph_compile
         status: planned
         title: 推理图编译、CUDA Graph 与内核融合

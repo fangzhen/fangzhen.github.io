@@ -1,0 +1,372 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="546" viewBox="0 0 840 546">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans CJK SC', 'Noto Sans CJK HK', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, monospace; }
+      .title { font-size: 15.5px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-size: 11.4px; fill: #64748b; }
+      .pill { font-size: 10.2px; font-weight: 700; fill: #ffffff; }
+      .hdr { font-size: 10px; font-weight: 700; fill: #475569; }
+      .cell-txt { font-size: 10.2px; }
+      .note { font-size: 10.2px; fill: #334155; }
+      .chip-t { font-size: 10.6px; font-weight: 700; fill: #0f172a; }
+      .chip-s { font-size: 9.8px; fill: #475569; }
+    </style>
+  </defs>
+  <rect x="0.5" y="0.5" width="839" height="545" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="20" y="28" class="font title">Shared Memory Bank 映射与 XOR Swizzle 冲突消除（8 行 × 128 B 分块）</text>
+  <text x="20" y="46" class="font subtitle">32 个 4 B Bank 按 16 B 向量粒度分为 8 组 G0..G7（每组 4 个 Bank）；网格内标出物理槽位中存放的逻辑原子块 (r, c)</text>
+  <g transform="translate(18, 58)">
+    <rect x="0" y="0" width="804" height="62" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+    <rect x="12" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="59" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G0 · B0–B3</text>
+    <text x="59" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">0–15 B</text>
+    <rect x="110" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="157" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G1 · B4–B7</text>
+    <text x="157" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">16–31 B</text>
+    <rect x="208" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="255" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G2 · B8–B11</text>
+    <text x="255" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">32–47 B</text>
+    <rect x="306" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="353" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G3 · B12–B15</text>
+    <text x="353" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">48–63 B</text>
+    <rect x="404" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="451" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G4 · B16–B19</text>
+    <text x="451" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">64–79 B</text>
+    <rect x="502" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="549" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G5 · B20–B23</text>
+    <text x="549" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">80–95 B</text>
+    <rect x="600" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="647" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G6 · B24–B27</text>
+    <text x="647" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">96–111 B</text>
+    <rect x="698" y="8" width="94" height="30" rx="5" fill="#ffffff" stroke="#94a3b8"/>
+    <text x="745" y="20.5" class="mono" font-size="9.4" font-weight="700" fill="#1e293b" text-anchor="middle">G7 · B28–B31</text>
+    <text x="745" y="32.5" class="mono" font-size="8.8" fill="#64748b" text-anchor="middle">112–127 B</text>
+    <text x="12" y="52.5" class="font" font-size="10.2" fill="#475569">单拍并行规则：8 次 16 B 访问若分散在 G0..G7（覆盖全部 32 个 Bank），1 拍并发完成；若落入同一组不同地址，硬件串行化形成 Bank Conflict</text>
+  </g>
+  <g transform="translate(18, 132)">
+    <rect x="0" y="0" width="394" height="348" rx="8" fill="#fff1f2" fill-opacity="0.28" stroke="#fda4af" stroke-width="1.2"/>
+    <rect x="12" y="10" width="224" height="20" rx="4" fill="#e11d48"/>
+    <text x="124" y="23.5" class="font pill" text-anchor="middle">1. 无重排：行主序直接存入（行宽 128 B）</text>
+    <text x="246" y="23.5" class="font" font-size="10.2" font-weight="700" fill="#9f1239">物理组 <tspan class="mono">c' = c</tspan></text>
+    <text x="64" y="47" class="mono hdr" text-anchor="middle">G0</text>
+    <text x="107" y="47" class="mono hdr" text-anchor="middle">G1</text>
+    <text x="150" y="47" class="mono hdr" text-anchor="middle">G2</text>
+    <text x="193" y="47" class="mono hdr" text-anchor="middle">G3</text>
+    <text x="236" y="47" class="mono hdr" text-anchor="middle">G4</text>
+    <text x="279" y="47" class="mono hdr" text-anchor="middle">G5</text>
+    <text x="322" y="47" class="mono hdr" text-anchor="middle">G6</text>
+    <text x="365" y="47" class="mono hdr" text-anchor="middle">G7</text>
+    <text x="36" y="70.5" class="mono hdr" text-anchor="end">r=0</text>
+    <rect x="44" y="54" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="70.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">0,0</text>
+    <rect x="87" y="54" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="70.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">0,1</text>
+    <rect x="130" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,2</text>
+    <rect x="173" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,3</text>
+    <rect x="216" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,4</text>
+    <rect x="259" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,5</text>
+    <rect x="302" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,6</text>
+    <rect x="345" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,7</text>
+    <text x="36" y="99.5" class="mono hdr" text-anchor="end">r=1</text>
+    <rect x="44" y="83" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="99.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">1,0</text>
+    <rect x="87" y="83" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="99.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">1,1</text>
+    <rect x="130" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,2</text>
+    <rect x="173" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,3</text>
+    <rect x="216" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,4</text>
+    <rect x="259" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,5</text>
+    <rect x="302" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,6</text>
+    <rect x="345" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,7</text>
+    <text x="36" y="128.5" class="mono hdr" text-anchor="end">r=2</text>
+    <rect x="44" y="112" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="128.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">2,0</text>
+    <rect x="87" y="112" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="128.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">2,1</text>
+    <rect x="130" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,2</text>
+    <rect x="173" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,3</text>
+    <rect x="216" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,4</text>
+    <rect x="259" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,5</text>
+    <rect x="302" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,6</text>
+    <rect x="345" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,7</text>
+    <text x="36" y="157.5" class="mono hdr" text-anchor="end">r=3</text>
+    <rect x="44" y="141" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="157.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">3,0</text>
+    <rect x="87" y="141" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="157.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">3,1</text>
+    <rect x="130" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,2</text>
+    <rect x="173" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,3</text>
+    <rect x="216" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,4</text>
+    <rect x="259" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,5</text>
+    <rect x="302" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,6</text>
+    <rect x="345" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,7</text>
+    <text x="36" y="186.5" class="mono hdr" text-anchor="end">r=4</text>
+    <rect x="44" y="170" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="186.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">4,0</text>
+    <rect x="87" y="170" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="186.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">4,1</text>
+    <rect x="130" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,2</text>
+    <rect x="173" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,3</text>
+    <rect x="216" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,4</text>
+    <rect x="259" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,5</text>
+    <rect x="302" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,6</text>
+    <rect x="345" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,7</text>
+    <text x="36" y="215.5" class="mono hdr" text-anchor="end">r=5</text>
+    <rect x="44" y="199" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="215.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">5,0</text>
+    <rect x="87" y="199" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="215.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">5,1</text>
+    <rect x="130" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,2</text>
+    <rect x="173" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,3</text>
+    <rect x="216" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,4</text>
+    <rect x="259" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,5</text>
+    <rect x="302" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,6</text>
+    <rect x="345" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,7</text>
+    <text x="36" y="244.5" class="mono hdr" text-anchor="end">r=6</text>
+    <rect x="44" y="228" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="244.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">6,0</text>
+    <rect x="87" y="228" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="244.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">6,1</text>
+    <rect x="130" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,2</text>
+    <rect x="173" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,3</text>
+    <rect x="216" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,4</text>
+    <rect x="259" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,5</text>
+    <rect x="302" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,6</text>
+    <rect x="345" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,7</text>
+    <text x="36" y="273.5" class="mono hdr" text-anchor="end">r=7</text>
+    <rect x="44" y="257" width="40" height="26" rx="4" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.4"/>
+    <text x="64.0" y="273.5" class="mono cell-txt" fill="#9f1239" font-weight="700" text-anchor="middle">7,0</text>
+    <rect x="87" y="257" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="273.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">7,1</text>
+    <rect x="130" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,2</text>
+    <rect x="173" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,3</text>
+    <rect x="216" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,4</text>
+    <rect x="259" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,5</text>
+    <rect x="302" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,6</text>
+    <rect x="345" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,7</text>
+    <rect x="41.5" y="109.5" width="346" height="31" rx="5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="5 3"/>
+    <line x1="14" y1="302" x2="28" y2="302" stroke="#2563eb" stroke-width="2" stroke-dasharray="4 2"/>
+    <text x="34" y="305.5" class="font note">按行写入 r=2：均匀命中 G0..G7 → 1 拍完成（无冲突）</text>
+    <rect x="14" y="313" width="14" height="10" rx="2" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.2"/>
+    <text x="34" y="321.5" class="font note" style="fill:#9f1239;font-weight:700">按列读取 c=0（8×16 B 微块）：8 行全撞在 G0 → 8 路冲突（8 拍）</text>
+    <rect x="14" y="329" width="14" height="10" rx="2" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="34" y="337.5" class="font note">按列读取 c=1：8 行全撞在 G1 → 同样 8 路冲突（8 拍）</text>
+  </g>
+  <g transform="translate(428, 132)">
+    <rect x="0" y="0" width="394" height="348" rx="8" fill="#ecfdf5" fill-opacity="0.32" stroke="#6ee7b7" stroke-width="1.2"/>
+    <rect x="12" y="10" width="174" height="20" rx="4" fill="#059669"/>
+    <text x="99" y="23.5" class="font pill" text-anchor="middle">2. XOR Swizzle（128B 模式）</text>
+    <text x="195" y="23.5" class="font" font-size="10.0" font-weight="700" fill="#065f46">物理组 <tspan class="mono">c' = c ⊕ (r mod 8)</tspan></text>
+    <text x="64" y="47" class="mono hdr" text-anchor="middle">G0</text>
+    <text x="107" y="47" class="mono hdr" text-anchor="middle">G1</text>
+    <text x="150" y="47" class="mono hdr" text-anchor="middle">G2</text>
+    <text x="193" y="47" class="mono hdr" text-anchor="middle">G3</text>
+    <text x="236" y="47" class="mono hdr" text-anchor="middle">G4</text>
+    <text x="279" y="47" class="mono hdr" text-anchor="middle">G5</text>
+    <text x="322" y="47" class="mono hdr" text-anchor="middle">G6</text>
+    <text x="365" y="47" class="mono hdr" text-anchor="middle">G7</text>
+    <text x="36" y="70.5" class="mono hdr" text-anchor="end">r=0</text>
+    <rect x="44" y="54" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="64.0" y="70.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">0,0</text>
+    <rect x="87" y="54" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="107.0" y="70.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">0,1</text>
+    <rect x="130" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,2</text>
+    <rect x="173" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,3</text>
+    <rect x="216" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,4</text>
+    <rect x="259" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,5</text>
+    <rect x="302" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,6</text>
+    <rect x="345" y="54" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="70.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">0,7</text>
+    <text x="36" y="99.5" class="mono hdr" text-anchor="end">r=1</text>
+    <rect x="44" y="83" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="64.0" y="99.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">1,1</text>
+    <rect x="87" y="83" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="107.0" y="99.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">1,0</text>
+    <rect x="130" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,3</text>
+    <rect x="173" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,2</text>
+    <rect x="216" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,5</text>
+    <rect x="259" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,4</text>
+    <rect x="302" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,7</text>
+    <rect x="345" y="83" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="99.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">1,6</text>
+    <text x="36" y="128.5" class="mono hdr" text-anchor="end">r=2</text>
+    <rect x="44" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="64.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,2</text>
+    <rect x="87" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="107.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,3</text>
+    <rect x="130" y="112" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="150.0" y="128.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">2,0</text>
+    <rect x="173" y="112" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="193.0" y="128.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">2,1</text>
+    <rect x="216" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,6</text>
+    <rect x="259" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,7</text>
+    <rect x="302" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,4</text>
+    <rect x="345" y="112" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="128.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">2,5</text>
+    <text x="36" y="157.5" class="mono hdr" text-anchor="end">r=3</text>
+    <rect x="44" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="64.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,3</text>
+    <rect x="87" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="107.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,2</text>
+    <rect x="130" y="141" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="150.0" y="157.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">3,1</text>
+    <rect x="173" y="141" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="193.0" y="157.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">3,0</text>
+    <rect x="216" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,7</text>
+    <rect x="259" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,6</text>
+    <rect x="302" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,5</text>
+    <rect x="345" y="141" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="157.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">3,4</text>
+    <text x="36" y="186.5" class="mono hdr" text-anchor="end">r=4</text>
+    <rect x="44" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="64.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,4</text>
+    <rect x="87" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="107.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,5</text>
+    <rect x="130" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,6</text>
+    <rect x="173" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,7</text>
+    <rect x="216" y="170" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="236.0" y="186.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">4,0</text>
+    <rect x="259" y="170" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="279.0" y="186.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">4,1</text>
+    <rect x="302" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,2</text>
+    <rect x="345" y="170" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="186.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">4,3</text>
+    <text x="36" y="215.5" class="mono hdr" text-anchor="end">r=5</text>
+    <rect x="44" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="64.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,5</text>
+    <rect x="87" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="107.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,4</text>
+    <rect x="130" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,7</text>
+    <rect x="173" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,6</text>
+    <rect x="216" y="199" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="236.0" y="215.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">5,1</text>
+    <rect x="259" y="199" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="279.0" y="215.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">5,0</text>
+    <rect x="302" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="322.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,3</text>
+    <rect x="345" y="199" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="365.0" y="215.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">5,2</text>
+    <text x="36" y="244.5" class="mono hdr" text-anchor="end">r=6</text>
+    <rect x="44" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="64.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,6</text>
+    <rect x="87" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="107.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,7</text>
+    <rect x="130" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,4</text>
+    <rect x="173" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,5</text>
+    <rect x="216" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,2</text>
+    <rect x="259" y="228" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="244.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">6,3</text>
+    <rect x="302" y="228" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="322.0" y="244.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">6,0</text>
+    <rect x="345" y="228" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="365.0" y="244.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">6,1</text>
+    <text x="36" y="273.5" class="mono hdr" text-anchor="end">r=7</text>
+    <rect x="44" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="64.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,7</text>
+    <rect x="87" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="107.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,6</text>
+    <rect x="130" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="150.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,5</text>
+    <rect x="173" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="193.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,4</text>
+    <rect x="216" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="236.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,3</text>
+    <rect x="259" y="257" width="40" height="26" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.0"/>
+    <text x="279.0" y="273.5" class="mono cell-txt" fill="#64748b" text-anchor="middle">7,2</text>
+    <rect x="302" y="257" width="40" height="26" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="322.0" y="273.5" class="mono cell-txt" fill="#92400e" text-anchor="middle">7,1</text>
+    <rect x="345" y="257" width="40" height="26" rx="4" fill="#d1fae5" stroke="#059669" stroke-width="1.4"/>
+    <text x="365.0" y="273.5" class="mono cell-txt" fill="#065f46" font-weight="700" text-anchor="middle">7,0</text>
+    <rect x="41.5" y="109.5" width="346" height="31" rx="5" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="5 3"/>
+    <line x1="14" y1="302" x2="28" y2="302" stroke="#2563eb" stroke-width="2" stroke-dasharray="4 2"/>
+    <text x="34" y="305.5" class="font note">按行写入 r=2：次序重排但仍占满 G0..G7 → 1 拍完成</text>
+    <rect x="14" y="313" width="14" height="10" rx="2" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+    <text x="34" y="321.5" class="font note" style="fill:#065f46;font-weight:700">按列读取 c=0（8×16 B 微块）：沿对角线覆盖 G0..G7 → 零冲突（1 拍）</text>
+    <rect x="14" y="329" width="14" height="10" rx="2" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="34" y="337.5" class="font note">按列读取 c=1：遍历 G1,G0,G3,G2,G5,G4,G7,G6 → 同样零冲突（1 拍）</text>
+  </g>
+  <g transform="translate(18, 490)">
+    <rect x="0" y="0" width="260" height="44" rx="7" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="12" y="18" class="font chip-t">双射零冗余</text>
+    <text x="12" y="34" class="font chip-s">总容量仍为 8×128 B = 1 KB，无需 Padding</text>
+    <rect x="272" y="0" width="260" height="44" rx="7" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="284" y="18" class="font chip-t">读写双向无冲突</text>
+    <text x="284" y="34" class="font chip-s">行主序写入与 8×16 B 微块/列读取均 1 拍完成</text>
+    <rect x="544" y="0" width="260" height="44" rx="7" fill="#f8fafc" stroke="#cbd5e1"/>
+    <text x="556" y="18" class="font chip-t">TMA 硬件原生支持</text>
+    <text x="556" y="34" class="font chip-s">SM90+ 搬运时自动执行 32B/64B/128B Swizzle</text>
+  </g>
+</svg>

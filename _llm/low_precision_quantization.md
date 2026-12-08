@@ -529,7 +529,7 @@ flowchart LR
 2. **误差控制兼顾舍入精度与离群值**：对称与细粒度分块是硬件友好的基石；面对低比特固有舍入误差与系统性激活离群值，通道缩放（SmoothQuant/AWQ）、二阶补偿（GPTQ）、正交旋转（QuaRot/SpinQuant）与原生块量化训练构成了互补工具箱。
 3. **引擎落地决胜于细节**：在 vLLM V1 中，`QuantizationConfig` 与 `QuantizeMethodBase` 将存储加载、离线重排与热路径算子解耦；而线上真实吞吐是否达标，取决于动态量化融合、敏感层保护、对齐打包以及面向目标并发区间的精度组合选型。
 
-本章确立了数值格式与量化策略的边界。后续{% include book_ref.html id="gpu_kernels" %}将下潜至 GPU 算子内部，拆解低精度数据如何在 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核中通过 SRAM 分块与寄存器排布跑满 Tensor Core；{% include book_ref.html id="graph_compile" %}将进一步展开动态量化与上游算子的图编译融合及 Piecewise CUDA Graph 执行；[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})则会通过 Roofline 与 `nsys`/`ncu` 实证方法度量低精度方案的真实端到端收益。
+本章确立了数值格式与量化策略的边界。后续[LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})下潜至 GPU 算子内部，拆解低精度数据如何在 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核中通过 SRAM 分块与寄存器排布跑满 Tensor Core；{% include book_ref.html id="graph_compile" %}将进一步展开动态量化与上游算子的图编译融合及 Piecewise CUDA Graph 执行；[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})则会通过 Roofline 与 `nsys`/`ncu` 实证方法度量低精度方案的真实端到端收益。
 
 ---
 
