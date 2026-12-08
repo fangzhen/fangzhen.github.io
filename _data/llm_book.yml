@@ -107,14 +107,8 @@ parts:
         doc: _llm/llm_gpu_kernels.md
         summary: FlashAttention、PagedAttention、MLA 融合算子、Fused MoE 与计算-通信重叠内核。
       - id: graph_compile
-        status: planned
-        title: 推理图编译、CUDA Graph 与内核融合
+        doc: _llm/llm_graph_compile_and_fusion.md
         summary: torch.compile、Piecewise CUDA Graph、Triton 内核融合与 CPU Launch 开销治理。
-        notes: |
-          - 承接引擎启动与模型执行中的图捕获，以及 GPU 性能分析中的 CPU Launch 瓶颈。
-          - 核心内容：静态 CUDA Graph 与动态 shape 冲突的成因、vLLM V1 Piecewise CUDA Graph 切分与 bucket 策略、TorchDynamo/Inductor 图捕获与自定义算子注册。
-          - 内核融合范式：Elementwise/Norm/Residual/Quantization 融合（如 Triton 实现）及 DeepSeek-V4.1-Flash 的 Single-Pass mHC 融合、Engram 异步预取与 CED Bounded Replay 等软硬协同思路。
-          - 工程权衡：编译缓存、冷启动时间与显存占用治理。
       - id: gpu_profiling
         doc: _llm/nvidia_gpu_inference_profiling.md
         summary: 从 SM/Tensor Core/HBM/NVLink 硬件架构到 Nsight Systems/Compute 的系统级剖析方法。

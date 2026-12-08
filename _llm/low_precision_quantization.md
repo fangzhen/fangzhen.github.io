@@ -497,7 +497,7 @@ flowchart LR
 1. **动态激活量化的归约与 HBM 往返成本**：
    - 静态激活量化只需逐元素乘以预存常量 `1 / input_scale` 并转型，无需全局归约；而动态量化（Per-Token、Block `1×128` 或 Microscaling `1×16`/`1×32`）必须先沿归约维度扫描求 `amax`，再除以新算出的 `scale` 完成量化。
    - 若把动态量化写成独立 Kernel，会凭空增加一次 `BF16` 全张量 HBM 读与一次 `FP8/FP4` 写，外加一次 GPU Kernel Launch（在小 Batch Decode 场景尤为致命）。
-   - **解法**：将动态量化与上游访存密集算子合并为单一融合核（如 `Fused Residual Add + RMSNorm + Dynamic FP8/MXFP8/NVFP4 Quant` 或 `Fused SwiGLU + Dynamic Quant`）。由于 `RMSNorm` 本身就要在线程块内完成整行归约，`amax` 计算与量化写回几乎可以免费搭车，中间 `BF16` 张量彻底不落 HBM，具体编译融合机制见{% include book_ref.html id="graph_compile" %}。
+   - **解法**：将动态量化与上游访存密集算子合并为单一融合核（如 `Fused Residual Add + RMSNorm + Dynamic FP8/MXFP8/NVFP4 Quant` 或 `Fused SwiGLU + Dynamic Quant`）。由于 `RMSNorm` 本身就要在线程块内完成整行归约，`amax` 计算与量化写回几乎可以免费搭车，中间 `BF16` 张量彻底不落 HBM，具体编译融合机制见[推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})。
 
 2. **W4A16 权重反量化的指令瓶颈与 Marlin 思路**：
    - 在 W4A16 路径下，压缩权重以 `uint32` 打包形式（每 32 位装 8 个 INT4）从 HBM 读入寄存器，进入 Tensor Core 之前必须在 CUDA Core/寄存器中解包为 FP16/BF16。
@@ -529,7 +529,7 @@ flowchart LR
 2. **误差控制兼顾舍入精度与离群值**：对称与细粒度分块是硬件友好的基石；面对低比特固有舍入误差与系统性激活离群值，通道缩放（SmoothQuant/AWQ）、二阶补偿（GPTQ）、正交旋转（QuaRot/SpinQuant）与原生块量化训练构成了互补工具箱。
 3. **引擎落地决胜于细节**：在 vLLM V1 中，`QuantizationConfig` 与 `QuantizeMethodBase` 将存储加载、离线重排与热路径算子解耦；而线上真实吞吐是否达标，取决于动态量化融合、敏感层保护、对齐打包以及面向目标并发区间的精度组合选型。
 
-本章确立了数值格式与量化策略的边界。后续[LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})下潜至 GPU 算子内部，拆解低精度数据如何在 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核中通过 SRAM 分块与寄存器排布跑满 Tensor Core；{% include book_ref.html id="graph_compile" %}将进一步展开动态量化与上游算子的图编译融合及 Piecewise CUDA Graph 执行；[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})则会通过 Roofline 与 `nsys`/`ncu` 实证方法度量低精度方案的真实端到端收益。
+本章确立了数值格式与量化策略的边界。后续[LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})下潜至 GPU 算子内部，拆解低精度数据如何在 FlashAttention、PagedAttention、MLA 与 Fused MoE 内核中通过 SRAM 分块与寄存器排布跑满 Tensor Core；[推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})进一步展开动态量化与上游算子的图编译融合及 Piecewise CUDA Graph 执行；[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})则会通过 Roofline 与 `nsys`/`ncu` 实证方法度量低精度方案的真实端到端收益。
 
 ---
 

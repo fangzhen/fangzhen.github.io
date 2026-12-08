@@ -674,7 +674,7 @@ mega: "方案 B：SM100 单核持久融合 (DeepGEMM MegaMoE)" {
 
 - **承接前序基础与引擎章节**：本章在算子内核层闭合了[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm/deepseek_v41_flash.md %})（CSA2 压缩稀疏注意力与 MoE 门控结构）、[KV 缓存内部机制篇]({% link _llm/vllm_v1_kv_cache_internals.md %})（Paged 物理块映射）、[模型执行器篇]({% link _llm/vllm_v1_worker_model_runner.md %})（Attention 与 MoE 算子调度调用）、[跨引擎分布式与 MoE 篇]({% link _llm/vllm_v1_distributed_moe.md %})（Wide-EP 与 DBO）、[集群通信篇]({% link _llm/gpu_cluster_topology_and_comm.md %})（NCCL / SymmMem / DeepEP 原语）以及[低精度量化篇]({% link _llm/low_precision_quantization.md %})（FP8/FP4 块缩放）的底层计算机理。
 - **衔接后续性能工程与训练章节**：
-  - {% include book_ref.html id="graph_compile" %}将把视角从单个重算子拉高到整图执行层，剖析 `torch.compile`、Piecewise CUDA Graph、Elementwise/Norm/mHC 轻量算子融合与 CPU Launch 开销治理；
+  - [推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})把视角从单个重算子拉高到整图执行层，剖析 `torch.compile`、Piecewise CUDA Graph、Elementwise/Norm/mHC 轻量算子融合与 CPU Launch 开销治理；
   - [性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})提供用 `nsys` 与 `ncu` 实证诊断本章各类内核（如 Tensor Core 利用率、Bank Conflict、`Stall Long Scoreboard` 与尾波效应）的系统方法；
   - {% include book_ref.html id="tuning_cases" %}将结合真实压测与 Profiling 取证，把量化、算子选型、图编译与通信重叠串联为端到端调优闭环；
   - 第四部分{% include book_ref.html id="distributed_training" %}还将继续复用本章的 FlashAttention、Grouped GEMM 与通信掩盖内核底座（并扩展至反向传播与梯度累加路径）。
