@@ -987,9 +987,18 @@ pre:has(.language-mermaid) {
 
 .book-outline-body {
   padding: 12px 14px;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 14px 20px;
+  columns: 240px 2;
+  column-gap: 28px;
+  column-rule: 1px solid $grey-color-light;
+}
+
+.book-outline-part {
+  break-inside: avoid;
+  margin-bottom: 14px;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
 }
 
 .book-outline-part-title {
