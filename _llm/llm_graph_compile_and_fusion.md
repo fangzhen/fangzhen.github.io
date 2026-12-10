@@ -3,6 +3,7 @@ layout: post
 title: 推理图编译、CUDA Graph 与内核融合
 tags: llm gpu torch-compile cudagraph triton fusion vllm
 date: 2026-12-08
+update: 2026-12-09
 featured: false
 invisible: true
 ---
@@ -12,13 +13,13 @@ invisible: true
 
 [LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})深入单算子内部，展示了 GEMM、FlashAttention、MLA 与 Fused MoE 借片上分块与异步流水逼近硬件算力或显存带宽极限的机理。然而，将数十个顶级单算子拼接成完整的 40–80 层大模型并在 PyTorch Eager 模式下执行时，端到端 Decode 吞吐往往仍远低于算子耗时之和。问题出在**算子之外的执行框架层**：每层重算子之间夹杂着十余个轻量访存算子（残差加、RMSNorm、RoPE、动态量化、SwiGLU、张量视图重排），在中小批量 Decode 场景下，单步推理需要从 CPU 发射数千个微秒级 Kernel，导致 **Host 端发射开销压过 GPU 实际计算时间**，并在各小算子间反复读写 HBM 浪费带宽。
 
-解决这一系统瓶颈需要把优化视角从“单个 Kernel”抬升到**“整图执行与编译编排”**。本章承接[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})的图捕获预热、[模型执行器篇]({% link _llm/vllm_v1_worker_model_runner.md %})的运行时图派发与[低精度量化篇]({% link _llm/low_precision_quantization.md %})的动态量化开销问题，沿**“CPU Launch 瓶颈与静态 CUDA Graph 冲突 → vLLM V1 分段/全量/可中断图体系 → TorchDynamo/Inductor 一次追踪与自定义算子契约 → 内核融合与 PostGrad Pass 流水线 → DeepSeek-V4.1-Flash 的 mHC/Engram/CED 软硬协同 → 编译缓存、冷启动与显存权衡”**展开系统剖析。
+解决这一系统瓶颈需要把优化视角从“单个 Kernel”抬升到**“整图执行与编译编排”**。本章承接[硬件与性能模型篇]({% link _llm/gpu_architecture_and_perf_model.md %})的异步流与 Launch Overhead 机制、[低精度量化篇]({% link _llm/low_precision_quantization.md %})的动态量化开销问题，以及第二部分的图捕获预热与运行时派发，沿**“CPU Launch 瓶颈与静态 CUDA Graph 边界 → vLLM V1 分段/全量/可中断图体系 → TorchDynamo/Inductor 一次追踪与自定义算子契约 → 内核融合与 PostGrad Pass 流水线 → DeepSeek-V4.1-Flash 软硬协同 → 编译缓存、冷启动与显存权衡”**展开系统剖析。
 
 ---
 
 ## 一、CPU Launch 开销与静态 CUDA Graph 的工程边界
 
-在[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})的 `nsys` 时间线诊断中，中小批量 Decode 常呈现一类特征鲜明的现象：GPU 算子条块细碎且彼此之间存在大量空白缝隙，而同一时刻 CPU 线程满载忙碌。本节定量拆解这一现象的成因，并确立静态 CUDA Graph 在在线推理中的适用边界。
+[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})指出，Host 与 Device 依靠异步命令队列解耦；当平均单核 GPU 执行时间低于 CPU 发射间隔时，命令队列会被迅速抽干，中小批量 Decode 便退化为 **CPU Launch-bound**。本节定量拆解这一现象的成因，对照 CUDA Graph 与算子融合两条治理路径，并确立静态图在在线推理中的适用边界。
 
 ### 1. Decode 阶段的 Host 发射瓶颈与双重治理路径
 
@@ -28,16 +29,23 @@ $$
 T_{\text{launch}} \approx (40 \sim 80) \times 20 \times 10\ \mu\text{s} = 8 \sim 16\ \text{ms}.
 $$
 
-与此同时，在 Hopper H100 或 Blackwell B200 上配合 FP8/FP4 量化执行低并发 Decode，GPU 侧完成整层计算的实际耗时往往只有数十微秒，单个细碎小核（如逐元素激活或动态缩放）更是短至 $$2 \sim 5\ \mu\text{s}$$。当平均单核 GPU 执行时间 $$T_{\text{gpu_op}}$$ 低于 Host 发射间隔 $$T_{\text{cpu_op}}$$ 时，GPU 命令队列持续抽干，整个推理步退化为 **CPU Launch-bound**。
+与此同时，在 Hopper H100 或 Blackwell B200 上配合 FP8/FP4 量化执行低并发 Decode，GPU 侧完成单个细碎小核（逐元素激活、动态缩放等）往往仅耗时 $$2 \sim 5\ \mu\text{s}$$，GPU 时间线上由此出现密集的空转气泡。治理这一瓶颈依赖**算子融合（Kernel Fusion）**与 **CUDA Graph（计算图重放）**两条正交且互补的路径：
 
-治理这一瓶颈依赖两条正交且互补的技术路径：
+![多个独立 Kernel、CUDA Graph 与算子融合的执行对比（CPU 侧 vs GPU 侧）]({{ '/assets/static/gpu_profiling/execution_modes_comparison.svg' | relative_url }})
 
-| 治理路径 | 核心作用机理 | 削减目标 | 典型适用范围 |
-| --- | --- | --- | --- |
-| **内核融合（Kernel Fusion）** | 将相邻多个访存密集型小算子合并为单个 Kernel（经由 Inductor 生成 Triton 核或图模式匹配替换手写融合核） | 同时削减 **Kernel 发射总数 $$K$$** 与 **中间激活 HBM 往返流量** | 全阶段（Prefill 与 Decode 均受益），尤其是 Residual/Norm/RoPE/Quant/SwiGLU 等轻量算子链 |
-| **CUDA Graph（图捕获与重放）** | 提前录制整段算子 DAG 与固定设备参数，运行时仅用单次 `cudaGraphLaunch`（约 $$5 \sim 10\ \mu\text{s}$$）交由 GPU 硬件命令处理器连续派发 | 将 $$K$$ 次 CPU Launch 与 Python 派发成本**压缩为常量 $$O(1)$$** | 中小批量 Decode 与可分桶的混合批次；重放本身几乎消除内核间气泡，但不减少单个内核的 HBM 读写量 |
+从 CPU 侧与 GPU 侧分别审视，三者的本质差异如下：
 
-将二者叠加——先用图编译与融合 Pass 把每层 Kernel 数压缩一半并消除冗余 HBM 读写，再用 CUDA Graph 把剩余算子打包为单次硬件提交——是现代推理引擎把 Decode TPOT 压至毫秒级的核心手段。
+| 观察视角 | 对比维度 | 多个独立 Kernel（Eager） | CUDA Graph（重放多核） | 算子融合（合并为 1 核） |
+| --- | --- | --- | --- | --- |
+| **CPU 侧** | 分发与驱动发射次数 | $$N$$ 次独立 Launch，小算子下易成瓶颈 | 整图仅 1 次 `cudaGraphLaunch`（$$O(1)$$） | 仅 1 次 Launch（覆盖 $$N$$ 个算子） |
+| **CPU 侧** | 动态形状与控制流灵活性 | 最高，原生支持动态 Shape 与分支 | 依赖静态拓扑与固定显存地址（通常按桶预录） | 支持动态 Shape，需手写 CUDA/Triton 或编译器生成 |
+| **GPU 侧** | 实际执行的 Kernel 数量 | $$N$$ 个独立 Kernel | 仍为 **$$N$$ 个独立 Kernel** | **1 个**融合后的 Kernel |
+| **GPU 侧** | Kernel 间同步与空隙 | 存在 CPU 发射气泡 + 核间硬件切换 | 消除 CPU 气泡，节点间仍存在 Grid 级硬件栅栏 | 无中间 Grid 级同步，单次 Grid 调度内完成 |
+| **GPU 侧** | 中间张量存放位置 | 写回 Global Memory（经 L2 落 HBM），下核重读 | 仍经 Global Memory（小张量可命中 L2，大张量落 HBM） | 驻留在 SM 内 **Register / Shared Memory** 直接消费 |
+| **GPU 侧** | 对 Roofline 算术强度的影响 | 算术强度低，HBM 流量最大 | 单核访存量与算术强度基本不变 | 显著降低总 HBM 读写量，**抬高有效算术强度** |
+| **GPU 侧** | SM 资源压力（寄存器 / SMEM） | 各 Kernel 独立申请，压力分散 | 与 Eager 相同 | 单核逻辑变重，寄存器或 SMEM 占用上升，需权衡 Occupancy |
+
+生产推理引擎统一采用**叠加协作**范式：**先通过图编译与算子融合**把每层高频相邻的轻量算子合并为更少、更省 HBM 带宽的粗粒度核，**再用 CUDA Graph** 将剩余算子整体打包为单次硬件提交，同步压低显存带宽流量与 CPU 发射气泡。
 
 ### 2. CUDA Graph 的捕获、重放与显存池复用机理
 
@@ -264,18 +272,21 @@ p3: "阶段 3：IR 降级与收尾还原（固定尾部，顺序不可逆）" {
 p0 -> p1 -> p2 -> p3
 ```
 
-下表总结了锁定基线中核心融合 Pass 的匹配模式、目标融合核与触发标志：
+流水线排序遵循清晰的前后依赖逻辑：前置 `NoOpEliminationPass` 先折叠无实际搬运的 `view`/`reshape` 节点，清除模式匹配障碍；跨度更大的宏观融合（例如把 TP `AllReduce` 与后续 `Residual Add + RMSNorm + Quant` 合并的跨界模式匹配，底层通信融合原理详见[分布式通信体系篇]({% link _llm/gpu_cluster_topology_and_comm.md %})）必须优先于局部 `Norm + Quant` 匹配，防止局部合并阻断长链融合；绝对末尾锁定为 `FixFunctionalizationPass`（且此后禁止运行死代码消除 DCE），将纯函数图上的自定义算子安全还原为原地写调用，抹除函数化引入的额外拷贝。
+
+<details markdown="1">
+<summary>源码核对：vLLM V1 `PostGradPassManager` 核心融合 Pass 清单</summary>
 
 | 融合 Pass 类名（`vllm/compilation/passes/fusion/`） | 匹配源子图模式 | 替换目标融合算子与特性 | 启用标志与主要收益 |
 | --- | --- | --- | --- |
-| **`AllReduceFusionPass`** | TP `AllReduce` +（可选 `Residual Add`）+ `RMSNorm`/`GemmaRMSNorm` +（可选 `Static FP8`/`NVFP4`） | FlashInfer `flashinfer_trtllm_fused_allreduce_norm`（1-shot/2-shot + PDL，按 SM90/100/103 尺寸阈值生效） | `fuse_allreduce_rms`（O2/O3 默认）；省去通信与归一化间 2–3 次 HBM 往返与多核 Launch |
-| **`RMSNormQuantFusionPass`** | `rms_norm` / `fused_add_rms_norm` + `Static/Dynamic/Group FP8` 或 `NVFP4` 量化 | 融合 Norm+Quant 内核（支持 64/128 块缩放、UE8M0/TMA 排布及 `flashinfer_fused_add_rms_norm_nvfp4_quant`） | `fuse_norm_quant`（O1+ 默认）；彻底消除 BF16 归一化中间激活落盘 |
+| **`AllReduceFusionPass`** | TP `AllReduce` +（可选 `Residual Add`）+ `RMSNorm`/`GemmaRMSNorm` +（可选 `Static FP8`/`NVFP4`） | FlashInfer `flashinfer_trtllm_fused_allreduce_norm`（按 SM90/100 尺寸阈值生效） | `fuse_allreduce_rms`（O2/O3 默认）；省去通信与归一化间 2–3 次 HBM 往返与多核 Launch |
+| **`RMSNormQuantFusionPass`** | `rms_norm` / `fused_add_rms_norm` + `Static/Dynamic/Group FP8` 或 `NVFP4` 量化 | 融合 Norm+Quant 内核（支持 64/128 块缩放、UE8M0/TMA 排布及 NVFP4 量化） | `fuse_norm_quant`（O1+ 默认）；消除 BF16 归一化中间激活落盘 |
 | **`ActivationQuantFusionPass`** | `silu_and_mul` + `Static FP8` / `NVFP4` / `Group FP8 (64/128)` | `silu_and_mul_quant` / `silu_and_mul_nvfp4_quant` / `silu_and_mul_per_block_quant` | `fuse_act_quant`（O1+ 默认）；直接对接 MoE/MLP 第二级低精度 GEMM |
 | **`QKNormRoPEFusionPass`** | `Split` 拆分 QKV + `Q/K RMSNorm` + `RoPE`（前置 `SplitCoalescingPass`） | `torch.ops._C.fused_qk_norm_rope`（支持 head dim 64/128/256） | `enable_qk_norm_rope_fusion`；单核完成 Q/K 归一化与位置旋转 |
-| **`MLARoPEKVCacheCatFusionPass`** | MLA 位置旋转 `RoPE` + `unified_mla_kv_cache_update` | `vllm::fused_rope_unified_mla_kv_cache_update`（`concat_and_cache_mla_rope_fused`） | `fuse_rope_kvcache_cat_mla`（O2/O3 默认）；合并 RoPE 写回与压缩 KV 入池 |
+| **`MLARoPEKVCacheCatFusionPass`** | MLA 位置旋转 `RoPE` + `unified_mla_kv_cache_update` | `vllm::fused_rope_unified_mla_kv_cache_update` | `fuse_rope_kvcache_cat_mla`（O2/O3 默认）；合并 RoPE 写回与压缩 KV 入池 |
 | **`AttnQuantFusionPass` / `MLAAttnQuantFusionPass`** | Attention 输出 + `FP8`/`NVFP4` 量化（配合无切分 `FULL` 或 Inductor 分区） | 注意力核 Epilogue 直接量化写回 | `fuse_attn_quant`（O2/O3 量化模型默认）；消除注意力后 BF16 激活落盘 |
 
-流水线排序背后蕴含清晰的工程逻辑：例如 `NoOpEliminationPass` 必须排在最前面，因为模型代码里常存在无实际搬运的 `view`/`reshape` 节点，若不先折叠，模式匹配器便无法看到相邻的 `RMSNorm` 与 `Quant`；同理 `AllReduceFusionPass` 必须先于 `RMSNormQuantFusionPass` 执行，否则局部 Norm+Quant 先行合并后会阻断更长链路的 `AllReduce + Add + RMSNorm + Quant` 整体融合；而 `FixFunctionalizationPass` 必须锁定为最后一步且之后禁止运行死代码消除（DCE），防止误删带有原地写副作用的节点。
+</details>
 
 ### 3. 融合边界与微架构负优化陷阱
 
@@ -293,31 +304,23 @@ p0 -> p1 -> p2 -> p3
 
 ### 1. Single-Pass 错移 mHC 融合与副流系数重叠
 
-回顾第 4 章，mHC 维护四路并行残差流（`hc_mult = 4`，单 Token 残差状态达 $$4 \times 5120 \times 2\ \text{B} = 40\ \text{KB}$$，是标准残差的 4 倍）。如果在每个子层前后分别读取四路残差做系数预测、再读一次做收缩与归一化、子层结束后再读一次写回混合，仅残差维护本身就会制造灾难性的 HBM 带宽压力与大量小核启动。
+回顾[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm/deepseek_v41_flash.md %})，mHC 维护四路并行残差流（`hc_mult = 4`，单 Token 残差状态体积为标准残差的 4 倍）。如果在每个子层前后分别读取四路残差做系数预测、收缩归一化与写回混合，仅残差维护就会制造高昂的 HBM 往返流量与大量小核启动。
 
-DeepSeek-V4.1-Flash 在模型定义阶段即采用了**错移解耦（Staggered / Single-Pass mHC）**：每个子层读入使用的是**上一子层提前算好的读入系数**，因此本层写回四路残差、预测下一子层系数以及为下一子层做四路收缩和归一化得以在同一次残差遍历中完成。在 vLLM V1（`vllm/models/deepseek_v41/nvidia/ops/mhc.py`）中，这一算法特性通过三层后端转化为极致内核融合：
-
-1. **DeepGEMM 单遍 `mega_mhc`（`mega_mhc.py`）**：针对 SM100 族大批量吞吐路径，单个 `mega_mhc` 内核一次性完成“上一子层四路写回混合 + 下一子层 Sinkhorn 双随机系数计算 + 四路收缩 + BF16 RMSNorm”，把四路残差的 HBM 往返压缩至单遍。
-2. **CuTe DSL Lamport `AllReduceMHC`（`cute_dsl/all_reduce_mhc.py`）**：面向 TP 低延迟边界，利用 NVLink Multicast 三代 Lamport 邮箱与 PDL（Programmatic Dependent Launch）硬件链式启动——发布核（在 MoE 末尾可直接融合路由 Top-K 加权归约与共享专家相加，在极小批量 1–8 行下 `wo_b` 的 `publishing_gemm.py` 甚至直接写进 Lamport 邮箱）把各卡贡献广播落箱；紧随的消费者核自旋收齐后，在**同一个核内完成跨卡归约、mHC `post` 混合、`pre` 收缩、RMSNorm，并可选直接写出供下一层注意力消费的 MXFP8 + UE8M0 `128×4` Swizzled 激活**，把原本 5–6 个串行内核与跨卡通信压成无缝接力。
-3. **`mhc_pre_delayed_overlap()` 副流重叠**：在低并发 Decode 场景（常规路径阈值 `MHC_OVERLAP_MAX_TOKENS = 16`，`specialized_decode` 扩展至 48 行），直接把下一子层的系数预测（`tf32_hc_prenorm_gemm` + 统计核）卸载到独立 `mhc_stream` 与主计算流并发执行，彻底隐藏系数组装延迟。
+模型在算法定义阶段即采用**错移解耦（Staggered / Single-Pass mHC）**：每个子层读入的是**上一子层提前算好的读入系数**，因此本层写回四路残差、预测下一子层双随机系数以及为下一子层做四路收缩与 RMSNorm 得以在同一次残差遍历中合为单遍融合核（如 SM100 吞吐路径的 `mega_mhc`）；在低并发 Decode 下，还可以把下一子层的系数预测卸载到独立副流 `mhc_stream` 与主计算流并行重叠，彻底隐藏系数组装延迟（涉及 TP 跨卡归约融合的四路残差路径将在[分布式通信体系篇]({% link _llm/gpu_cluster_topology_and_comm.md %})结合对称内存原语说明）。
 
 ### 2. Engram 条件记忆的 CPU 卸载、异步预取与可中断图协同
 
-DeepSeek-V4.1-Flash 在第 1、14 层挂载了 `Engram` N-gram 条件记忆表（每层约 3.84 亿行，8 头 × 256 维），整表体积远超单卡显存，生产部署通常开启 `cpu_offload=True` 将表常驻主机内存（多 DP 副本间通过 `DPSharedEngramStorage` 搭配透明大页 THP 共享同一份物理主机内存）。
+DeepSeek-V4.1-Flash 在第 1、14 层挂载了体积庞大的 `Engram` N-gram 条件记忆表，生产部署通常将其卸载至主机内存（多 DP 副本共享同一物理主机内存）。为避免 PCIe 查表卡死 GPU 流水线且不违背静态 CUDA Graph 禁用 Host 动态调度的约束，引擎采取了三步协同策略：
 
-如果等到进入第 1 层或第 14 层时再同步查表拷贝，PCIe 跨总线延迟将直接卡死 GPU 流水线；而若尝试把 CPU 端查表逻辑直接塞进静态 CUDA Graph，又会违背图捕获禁用主机侧动态调度的铁律。vLLM（`vllm/models/deepseek_v41/common/engram.py`）给出了漂亮的软硬协同解法：
-
-- **前置集中哈希与串行预取流**：在进入第 0 层前，借助 `NgramHashState`（连同 V2 Runner 的跨块前驱 `lookback_token_ids`）一次性算出第 1、14 层全部 N-gram 哈希 ID；随后在独立的 `_prefetch_stream` 上提前发起主机内存查表并写入持久 `staged_rows` 缓冲（1 层与 14 层共用同一条预取流串行执行，避免两个大查表同时抢占主解码器的 SM 与 PCIe 带宽），各自绑定 `_prefetch_done` CUDA Event 供对应层精准等待。
-- **借 `@eager_break_during_capture` 穿透分段图**：`_start_prefetch` 与 `_finish_prefetch` 均标记为 `@eager_break_during_capture`。在 Breakable Piecewise CUDA Graph 捕获与重放期间，主图遇到它们时短暂切出至 Eager 段触发或等待异步预取，随后立刻无缝切回下一段图重放；更妙的是，由于落在 Eager 段内，每次重放都能依据当前真实 Token 数动态决策执行策略（例如在 SM100/GB200 上，`>= 4096` Token 自动切换内联查表，`>= 36864` Token 对主机行号排序以大幅提升 CPU L3/内存缓存命中率）。
-- **小批量解码 `wkv` 副流前移**：在低延迟路径（`specialized_decode/engram/prefetch.py`，`<= 16` 行）中，甚至不等主计算流走到 Engram 层，查表一结束便在副流上提前跑完整条 TP `AllGather + MXFP8 wkv` 投影链，主计算流只需在 `_fused_engram_post_wkv_kernel` 门控融合前等待一次事件。
+- **前置集中哈希与串行预取流**：在进入第 0 层前一次性算出第 1、14 层全部 N-gram 哈希 ID，随即在独立预取流上提前发起主机查表并写入持久缓冲（两层共用一条预取流串行推进，避免抢占主解码器的 SM 与 PCIe 带宽），各绑定 CUDA Event 供对应层精准等待。
+- **借 `@eager_break_during_capture` 穿透分段图**：触发与等待预取的两个钩子标记为运行时图中断点。主图遇到它们时短暂切出至 Eager 段触发或等待异步预取，随即无缝切回下一段图重放；而且由于落在 Eager 段内，每次重放仍可按当前真实 Token 数动态切换查表策略（如超大批量先对主机行号排序以提高 CPU 缓存命中率）。
+- **低延迟副流前移**：在小批量 Decode 下，查表结束后直接在副流提前执行投影链路，主计算流只需在门控融合前等待一次事件。
 
 ### 3. CED 有界重放（Bounded Replay）与嵌套专用 Replay CUDA Graph
 
-在 DeepSeek-V4.1-Flash 的 CED（因果编码器–解码器）结构中，所有全局压缩 KV 的来源层为 `kv_source_layer_ids = [2, 8, 14, 20]`——**跨过第 20 层（`cut = 20`）之后，第 21–39 层不再产生任何全局 KV，仅维护长度为 128 的局部滑动窗口（`sliding_window = 128`）**。
+在 DeepSeek-V4.1-Flash 的 CED（因果编码器–解码器）结构中，所有全局压缩 KV 均在第 20 层（`cut = 20`）及以前产生，第 21–39 层仅维护长度为 128 的局部滑动窗口。因此对于长度达数千的 Chunked Prefill 批次，第 20 层写完本批全局 KV 之后，后半段 20 层仅需为每条请求保留**末尾至多 128 个 Token**（即 **CED Bounded Replay 有界重放**），其余前序 Token 的后半段计算可全部裁剪省去。
 
-这一结构蕴含着巨大的 Prefill 算力红利：对一个长度 4,096 的 Chunked Prefill 批次，第 0–20 层必须处理全部 4,096 个 Token 以构建完整全局压缩记忆；但在第 20 层写完本批全局 KV（`write_batch_kv`）之后，第 20 层剩余部分及第 21–39 层仅需为每条请求保留**末尾至多 128 个 Token**（即 **CED Bounded Replay 有界重放**，除非请求显式要求 `prompt_logprobs` 或导出路由专家统计），其余前序 Token 在后半段 20 层中的计算可被完全裁剪省去！
-
-然而，**在同一趟前向中途把批量从 4,096 动态裁成 128，会直接撕毁固定形状 CUDA Graph 的前提**。vLLM（`decoder_replay_layers.py` + `nvidia/decoder_replay_cudagraph.py`）通过**“主图中断 + 嵌套专用 Replay CUDA Graph”**彻底打通了这一矛盾：
+然而，在同一趟前向中途把批量从 4,096 动态裁成 128，会破坏固定形状 CUDA Graph 的前提。vLLM 通过**“主图中断 + 嵌套专用 Replay CUDA Graph”**化解了这一矛盾：
 
 ```d2
 direction: right
@@ -343,8 +346,16 @@ brk: "Layer 20 图中断与嵌套重放\n(@eager_break_during_capture，N ≥ 76
 stage1.l20kv -> brk.trim: "切出至 Eager 段" {class: edge-label}
 ```
 
-- **裁剪阈值守卫**：当进入 `FULL` 解码图或小批量 `PIECEWISE` 图（`num_tokens < decoder_replay_trim_threshold`，默认 `768`）时，裁剪节省的算力不足以抵消图切换与 Gather 开销，20–39 层直接随主图整批运行。
-- **双图嵌套与显存池共享**：当 `num_tokens >= 768` 且启用 `cudagraph_decoder_replay=True` 搭配 Breakable CUDA Graph 时，主图在 `write_batch_kv` 后经 `_run_in_graph_break` 暂退，收集保留行装入 `DecoderReplayCudaGraphManager.input_buffers`，按向上对齐的 128 倍数桶（默认步长 128，超过 `16 × 128` 后步长放粗）重放一套**专属于第 20–39 层的嵌套 Breakable CUDA Graph**，最后将结果交还主图静态缓冲。该嵌套 Replay 图直接复用主模型图的共享显存池，几乎不额外侵占 KV Cache 空间。
+当批量小于裁剪阈值（默认 `768`）或走 `FULL` 解码图时，后半段随主图整批运行以省去图切换开销；当达到裁剪阈值且启用 Breakable 图时，主图在第 20 层写完全局 KV 后短暂切出，收集保留行装入专用 Replay 静态缓冲，按 128 倍数桶重放一套**专属于第 20–39 层的嵌套 Breakable CUDA Graph**（共享主图显存池，不额外挤压 KV Cache），再把结果交还主图静态缓冲收尾。
+
+<details markdown="1">
+<summary>源码核对：DeepSeek-V4.1-Flash 在 vLLM V1 中的特化文件与运行时阈值</summary>
+
+- **Single-Pass mHC 与副流重叠**：`vllm/models/deepseek_v41/nvidia/ops/mhc.py`、`mega_mhc.py`（SM100 吞吐融合核）、`cute_dsl/all_reduce_mhc.py`（结合 NVLink Multicast Lamport 邮箱的低延迟跨卡归约融合核）；`mhc_pre_delayed_overlap()` 在常规路径下阈值 `MHC_OVERLAP_MAX_TOKENS = 16`（`specialized_decode` 扩展至 48 行），将 `tf32_hc_prenorm_gemm` + 统计核卸载到 `mhc_stream`。
+- **Engram 卸载与预取**：`vllm/models/deepseek_v41/common/engram.py`（`DPSharedEngramStorage` THP 共享主机内存、`NgramHashState` 跨块 `lookback_token_ids`、`_start_prefetch` / `_finish_prefetch` 挂载 `@eager_break_during_capture`；SM100/GB200 上 `>= 4096` Token 切换内联查表、`>= 36864` Token 对主机行号排序）；小批量副流前移见 `nvidia/specialized_decode/engram/prefetch.py`（`<= 16` 行）。
+- **CED 嵌套 Replay 图**：`decoder_replay_layers.py` + `nvidia/decoder_replay_cudagraph.py`（`DecoderReplayCudaGraphManager`，`decoder_replay_trim_threshold = 768`，步长 128 分桶，超过 `16 × 128` 后步长放粗；开启 `prompt_logprobs` 或导出路由统计时自动跳过裁剪）。
+
+</details>
 
 ---
 
@@ -356,9 +367,18 @@ stage1.l20kv -> brk.trim: "切出至 Eager 段" {class: edge-label}
 
 对一个 40–80 层、开启 `compile_sizes` 与多区间 `compile_ranges` 的大模型，若每次容器重启都从零执行 Dynamo 追踪与 Inductor Triton 代码生成（甚至开启 `max_autotune` 基准测速），冷启动耗时可达数分钟，严重拖慢弹性扩缩容（Autoscaling）与故障恢复。vLLM V1 通过三层机制将温启动编译耗时压至数秒级：
 
-1. **编译期同构层内存去重（`CompilerManager`）**：Transformer 的绝大多数解码器层结构完全同构，仅权重地址不同。`CompilerManager` 在调用 Inductor 前开启 `autograd_cache_normalize_inputs=True` 对输入元数据做归一化，并借拦截机制（`StopCompiling`）在编译第 1 个标准层后直接把内存中的已编译产物复用给其余几十个同构层，单这一项即可将冷编译时间削减一个数量级。
-2. **四因子内容寻址与两级 SHA-256 持久化缓存（`StandaloneCompiledArtifacts`）**：`VllmBackend` 综合环境哈希（PyTorch/Triton/CUDA 版本与环境变量）、配置哈希（模型与编译参数）、源码哈希（追踪期通过挂钩 `InliningInstructionTranslator.inline_call_` 自动记录的 `traced_files`）以及编译器哈希构造 4 因子目录键 `{VLLM_CACHE_ROOT}/torch_compile_cache/{hash[:10]}/rank_{rank}_{dp_rank}/`。底层 `StandaloneCompiledArtifacts` 对所有子图产物执行两级 SHA-256 去重存储（同构层磁盘只落盘一份字节码）；在启用 `VLLM_USE_STANDALONE_COMPILE=1` 与 `VLLM_USE_MEGA_AOT_ARTIFACT=1`（或实验性 `VLLM_USE_AOT_COMPILE=1`）时，温启动通过 `ThreadPoolExecutor` 并行反序列化加载（ROCm 平台串行加载以规避 `hipModuleLoad` 动态链接锁竞争），绕过全部图追踪与代码生成直接重建可执行对象。
+1. **编译期同构层内存去重**：Transformer 绝大多数解码器层结构完全同构，仅权重地址不同。编译器归一化输入元数据后，编译完第 1 个标准层即可把内存中的已编译产物直接复用给其余数十个同构层，单此一项即可将冷编译时间削减一个数量级。
+2. **内容寻址与两级去重持久化缓存**：综合环境、配置、被追踪源码与编译器版本构造内容寻址目录键，并将所有子图产物按 SHA-256 去重落盘（同构层磁盘仅存一份字节码）。温启动时并行反序列化加载，绕过全部图追踪与 Triton 代码生成直接重建可执行对象。
 3. **特化尺寸克制原则**：切忌把几十个 `cudagraph_capture_sizes` 全部无脑塞进 `compile_sizes` 并开启 `max_autotune`。实践中仅对核心低延迟解码档位保留单点特化，其余批量区间交给通用符号 `compile_ranges`，即可在 98%+ 性能与极短冷启动间取得平衡。
+
+<details markdown="1">
+<summary>源码核对：vLLM V1 编译缓存目录结构与 AOT 加载环境变量</summary>
+
+- **同构层复用**：`CompilerManager` 开启 `autograd_cache_normalize_inputs=True` 并借 `StopCompiling` 拦截重复编译。
+- **四因子缓存键**：`VllmBackend` 综合环境哈希（PyTorch/Triton/CUDA 与环境变量）、配置哈希、追踪源码哈希（通过挂钩 `InliningInstructionTranslator.inline_call_` 自动收集 `traced_files`）与编译器哈希生成 `{VLLM_CACHE_ROOT}/torch_compile_cache/{hash[:10]}/rank_{rank}_{dp_rank}/`。
+- **并行加载与开关**：底层 `StandaloneCompiledArtifacts` 执行两级 SHA-256 去重存储；配合 `VLLM_USE_STANDALONE_COMPILE=1` 与 `VLLM_USE_MEGA_AOT_ARTIFACT=1`（或实验性 `VLLM_USE_AOT_COMPILE=1`），温启动经 `ThreadPoolExecutor` 并行反序列化（ROCm 平台串行加载以规避 `hipModuleLoad` 锁竞争）。
+
+</details>
 
 ### 2. CUDA Graph 显存账本与生产配置选型指南
 
@@ -386,10 +406,11 @@ stage1.l20kv -> brk.trim: "切出至 Eager 段" {class: edge-label}
 
 ### 章节前后衔接
 
-- **承接前序章节**：本章在编译与整图执行层面闭环了[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm/deepseek_v41_flash.md %})（Single-Pass mHC、Engram 与 CED 架构机理）、[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})（图捕获预热与静态资产）、[模型执行器篇]({% link _llm/vllm_v1_worker_model_runner.md %})（`GPUModelRunner` 单步派发与图匹配）、[低精度量化篇]({% link _llm/low_precision_quantization.md %})（动态量化与上游算子融合）以及[核心 GPU 算子篇]({% link _llm/llm_gpu_kernels.md %})（重算子内核与通信融合）。
+- **承接前序章节**：本章在整图编译与执行编排层闭环了[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})（异步流与 Launch Overhead）、[低精度量化篇]({% link _llm/low_precision_quantization.md %})（动态量化融合开销）、[核心 GPU 算子篇]({% link _llm/llm_gpu_kernels.md %})（自定义重算子接入），以及第二部分启动捕获、ModelRunner 派发与 DeepSeek-V4.1-Flash 的软硬协同架构。
 - **衔接后续章节**：
-  - [性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})提供了用 `nsys`（含 CUDA Graph 节点展开 `--cuda-graph-trace=node`）量化观测 CPU Launch 气泡、内核融合前后 HBM 读流量变化与副流重叠效果的实操工具链；
-  - {% include book_ref.html id="tuning_cases" %}将把前四章的通信、量化、核心算子与图编译/CUDA Graph 串联起来，通过中低并发 Decode、长上下文 Prefill 与多卡 MoE 实战案例演示完整调优闭环；
+  - [分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})在多卡与集群维度展开 RDMA、NCCL、单边通信，以及将通信与本章融合算子、CUDA Graph 深度结合的核内融合与双微批重叠实现；
+  - [NVIDIA GPU 推理性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})提供了用 `nsys`（含 CUDA Graph 节点展开 `--cuda-graph-trace=node`）量化观测 CPU Launch 气泡、内核融合前后 HBM 流量变化与副流重叠效果的实操工具链；
+  - {% include book_ref.html id="tuning_cases" %}将把前序硬件模型、量化、核心算子、图编译与通信重叠串联为中低并发 Decode、长上下文 Prefill 与多卡 MoE 的端到端实战调优闭环；
   - 第四部分{% include book_ref.html id="distributed_training" %}还将对比推理静态图与训练期 `torch.compile`（含反向传播、Activation Checkpointing 与梯度同步融合）的异同。
 
 ---

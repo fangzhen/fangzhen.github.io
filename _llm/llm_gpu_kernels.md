@@ -3,6 +3,7 @@ layout: post
 title: LLM 推理核心 GPU 算子原理与优化
 tags: llm gpu kernel flashattention pagedattention mla moe gemm
 date: 2026-12-08
+update: 2026-12-09
 featured: false
 invisible: true
 ---
@@ -10,9 +11,9 @@ invisible: true
 * TOC
 {:toc}
 
-前两章分别确立了[GPU 集群硬件拓扑与底层通信体系]({% link _llm/gpu_cluster_topology_and_comm.md %})和[低精度数值格式与量化推理]({% link _llm/low_precision_quantization.md %})两条底座主线；[性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})则建立了单卡 SM 微架构模型与 `nsys`/`ncu` 观测闭环。然而，即便硬件标称提供数千 TFLOPS 的低精度算力与数 TB/s 的 HBM 带宽，推理系统能否真正触及硬件 Roofline 上界，取决于核心 GPU 算子（Kernel）能否把算法结构精准映射到芯片的存储层次与异步执行流水线上。
+[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})确立了单卡 SM 微架构、片上存储层次与 Roofline 边界，[低精度数值格式与量化推理工程]({% link _llm/low_precision_quantization.md %})则从数值编码与块缩放角度压缩了访存字节并抬高了算力屋顶。然而，硬件标称的数千 TFLOPS 低精度算力与数 TB/s HBM 带宽不会自动兑现，推理系统能否真正逼近 Roofline 上界，取决于核心 GPU 算子（Kernel）能否把算法结构精准映射到芯片的存储层次与异步执行流水线上。
 
-大语言模型推理的主干耗时高度集中在四类重算子：**稠密/低精度线性投影（GEMM）**、**多形态注意力（FlashAttention、PagedAttention、MLA 与稀疏注意力）**、**稀疏混合专家（Fused MoE）**，以及打破层内同步栅栏的**计算–通信融合与重叠内核**。本章以 **NVIDIA Hopper（SM90）** 为核心微架构参照，向上溯源至 **Ampere（SM80）** 的异步演进起点，向下延伸至 **Blackwell（SM100）** 的新一代张量内存（TMEM）与微缩放原生指令，沿**“片上分块与低精度 GEMM 底座 → 标准 FlashAttention 演进 → 推理服务化 Paged/Split-KV 注意力 → MLA 与 DeepSeek-V4.1-Flash 稀疏注意力内核 → Fused MoE 分组计算 → 计算–通信核内融合与 vLLM V1 后端映射”**展开剖析。
+大语言模型推理的单卡核心耗时高度集中在三类重算子：**稠密/低精度线性投影（GEMM）**、**多形态注意力（FlashAttention、PagedAttention、MLA 与稀疏注意力）**，以及**稀疏混合专家（Fused MoE）**。本章以 **NVIDIA Hopper（SM90）** 为核心微架构参照，向上溯源至 **Ampere（SM80）** 的异步演进起点，向下延伸至 **Blackwell（SM100）** 的新一代张量内存（TMEM）与微缩放原生指令，沿**“片上分块与低精度 GEMM 底座 → 标准 FlashAttention 演进 → 推理服务化 Paged/Split-KV 注意力 → MLA 与 DeepSeek-V4.1-Flash 稀疏注意力内核 → Fused MoE 分组计算”**展开剖析（多卡维度的计算–通信核内融合与重叠将在[分布式通信体系篇]({% link _llm/gpu_cluster_topology_and_comm.md %})统一展开）。
 
 ---
 
@@ -32,7 +33,7 @@ $$
 
 该公式直接决定了分块尺寸的优化方向——**增大 $$T_M$$ 与 $$T_N$$ 即可线性拉高数据复用率**：
 
-- 以 H100 SXM 运行 FP8 GEMM（$$s_X = s_W = 1\ \text{B}$$）为例，取 $$T_M = 128, T_N = 128$$ 时，单 Tile 算术强度 $$I_{\text{tile}} = 128\ \text{FLOP/B}$$；而 H100 FP8 算力（$$1{,}979\ \text{TFLOPS}$$）与 HBM3 带宽（$$3.35\ \text{TB/s}$$）构成的屋脊拐点高达 $$591\ \text{FLOP/B}$$。因此单靠 Shared Memory 分块仍不足以抹平 HBM 带宽墙，还必须配合 **L2 Cache 局部性调度（CTA Swizzling / Rasterization）** 与 Hopper 引入的 **Thread Block Cluster 多播（TMA Multicast）**，让相邻 SM 复用同一份 L2 中的 $$X$$ 或 $$W$$ 分块，把跨 SM 的有效算术强度推过拐点。
+- 以 H100 SXM 运行 FP8 GEMM（$$s_X = s_W = 1\ \text{B}$$）为例，取 $$T_M = 128, T_N = 128$$ 时，单 Tile 算术强度 $$I_{\text{tile}} = 128\ \text{FLOP/B}$$，仍低于前文硬件模型确立的 H100 FP8 Roofline 拐点（约 $$590\ \text{FLOP/B}$$）。因此单靠 Shared Memory 分块仍不足以抹平 HBM 带宽墙，还必须配合 **L2 Cache 局部性调度（CTA Swizzling / Rasterization）** 与 Hopper 引入的 **Thread Block Cluster 多播（TMA Multicast）**，让相邻 SM 复用同一份 L2 中的 $$X$$ 或 $$W$$ 分块，把跨 SM 的有效算术强度推过拐点。
 - 在 Decode 阶段，当有效批量 $$M$$ 远小于 $$T_M$$（如 $$M = 1 \sim 16$$）时，权重分块仅被 $$M$$ 行激活复用（$$s_X / T_N \ll s_W / M$$），公式简化为 $$I_{\text{tile}} \approx 2M / s_W$$，算子必然受限于权重读取带宽。这也是低比特权重量化（FP8/FP4/INT4 直接减半或缩减 $$s_W$$ 至四分之一）在 Decode 期收益近乎线性的根本原因。
 
 分块尺寸的上界受限于单 SM 的两项硬性物理预算：
@@ -64,7 +65,7 @@ $$
 
 ### 3. 三代微架构的异步流水演进：Ampere → Hopper → Blackwell
 
-高算力 Tensor Core 要求数据像传送带一样源源不断地送入计算单元，避免等待 HBM 访存而停顿（即 `ncu` 中的 `Stall Long Scoreboard`）。近三代 NVIDIA 数据中心 GPU 的算子编程范式围绕**“搬运与计算解耦”**以及**“累加器与通用寄存器解耦”**经历了三次跃迁：
+高算力 Tensor Core 要求数据像传送带一样源源不断地送入计算单元，避免因等待 HBM 访存返回而停顿。近三代 NVIDIA 数据中心 GPU 的算子编程范式围绕**“搬运与计算解耦”**以及**“累加器与通用寄存器解耦”**经历了三次跃迁：
 
 ```d2
 direction: right
@@ -334,7 +335,7 @@ $$
 这一简洁公式揭示了现代 Decode Attention 内核的三重优化杠杆：
 
 1. **GQA 组打包进 Tensor Core（Group Packing）**：标准 MHA 下 $$g = 1, q_{\text{len}} = 1$$，FP16（$$b_{\text{kv}} = 2$$）的算术强度仅为 $$1\ \text{FLOP/B}$$，早期 PagedAttention 只能使用标量 CUDA Core（SIMT 内积）执行。现代模型普遍采用 GQA（如 $$g = 8$$），内核将同一 KV 组内的 $$g$$ 个 Query 头（连同投机解码的 $$q_{\text{len}}$$ 个位置）沿 `M` 维打包为 $$M = g \cdot q_{\text{len}}$$ 的查询矩阵，**从 HBM 读入一份 $$K, V$$ 后供整组 Query 复用**，算术强度直接放大 $$g \cdot q_{\text{len}}$$ 倍，且 `M` 维达到 8–16 以上后即可直接调用 Tensor Core 指令（这也是 FlashInfer `use_tensor_cores` 与 `XQA` 内核大幅领先标量 PagedAttention 的原因）。
-2. **KV Cache 低比特压缩**：将 KV 从 BF16 压缩至 FP8（$$b_{\text{kv}} = 1$$）或 NVFP4（$$b_{\text{kv}} \approx 0.56$$），直接将带宽瓶颈减半乃至压低至近四分之一；如第 16 章所述，在 FlashInfer `trtllm-gen` 等内核中支持寄存器原地反量化甚至原生 FP8 Tensor Core 计算。
+2. **KV Cache 低比特压缩**：将 KV 从 BF16 压缩至 FP8（$$b_{\text{kv}} = 1$$）或 NVFP4（$$b_{\text{kv}} \approx 0.56$$），直接将带宽瓶颈减半乃至压低至近四分之一；如[低精度量化篇]({% link _llm/low_precision_quantization.md %})所述，在 FlashInfer `trtllm-gen` 等内核中支持寄存器原地反量化甚至原生 FP8 Tensor Core 计算。
 3. **掩码化草稿验证（Tree / Block Speculative Decoding）**：在 DSpark 等多 Token 投机解码下，$$q_{\text{len}} = 5 \sim 8$$ 与 $$g = 8$$ 叠加使 $$M = 40 \sim 64$$，配合紧凑位掩码（如 FlashInfer `XQA` 的 uint16 打包草稿掩码）一次读入历史 KV 同时完成全部候选 Token 的验证，几乎不增加额外 KV 访存延迟。
 
 ### 3. Split-KV（FlashDecoding）：打破长上下文低并发的 SM 闲置
@@ -450,7 +451,12 @@ $$
 1. **$$K/V$$ 同源零冗余片上复用**：压缩缓存中每个 Token 的存储即 $$[c_j^{KV} \;\|\; k_j^R] \in \mathbb{R}^{576}$$，其中前 512 维既是 $$K$$ 的内容部分、又是完整的 $$V$$。内核只需发起**一次** TMA 加载将 `[B_c, 576]` 载入 Shared Memory：$$QK^\top$$ 消费全部 576 列，$$PV$$ 直接复用同一片上缓冲的前 512 列，**HBM 读流量与 Shared Memory 占用双双砍半**。
 2. **输出维切分（Split-D）与 Warp Group 分工**：面对 512 维宽输出累加器，FlashMLA 将 $$V$$ 的 512 维拆分为两段 256 维子块（由两个 Consumer Warp Group 分别负责前 256 维与后 256 维的 `wgmma` 与重缩放，或分两轮迭代完成），完美适配 Hopper 255 寄存器上限；在 Blackwell SM100 上，CUTLASS MLA 进一步将 512 维累加器装入 256 KB TMEM 并采用 `block_size = 128` 搭配 2-CTA 协同，大幅提升吞吐。
 3. **持久化负载均衡调度（`get_mla_metadata`）**：针对批次内长短不一的请求，预先在轻量化元数据处理中按总 KV 页块数均分任务，生成精确到每个 SM 的静态工作队列 `tile_scheduler_metadata`（形状 `(num_sms, 8)`）与 `num_splits`。同一条长请求可跨多个 SM 并行切分，多个短请求可打包进同一个 SM 串行消化，彻底消除尾部 SM 空转。
-4. **面向硬件对齐的混合精度紧凑 KV 打包**：vLLM V1 的 `flashmla_sparse.py` 清晰展示了三代 DeepSeek 压缩 KV 的字节级协同演进：
+4. **面向硬件对齐的混合精度紧凑 KV 打包**：围绕 Hopper/Blackwell 的 TMA 步长对齐、RoPE 旋转精度保护与微缩放排布，DeepSeek 压缩 KV 从 V3.2 的 `656 B/tok` 一路演进到 V4.1 MXFP8 的 `528 B/tok` 与 `nvfp4_ds_mla` 的 `352 B/tok`。
+
+<details markdown="1">
+<summary>源码核对：vLLM V1 中四代 DeepSeek 压缩 KV 的字节级打包布局</summary>
+
+在 `vllm/v1/attention/backends/mla/flashmla_sparse.py` 中，四类紧凑 KV 格式的字节构成如下：
 
 | KV 打包格式（锁定基线核验） | 单 Token 字节数 | 内部字节构成与缩放粒度 | 硬件对齐与设计动机 |
 | --- | --- | --- | --- |
@@ -458,6 +464,8 @@ $$
 | **DeepSeek-V4 `fp8_ds_mla`** | **584 B** | 448 B FP8 NoPE + 128 B BF16 RoPE + 8 B（7×UE8M0 scale，1/64 + 1 B pad） | 页内数据与缩放分离排布，对齐 576 B TMA 搬运步长 |
 | **DeepSeek-V4.1 MXFP8（SM100）** | **528 B** | 512 B 全量 FP8（448 NoPE + 64 RoPE）+ 16 B（16×UE8M0 scale，1/32） | 借助 1×32 细粒度微缩放把 RoPE 维一并压入 FP8，Token 级交错紧凑排布 |
 | **`nvfp4_ds_mla`（SM100）** | **352 B** | 256 B 打包 E2M1 NoPE + 64 B FP8 RoPE + 32 B 重排 E4M3 scale（1/16） | 极致压缩长上下文显存占用，缩放张量预做 8×4→4×8 转置适配硬件 |
+
+</details>
 
 ### 3. DeepSeek-V4.1-Flash 的 CSA2 两级稀疏注意力内核
 
@@ -506,8 +514,8 @@ gather -> mega.m2: "统一读取矩阵 M_t\n(N_t ≤ 640)" {class: edge-label}
    - **Level-2 稀疏精筛（第 24、28、32、36 层）**：调用 DeepGEMM 专用稀疏索引核（`sparse_mqa_logits_prefill_chunk` / `sparse_mqa_logits_paged_decode`）配合 `_deepselect_C` 选择核，**严格限制打分范围在 2,048 个候选块之内**并挑出 Top-512 条目。这使得后续索引层的计算量与上下文长度 $$L$$ 彻底解耦，收敛为常量级复杂度。
 2. **离散 Top-K 索引下的紧凑片上收集**：
    全局选中的 512 条压缩条目在 Paged KV 显存池中分布完全随机，无法像稠密 FlashAttention 那样整页连续读取。稀疏 FlashMLA 内核通过压缩槽位映射（`get_compressed_slot_mapping`）将逻辑行号转为物理 Slot ID，由 Producer Warp 按 528 B 粒度通过异步指令将离散物理条目紧凑填入连续的片上 Shared Memory 缓冲区，再与局部 128 条滑窗条目逻辑拼接为统一的 $$N_t \le 640$$ 候选矩阵 $$M_t$$，在一个融合 Softmax 循环（含每头标量 `attn_sink`）中完成全部 64 头的匹配与聚合。由于 $$N_t$$ 恒有上界 640，主注意力在 128K 与 1M 上下文下的耗时几乎持平。
-3. **SM100 Mega-Attention 端到端融合核（`FlashMLAMegaAttnBackend`）**：
-   因为稀疏主注意力的计算量已被压至极低，其前后的小算子——Query RoPE、输出逆 RoPE（$$\mathcal{R}_t$$）以及供下一级分组输出投影 `wo_a`（DeepGEMM `fp8_einsum`）使用的 MXFP8 动态量化——反而会占据可观比例的延迟与 HBM 读写。在 vLLM V1 面向 SM100 的 `DeepseekV4MegaAttnAttention` 实现中，单个内核 `fused_norm_rope_attn_rope_cast_decode` 将 **Q RoPE + 稀疏注意力 + 逆 RoPE + 1×32 UE8M0 MXFP8 动态量化（直接按 TMA 要求的 MN-major 布局写出缩放因子）** 合为一体，并在权重加载期离线重排 `wq_b` 与输出投影权重（`permute_q_b_proj`、`o_fused_permutation`），让相邻重算子之间彻底省去 BF16 中间激活的 HBM 往返。
+3. **SM100 Mega-Attention 端到端融合核**：
+   因为稀疏主注意力的计算量已被压至极低，其前后的小算子——Query RoPE、输出逆 RoPE（$$\mathcal{R}_t$$）以及供下一级分组输出投影 `wo_a` 使用的 MXFP8 动态量化——反而占据可观延迟与 HBM 读写。在 vLLM V1 面向 SM100 的 `FlashMLAMegaAttnBackend` 实现中，单个融合核将 **Q RoPE + 稀疏注意力 + 逆 RoPE + 1×32 UE8M0 MXFP8 动态量化（直接按 TMA 要求的 MN-major 布局写出缩放因子）** 合为一体，并在权重加载期离线重排投影权重，让相邻重算子之间省去 BF16 中间激活的 HBM 往返。
 
 ---
 
@@ -594,103 +602,45 @@ MoE 在大批量 Prefill 下计算密集、效率极高；一旦进入中小批�
 
 ---
 
-## 六、计算–通信融合与细粒度流水重叠内核
+## 六、总结、源码导航与后续衔接
 
-[GPU 集群硬件拓扑与底层通信体系篇]({% link _llm/gpu_cluster_topology_and_comm.md %})推导了计算–通信重叠的宏观临界条件（$$T_{\text{comp}} \ge T_{\text{comm}}$$）并拆解了 NCCL、对称内存与 DeepEP 的传输底座。在单微批朴素串行执行中，即使带宽充足，硬数据依赖仍会导致计算与通信完全无法重叠——矩阵乘必须全部写回 HBM，通信核才能启动；下一层归一化又必须等通信全部结束才能读取。本节下潜至算子边界内部，拆解打破这一硬依赖的 **TP 计算–通信核内融合** 与 **EP 细粒度流水重叠** 实现，并给出 vLLM V1 的算子后端全景映射。
+纵览从低精度 GEMM、FlashAttention-2/3/4、Paged/Split-KV、MLA/CSA2 稀疏注意力到 Fused MoE 的单卡算子演进，底层贯穿四条跨硬件代际不变的工程法则：
 
-### 1. TP 下的计算–通信融合：从 Epilogue 融合到 Multimem 在网归约
+1. **片上复用优先（On-chip Reuse）**：一切融合与分块的终极目标是削减 HBM 往返——GEMM 依靠 Shared Memory 分块、XOR Swizzle 与 L2 Rasterization，FlashAttention 依靠 Online Softmax 消除 $$N^2$$ 物化，MLA 依靠 $$K/V$$ 同源压缩复用，Mega-Attention 消除前后小算子落盘。
+2. **异步解耦与角色特化（Asynchrony & Specialization）**：硬件从 Ampere `cp.async` 演进至 Hopper TMA/Warp Specialization 再到 Blackwell TMEM/单线程 UMMA，核心趋势都是把**数据搬运、矩阵乘与非矩阵乘（SFU/量化）**拆给不同硬件单元和 Warp 角色并行推进，消除互相等待的气泡。
+3. **化不规则为规则（Regularizing Irregularity）**：面对变长请求、非连续 Paged KV、稀疏 Top-K 选行与动态 MoE 路由，内核通过 AOT 持久化 Tile 调度、Split-KV 分片、`moe_align_block_size` 对齐补块或静态 Masked 3D 槽位，把离散碎片重新折叠为 Tensor Core 偏爱的规整稠密计算块。
+4. **模型结构与硬件微架构双向奔赴（Co-design）**：DeepSeek-V4.1-Flash 的 528 B/tok MXFP8 压缩 KV、两级稀疏索引与 4-bit 路由专家，印证了前沿 LLM 推理性能突破来自算法形态与 GPU 硬件约束的联合设计。
 
-在张量并行（TP）中，每层注意力输出投影（`o_proj` / `wo_b`）与 MLP 下降投影（`down_proj`）末尾都紧跟一次阻塞式 `AllReduce`（或在序列并行 SP 下为 `ReduceScatter`），随后紧接 `Residual Add + RMSNorm (+ Quant)`。朴素三核串行会产生多达 3 次完整的激活 HBM 往返与多次内核启动开销。现代推理内核按三个层次逐步消融这一边界：
+在引擎工程架构上，vLLM V1 针对 Fused MoE 采用的**正交模块化抽象**（`FusedMoEKernel` 将通信与格式准备 `FusedMoEPrepareAndFinalize` 同纯专家矩阵乘 `FusedMoEExperts` 彻底解耦，经由 `Standard` / `BatchedExperts` 两种激活契约对接）有效避免了后端与通信底座的 $$M \times N$$ 组合爆炸。
 
-1. **AllReduce + Residual Add + RMSNorm（+ 量化）单核融合**
-   在中小批量 Decode 下，TP 激活张量仅数百 KB 到数 MB，延迟由内核启动、跨卡同步与多次 HBM 读写主导。依托机内 NVLink P2P IPC 或对称内存，融合通信核在各卡线程完成 1-shot / 2-shot（或 NVSwitch Multimem）归约后，**不将归约结果落盘 HBM**，而是直接在寄存器中加上残差、计算块内 RMS 归约、乘以归一化权重，并顺手动态量化为下一层所需的 FP8 或 NVFP4 激活写回显存。在 vLLM V1 中，`AllReduceFusionPass`（`vllm/compilation/passes/fusion/allreduce_rms_fusion.py`）通过 `flashinfer.comm.allreduce_fusion` 自动识别并融合上述模式；针对 DeepSeek-V4.1 的四路残差，则进一步提供专用的 `all_reduce_mhc` 融合核。
-2. **Tile 级细粒度流水重叠（GEMM + ReduceScatter / AllGather + GEMM）**
-   在 Prefill 或大批量 SP+TP 场景下，消息体达数十 MB，单次通信时间不可忽略。**Tile 级流水（Async TP / Flux 范式）**将行并行 GEMM 的输出沿 $$M$$ 维划分为 $$P$$ 个分片（$$P$$ 为 TP 度）：GEMM 的 Epilogue 每算完发往 Rank $$r$$ 的分片，立即将其写入对称内存并原子递增硬件信号量；并发的通信流（或片内通信 Warp）检测到信号量就绪即刻对该分片执行跨卡 `ReduceScatter`，无需等待其余 $$P-1$$ 个分片算完。同理，列并行前的 `AllGather` 每从 NVLink 收到一个远端分片便置位信号，GEMM 消费侧立即对该分片启动矩阵乘，把总耗时从 $$T_{\text{GEMM}} + T_{\text{Comm}}$$ 压缩至 $$\max(T_{\text{GEMM}}, T_{\text{Comm}}) + T_{\text{1-tile}}$$。
-3. **GEMM Epilogue 直驱 NVSwitch Multimem 在网规约（`Sm100GemmRsAr`）**
-   在支持 NVLink SHARP / Multimem 的 Hopper/Blackwell 机柜域内，硬件已具备在 NVSwitch 交换芯片内直接完成浮点规约的能力。vLLM V1 锁定基线在 SM100 上引入了 CuTeDSL 融合核 `Sm100GemmRsAr`（`vllm/model_executor/kernels/linear/cute_dsl/gemm_rs_ar.py`，用于 DeepSeek-V4.1 `wo_b` 等行并行层）：它在 BF16/MXFP8 GEMM 的 Epilogue 写出阶段直接借由 `torch.distributed._symmetric_memory` 发射内联 PTX 指令 `multimem.ld_reduce` / `multimem.st`，让 Tensor Core 算出的每个输出分片**离开 SM 时便由 NVSwitch 在网完成跨卡 ReduceScatter 或 AllReduce**，彻底省去独立的通信 Kernel 启动与一轮完整 HBM 读写。
-
-### 2. Wide-EP 下的通信–计算重叠：DBO 与 Persistent MegaMoE
-
-在跨机大规模专家并行（Wide-EP）中，MoE 前后的 `All-to-All` Dispatch 与 Combine 存在跨节点的微秒级往返延迟，无法靠单微批自身掩盖。工程上形成了**流级双微批交错**与**单核持久化融合**两种互补方案：
-
-```d2
-direction: down
-
-dbo: "方案 A：双微批流级重叠 (vLLM V1 UBatchContext / DBO)" {
-  class: group
-  direction: right
-  u0c: "Compute Stream:\nUBatch 0 Attention\n→ Switch" {class: stage}
-  u0m: "Comm Stream:\nUBatch 0 DeepEP Dispatch\n(异步 RDMA/NVLink)" {class: rank}
-  u1c: "Compute Stream (并行):\nUBatch 1 Attention\n+ UBatch 0 MoE GEMM" {class: stage}
-  u1m: "Comm Stream (并行):\nUBatch 1 Dispatch\n+ UBatch 0 Combine" {class: rank}
-  u0c -> u0m: "CUDA Event" {class: edge-label}
-  u0c -> u1c: "CPU 线程切换" {class: edge-label}
-  u0m -> u1c: "Event 就绪" {class: edge-label}
-  u1c -> u1m
-}
-
-mega: "方案 B：SM100 单核持久融合 (DeepGEMM MegaMoE)" {
-  class: group
-  direction: right
-  cw: "通信 Warp 角色\n单边 Dispatch 收发 Token\n原子递增专家计数" {class: rank}
-  gw1: "计算 CTA 角色\n轮询凑满 Tile 即拉起\nGEMM1 → SwiGLU → GEMM2" {class: stage}
-  sh: "同核并发分支\nShared Expert GEMM" {class: endpoint}
-  cb: "通信 Warp 角色\n单边 Combine 回传加权" {class: rank}
-  cw -> gw1: "片上/对称内存轮询\n无全局 Barrier" {class: edge-label}
-  gw1 -> cb
-  sh -> cb
-}
-```
-
-- **流级双微批重叠（DBO，`vllm/v1/worker/ubatching.py`）**：`UBatchContext` 将单个调度步的输入切分为 2 个微批，由两条交替执行的 CPU 线程持有配对的 `compute_stream`、`comm_stream` 与同步事件。当 `ubatch 0` 发起 DeepEP 异步 `prepare_async`（Dispatch）或 `finalize_async`（Combine）后，立即调用 `yield_and_switch_from_compute_to_comm()` 挂起等待并将执行权让渡给 `ubatch 1` 在计算流上推进 Attention 或专家 Grouped GEMM。
-  - **关键资源约束：SM 分区配额**。如果通信核（如 NCCL / DeepEP HT）占用了过多 SM，计算流将因拿不到空余 SM 而退化为事实上的串行执行。工程上必须限制通信核的 SM 上限（例如为 DeepEP HT 分配固定 16–24 个 SM，或让低延迟 IBGDA 核仅用极少 SM 驱动 NIC 队列），并通过 CUDA Green Context 或精确的流优先级确保计算流获得稳定算力配额。
-- **单核持久化融合（SM100 `DeepGEMM MegaMoE`）**：在 Blackwell 架构上，`vllm/model_executor/layers/fused_moe/deep_gemm_mega_moe.py` 进一步把 **EP Dispatch、Grouped GEMM1、门控激活（支持 V4.1 截断 SwiGLU）、Grouped GEMM2、Shared Expert 与 Combine** 全部收入单个持久化 Mega-Kernel（支持 `MEGA_MOE_MXFP4` / `NVFP4` / `MXFP8` / `BF16`）。核内不同角色并行常驻：通信 Warp 持续通过单边原语把远端 Token 写入本地对称内存并递增计数，计算 CTA 轮询到任一专家凑满一个 Tile 即刻触发 `tcgen05` 矩阵乘并顺手消化常驻共享专家。该设计不仅将通信与计算的重叠粒度压低到单个专家 Tile 级别，还一举消除了多阶段间的全局同步栅栏、多次中间激活 HBM 落盘以及 CPU Kernel Launch 气泡。
-
-### 3. vLLM V1 算子后端全景映射（基线 `0c81a0371`）
-
-为了将全章原理锚定回真实生产代码，下表汇总了锁定基线中四大算子家族的核心抽象、关键文件与硬件映射关系：
+<details markdown="1">
+<summary>源码导航：vLLM V1 单卡核心算子后端全景映射（基线 `0c81a0371`）</summary>
 
 | 算子家族 | 核心抽象与代表后端 | 源码路径（`vllm/`） | 目标硬件与关键机制 |
 | --- | --- | --- | --- |
 | **标准 / Paged Attention** | `FlashAttentionBackend`（FA-2/3/4）<br>`FlashInferBackend`（`FIPrefill` / `TRTLLM_GEN` / `XQA`） | `v1/attention/backends/flash_attn.py`<br>`v1/attention/backends/fa_utils.py`<br>`v1/attention/backends/flashinfer.py`<br>`v1/kv_cache_layout.py` | SM80→FA2、SM90→FA3（AOT Scheduler）、SM100→FA4（CuTeDSL + TMEM 约束）或 FlashInfer HND + `trtllm-gen`；支持 FP8/NVFP4 KV 与输出融合量化 |
-| **稠密 MLA 与稀疏 CSA2** | `MLACommonImpl` / `FlashMLABackend` / `CutlassMLABackend` / `TritonMLABackend`<br>`SparseMQAIndexer` / `FlashMLASparseBackend` / `FlashMLAMegaAttnBackend` | `v1/attention/backends/mla/flashmla.py`<br>`v1/attention/backends/mla/cutlass_mla.py`<br>`v1/attention/backends/mla/flashmla_sparse.py`<br>`model_executor/layers/sparse_mqa_indexer.py`<br>`models/deepseek_v41/nvidia/flash_mla_mega_attn.py` | Prefill 展开 MHA、Decode 吸收 MQA；SM90/SM100 紧凑打包 KV（656/584/528/352 B/tok）；V4.1 两级索引 + SM100 Mega-Attention 单核融合 |
-| **Fused MoE 正交架构** | `FusedMoEKernel` = `FusedMoEPrepareAndFinalize` × `FusedMoEExperts`<br>专家核：`TritonExperts` / `CutlassExperts*` / `DeepGemm*Experts` / `BatchedDeepGemmExperts` / `DeepGEMM MegaMoE` / `MarlinExperts` | `model_executor/layers/fused_moe/modular_kernel.py`<br>`model_executor/layers/fused_moe/moe_align_block_size.py`<br>`model_executor/layers/fused_moe/experts/`<br>`model_executor/layers/fused_moe/prepare_finalize/`<br>`model_executor/layers/fused_moe/deep_gemm_mega_moe.py` | **通信准备与矩阵计算正交解耦**：DeepEP HT/LL、FlashInfer NVLink、NIXL EP 等准备器自由组合 Contiguous/Masked 各类专家内核；支持 `moe_align_block_size` 对齐与 SM100 持久融合 |
-| **计算–通信融合与重叠** | `CudaCommunicator`（SymmMem / CustomAR / FlashInfer AR / PyNCCL）<br>`AllReduceFusionPass` / `Sm100GemmRsAr` / `UBatchContext` | `distributed/device_communicators/cuda_communicator.py`<br>`distributed/device_communicators/symm_mem.py`<br>`compilation/passes/fusion/allreduce_rms_fusion.py`<br>`model_executor/kernels/linear/cute_dsl/gemm_rs_ar.py`<br>`v1/worker/ubatching.py` | AllReduce+Residual+RMSNorm(+Quant) 单核融合；SM100 GEMM Epilogue 直驱 `multimem` 规约；DBO 双流事件切换重叠 EP 通信与计算 |
+| **稠密 MLA 与稀疏 CSA2** | `MLACommonImpl` / `FlashMLABackend` / `CutlassMLABackend` / `TritonMLABackend`<br>`SparseMQAIndexer` / `FlashMLASparseBackend` / `FlashMLAMegaAttnBackend` | `v1/attention/backends/mla/flashmla.py`<br>`v1/attention/backends/mla/cutlass_mla.py`<br>`v1/attention/backends/mla/flashmla_sparse.py`<br>`model_executor/layers/sparse_mqa_indexer.py`<br>`models/deepseek_v41/nvidia/flash_mla_mega_attn.py` | Prefill 展开 MHA、Decode 吸收 MQA；SM90/SM100 紧凑打包 KV；V4.1 两级索引 + SM100 Mega-Attention 单核融合 |
+| **Fused MoE 正交架构** | `FusedMoEKernel` = `FusedMoEPrepareAndFinalize` × `FusedMoEExperts`<br>专家核：`TritonExperts` / `CutlassExperts*` / `DeepGemm*Experts` / `BatchedDeepGemmExperts` / `MarlinExperts` | `model_executor/layers/fused_moe/modular_kernel.py`<br>`model_executor/layers/fused_moe/moe_align_block_size.py`<br>`model_executor/layers/fused_moe/experts/`<br>`model_executor/layers/fused_moe/prepare_finalize/` | 通信准备与专家矩阵乘解耦；支持 `moe_align_block_size` 对齐与 Contiguous/Masked 双路径 |
 
-其中，vLLM V1 在 Fused MoE 上采用的**正交模块化设计**（`FusedMoEKernel` 将通信与格式准备 `FusedMoEPrepareAndFinalize` 同纯专家矩阵乘 `FusedMoEExperts` 彻底解耦）极具工程代表性：新增一种跨机通信底座（如 `DeepEPV2PrepareAndFinalize` 或 `FlashInferNVLinkOneSidedPrepareAndFinalize`）或新增一种芯片精度内核（如 `DeepGemmFP4Experts` 或 `FlashInferCuteDSLExperts`）时，二者只需通过统一的激活格式枚举（`Standard` vs `BatchedExperts`）对接，避免了 $$M \times N$$ 组合爆炸，也让 DBO 双微批异步接口（`prepare_async` / `finalize_async`）得以平滑复用到全部专家后端。
-
----
-
-## 七、总结、源码导航与后续衔接
-
-纵览从低精度 GEMM、FlashAttention-2/3/4、Paged/Split-KV、MLA/CSA2 稀疏注意力、Fused MoE 到计算–通信融合内核的全部演进，底层贯穿四条跨硬件代际不变的工程法则：
-
-1. **片上复用优先（On-chip Reuse）**：一切融合的终极目标是削减 HBM 往返——GEMM 依靠 Shared Memory 分块与 L2 Rasterization，FlashAttention 依靠 Online Softmax 消除 $$N^2$$ 物化，MLA 依靠 $$K/V$$ 同源压缩复用，AllReduce 融合与 Mega-Attention 消除前后小算子落盘。
-2. **异步解耦与角色特化（Asynchrony & Specialization）**：硬件从 Ampere `cp.async` 演进至 Hopper TMA/Warp Specialization 再到 Blackwell TMEM/单线程 UMMA，核心趋势都是把**数据搬运、矩阵乘、非矩阵乘（SFU/量化）与跨卡通信**拆给不同硬件单元和 Warp 角色并行推进，消除互相等待的气泡。
-3. **化不规则为规则（Regularizing Irregularity）**：面对变长请求、非连续 Paged KV、稀疏 Top-K 选行与动态 MoE 路由，内核通过 AOT 持久化 Tile 调度、Split-KV 分片、`moe_align_block_size` 对齐补块或静态 Masked 3D 槽位，把离散碎片重新折叠为 Tensor Core 偏爱的规整稠密计算块。
-4. **模型结构与硬件微架构双向奔赴（Co-design）**：DeepSeek-V4.1-Flash 的 528 B/tok MXFP8 压缩 KV、两级稀疏索引与 4-bit 路由专家，以及 SM100 上的 `Sm100GemmRsAr` 与 `DeepGEMM MegaMoE`，共同印证了前沿 LLM 推理性能的突破来自算法形态与 GPU 硬件约束的联合设计。
+</details>
 
 ### 章节前后衔接
 
-- **承接前序基础与引擎章节**：本章在算子内核层闭合了[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm/deepseek_v41_flash.md %})（CSA2 压缩稀疏注意力与 MoE 门控结构）、[KV 缓存内部机制篇]({% link _llm/vllm_v1_kv_cache_internals.md %})（Paged 物理块映射）、[模型执行器篇]({% link _llm/vllm_v1_worker_model_runner.md %})（Attention 与 MoE 算子调度调用）、[跨引擎分布式与 MoE 篇]({% link _llm/vllm_v1_distributed_moe.md %})（Wide-EP 与 DBO）、[集群通信篇]({% link _llm/gpu_cluster_topology_and_comm.md %})（NCCL / SymmMem / DeepEP 原语）以及[低精度量化篇]({% link _llm/low_precision_quantization.md %})（FP8/FP4 块缩放）的底层计算机理。
+- **承接前序章节**：本章直接建立在[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})（SM 微架构、片上存储与 Roofline）与[低精度数值格式与量化推理工程]({% link _llm/low_precision_quantization.md %})（FP8/FP4 块缩放与 W4A16）之上，并在算子内核层闭合了第二部分（Paged KV、MLA/CSA2、ModelRunner 与 Fused MoE）的底层计算机理。
 - **衔接后续性能工程与训练章节**：
-  - [推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})把视角从单个重算子拉高到整图执行层，剖析 `torch.compile`、Piecewise CUDA Graph、Elementwise/Norm/mHC 轻量算子融合与 CPU Launch 开销治理；
-  - [性能分析方法论篇]({% link _llm/nvidia_gpu_inference_profiling.md %})提供用 `nsys` 与 `ncu` 实证诊断本章各类内核（如 Tensor Core 利用率、Bank Conflict、`Stall Long Scoreboard` 与尾波效应）的系统方法；
-  - {% include book_ref.html id="tuning_cases" %}将结合真实压测与 Profiling 取证，把量化、算子选型、图编译与通信重叠串联为端到端调优闭环；
-  - 第四部分{% include book_ref.html id="distributed_training" %}还将继续复用本章的 FlashAttention、Grouped GEMM 与通信掩盖内核底座（并扩展至反向传播与梯度累加路径）。
+  - [推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})把视角从单个重算子拉高到整图执行层，剖析 `torch.compile`、Piecewise CUDA Graph、轻量算子链融合与 CPU Launch 开销治理；
+  - [分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})在多卡与集群维度进一步展开 RDMA、NCCL、单边通信，以及将通信与本章 GEMM / MoE 算子融合重叠的核内实现；
+  - [NVIDIA GPU 推理性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})与{% include book_ref.html id="tuning_cases" %}提供用 `nsys` 与 `ncu` 实证诊断本章各类内核（Tensor Core 利用率、Bank Conflict、Warp Stall 与尾波效应）的系统方法与端到端实战案例；
+  - 第四部分{% include book_ref.html id="distributed_training" %}还将继续复用本章的 FlashAttention 与 Grouped GEMM 底座（并扩展至反向传播路径）。
 
 ---
 
 ## 参考资料与版本边界
 
-- **vLLM 源码基线**：锁定修订 `0c81a0371f586cc50a0daad6d216fbac21cf1a2d`（2026-10-29），重点核对目录与文件：
-  - Attention 与布局：`vllm/v1/kv_cache_layout.py`、`vllm/v1/attention/backends/flash_attn.py`、`fa_utils.py`、`flashinfer.py`、`registry.py`
-  - MLA 与稀疏注意力：`vllm/v1/attention/backends/mla/`（`flashmla.py`、`cutlass_mla.py`、`triton_mla.py`、`flashinfer_mla.py`、`flashmla_sparse.py`、`sparse_indexer.py`、`compressor_utils.py`）、`vllm/model_executor/layers/sparse_mqa_indexer.py`、`vllm/models/deepseek_v41/nvidia/flash_mla_mega_attn.py`
-  - Fused MoE：`vllm/model_executor/layers/fused_moe/`（`modular_kernel.py`、`moe_align_block_size.py`、`deep_gemm_mega_moe.py`、`experts/triton_moe.py`、`experts/cutlass_moe.py`、`experts/deep_gemm_moe.py`、`experts/batched_deep_gemm_moe.py`、`prepare_finalize/`）
-  - 通信融合与重叠：`vllm/distributed/device_communicators/`（`cuda_communicator.py`、`symm_mem.py`、`flashinfer_all_reduce.py`、`custom_all_reduce.py`）、`vllm/compilation/passes/fusion/allreduce_rms_fusion.py`、`vllm/model_executor/kernels/linear/cute_dsl/gemm_rs_ar.py`、`vllm/v1/worker/ubatching.py`
+- **vLLM 源码基线**：锁定修订 `0c81a0371f586cc50a0daad6d216fbac21cf1a2d`（2026-10-29），重点核对 `vllm/v1/attention/backends/`（`flash_attn.py`、`flashinfer.py`、`mla/`）、`vllm/model_executor/layers/sparse_mqa_indexer.py`、`vllm/models/deepseek_v41/nvidia/flash_mla_mega_attn.py` 及 `vllm/model_executor/layers/fused_moe/`。
 - **对照模型基线**：`DeepSeek-V4.1-Flash-1017` 锁定修订 `1bae0e1088993b9b82de08f59de5be5a34e42170`（2026-10-17），核对 CSA2 两级索引器（`candidate_block_size=8`、`candidate_topk_blocks=2048`、`index_topk=512`）、压缩条目与 384 路由专家结构。
 - **核心文献与开源内核参考**：
   - Tri Dao et al., *FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning*; Jay Shah et al., *FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision*; FlashAttention-4 / CuTeDSL（Blackwell SM100 TMEM 与异步流水设计）
   - Woosuk Kwon et al., *Efficient Memory Management for Large Language Model Serving with PagedAttention*; FlashDecoding（Split-KV）与 FlashInfer（Unified Paged/Ragged Attention & XQA / `trtllm-gen`）
-  - DeepSeek-AI, *DeepSeek-V2 / V3 / V4.1 Technical Reports* 及开源 `FlashMLA`、`DeepGEMM`、`DeepEP` 内核架构
+  - DeepSeek-AI, *DeepSeek-V2 / V3 / V4.1 Technical Reports* 及开源 `FlashMLA`、`DeepGEMM` 内核架构
   - Elias Frantar et al., *MARLIN: Mixed-Precision Auto-Regressive Parallel Inference on Large Language Models*; NVIDIA CUTLASS 3.x / 4.x（CuTe / TMA / `wgmma` / `tcgen05`）与 Hopper / Blackwell Tuning Guides

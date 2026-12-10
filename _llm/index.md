@@ -13,6 +13,6 @@ site_header: true
 阅读路线：
 
 - **推理系统主线**：从[第一部分](#foundations)进入[第二部分](#vllm)，完整覆盖从模型前向机制到 vLLM V1 源码实现与集群调度。
-- **底层性能专项**：结合[第三部分](#performance)，沿集群通信、低精度量化、核心算子、图编译到 Nsight Profiling 与调优实战建立端到端性能视角。
+- **底层性能专项**：结合[第三部分](#performance)，沿硬件架构与性能模型、低精度量化、核心算子、图编译与 CUDA Graph、分布式通信重叠到 Nsight Profiling 与调优实战建立端到端性能视角。
 - **训练与后训练系统**：[第四部分](#training)在前述模型、通信与推理引擎基础之上，进一步展开大规模分布式训练与 RL 训推协同架构。
 - **相关参考**：站点另收录了[计算机体系结构：CPU、GPU、DPU 与 FPGA]({% link _notes/CPU_Coprocessor_FPGA.md %}) 与 [LLM Agent 综述]({% link _notes/llm_agents.md %})，可作为硬件背景与应用层延伸阅读。

@@ -14,7 +14,7 @@ notes: |
     * Wan2.2-T2V-A14B-Diffusers | 5be7df9619b54f4e2667b2755bc6a756675b5cd7 | 2025-08-09
     * sglang | 1776e2dcf8ec663054901e0e371eedd546cd00f3 | 2026-10-28
   - 暂缓备选：vLLM V1 投机解码执行体系（草稿器、树验证、GPU 拒绝采样与 KV 回滚）暂不单开章，后续视需要补入调度器、模型执行或调优实战章节。
-  - 写作推进顺序建议：阶段一补齐底层性能专项的规划章节（gpu_kernels → graph_compile → tuning_cases）；阶段二补齐集群调度章节（cluster_routing）；阶段三展开训练与后训练系统（training_overview → distributed_training → rl_post_training）。
+  - 写作推进顺序建议：阶段一补齐底层性能专项的收官章节（tuning_cases）；阶段二补齐集群调度章节（cluster_routing）；阶段三展开训练与后训练系统（training_overview → distributed_training → rl_post_training）。
 writing_rules:
   front_matter: '普通章节统一设 featured: false 与 invisible: true（仅通过 _llm/index.md 组织阅读）；仅在发布后发生实质性修订时填写 update 实际修改日期。'
   structure: '长章节在 front matter 后插入 * TOC + {:toc}；开篇导读直接放在 {:toc} 之后、## 一、... 之前（不设无编号的 ## ...整体视角）；标题概括本节达成的目的或功能、不罗列动作清单，编号统一为 ## 一、... → ### 1. ...（不用 ### 1.1）→ #### ...，最深到四级，更细层次用加粗或列表；文末按章节性质使用 ## N、总结与源码导航（+ ### 系列前后衔接）或 ## N、总结与后续衔接 + ## 参考资料与版本边界。'
@@ -94,30 +94,33 @@ parts:
   - id: performance
     label: 第三部分
     title: 底层硬件、算子优化与性能工程
-    summary: 从 GPU 集群互联与底层通信出发，深入低精度量化、核心算子、图编译融合与 GPU 性能剖析，并以端到端性能调优实战收官。
-    notes: hw_topology_comm 聚焦卡间与机间硬件拓扑和通信体系，gpu_profiling 聚焦单卡内硬件架构与 Profiling 工具链，两章边界互补、避免重复。
+    summary: 从单卡 GPU 架构、物理互联阶梯与性能模型出发，沿低精度量化、单卡核心算子、图编译与 CUDA Graph、分布式通信与计算–通信重叠逐层推进，最终落脚于系统级 Profiling 工具链与端到端性能调优实战。
+    notes: gpu_arch_perf_model 统一承载单卡架构、物理互联阶梯与 Roofline/α-β 性能模型；hw_topology_comm 聚焦通信协议、NCCL、单边通信与计算–通信重叠；gpu_profiling 聚焦四层观测工具链与排查方法论，章节单向衔接、边界清晰。
     chapters:
-      - id: hw_topology_comm
-        doc: _llm/gpu_cluster_topology_and_comm.md
-        summary: 机内互联、机间 RDMA 网络、集合通信 NCCL 与面向 MoE/KV 传输的低延迟单边通信原语。
+      - id: gpu_arch_perf_model
+        doc: _llm/gpu_architecture_and_perf_model.md
+        summary: 单卡 SM 微架构与存储层次、CUDA 执行与异步流、机内/集群物理互联阶梯，以及 Roofline 与 α-β 统一性能模型。
       - id: quantization
         doc: _llm/low_precision_quantization.md
-        summary: FP8/FP4/INT4 硬件特性、权重/激活/KV Cache 量化方案、误差控制与推理引擎落地。
+        summary: FP8/FP4/INT4 数值格式、量化粒度与误差控制、权重/激活/KV 分层策略及推理引擎落地边界。
       - id: gpu_kernels
         doc: _llm/llm_gpu_kernels.md
-        summary: FlashAttention、PagedAttention、MLA 融合算子、Fused MoE 与计算-通信重叠内核。
+        summary: 片上分块与三代异步流水、低精度 GEMM、FlashAttention、Paged/Split-KV、MLA/稀疏注意力与 Fused MoE。
       - id: graph_compile
         doc: _llm/llm_graph_compile_and_fusion.md
-        summary: torch.compile、Piecewise CUDA Graph、Triton 内核融合与 CPU Launch 开销治理。
+        summary: CPU Launch 治理、Piecewise/Full/Breakable CUDA Graph、torch.compile 推理化改造与轻量算子融合。
+      - id: hw_topology_comm
+        doc: _llm/gpu_cluster_topology_and_comm.md
+        summary: RDMA 与集群组网、NCCL 体系、单边通信（DeepEP/NIXL）、计算–通信核内融合重叠及通信排障映射。
       - id: gpu_profiling
         doc: _llm/nvidia_gpu_inference_profiling.md
-        summary: 从 SM/Tensor Core/HBM/NVLink 硬件架构到 Nsight Systems/Compute 的系统级剖析方法。
+        summary: 基于 NVML/CUPTI/PMU 的四层观测体系（DCGM、PyTorch Profiler、nsys、ncu）与自顶向下漏斗排查方法论。
       - id: tuning_cases
         status: planned
         title: GPU 推理性能调优实战案例
         summary: 从基准压测复现、Nsight 指标取证到算子、量化与通信优化落地的端到端实战复盘。
         notes: |
-          - 作为第三部分集大成收官章，建议在 hw_topology_comm、gpu_kernels、graph_compile 完成后撰写。
+          - 作为第三部分集大成收官章，承接前六章的全部硬件、算子、图编译、通信与剖析方法论。
           - 结构遵循闭环：问题现象 → 压测复现与口径确认 → Roofline 判断 → Nsys/NCU 指标定位 → 优化改动 → 前后对比验证。
           - 精选 3 类代表性案例：
             1) 长上下文 Prefill（Compute / Attention 瓶颈）；
