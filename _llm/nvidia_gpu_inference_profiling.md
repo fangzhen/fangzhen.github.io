@@ -11,9 +11,9 @@ invisible: true
 * TOC
 {:toc}
 
-前五章依次构建了[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})、[低精度量化]({% link _llm/low_precision_quantization.md %})、[核心 GPU 算子]({% link _llm/llm_gpu_kernels.md %})、[推理图编译与 CUDA Graph]({% link _llm/llm_graph_compile_and_fusion.md %})以及[分布式通信与重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})。然而，在真实压测与线上服务中，性能问题往往只以宏观症状暴露：TTFT 抖动、TPOT 偏高、多卡扩展效率不及预期，或者 `nvidia-smi` 显示 `GPU-Util` 接近 100%，实际吞吐却远低于硬件理论上限。
+在真实压测与线上服务中，性能问题往往只以宏观症状暴露：TTFT 抖动、TPOT 偏高、多卡扩展效率不及预期，或者 `nvidia-smi` 显示 `GPU-Util` 接近 100%，实际吞吐却远低于硬件理论上限。一条请求穿过协议接入、调度器、Python 运行时、CUDA 驱动、通信库与 SM 流水线，单一工具只能照亮其中一个切面。
 
-出现这种认知断层的根因在于，一条请求穿过协议接入、调度器、Python 运行时、CUDA 驱动、通信库与 SM 流水线，单一工具只能照亮其中一个切面。本章沿**“采集底座与测时纪律 → 设备遥测 DCGM → 框架剖析 PyTorch Profiler → 系统时间线 `nsys` → 单核微架构 `ncu` → 自顶向下漏斗方法论与避坑”**展开，把前五章的底层机理转化为可观测、可归因、可复现的工程剖析闭环。
+本章梳理从整卡遥测（DCGM）、框架剖析（PyTorch Profiler）、系统时间线（`nsys`）到单核微架构（`ncu`）的四层剖析工具链，以及逐层定位推理瓶颈的漏斗方法论与测量纪律。
 
 ---
 
@@ -286,19 +286,6 @@ flowchart TB
 2. **在动态变长流量下对比两版改动**：连续批处理每步的 Prefill/Decode 混合比、前缀命中率与 Batch Size 实时波动；抓 Profile 对照改动前后须固定请求集、固定输出长度（`ignore_eos=True`）并在稳态取等长步窗。
 3. **忽略冷启动与编译期污染**：首次运行混杂 Triton/Inductor 编译、cuBLAS 搜索与图捕获，未用 `wait`/`warmup` 或 `cudaProfilerApi` 切出窗口会导致统计严重失真。
 4. **遗漏硬件外围状态**：动手剖析代码前先花十秒核查环境——用 `nvidia-smi -q -d CLOCK,PERFORMANCE` 确认未触发功耗墙（`SW Power Cap`）或温度墙（`HW Thermal Slowdown`）降频，用 `nvidia-smi topo -m` 确认未发生 NVLink/PCIe 拓扑错配。
-
----
-
-## 七、总结与后续衔接
-
-NVIDIA GPU 推理性能剖析是一套由粗到细、逐层证伪假设的实证体系：**DCGM** 以不足 1% 的代价给整卡算力、带宽与通信定性，**PyTorch Profiler** 与 **`nsys`** 把时间线气泡、隐式同步、CUDA Graph 形态与多卡 Straggler 精准锚定到代码与 Stream，**`ncu`** 则仅在剥离出的少数慢 Kernel 上打开 SM 微架构显微镜，配合纯净基准测时纪律形成完整优化闭环。
-
-### 章节前后衔接
-
-- **承接前序章节**：本章直接以[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})建立的 SM、存储、Roofline 与 $$\alpha\text{-}\beta$$ 物理模型为指标语义底座，并为[低精度量化]({% link _llm/low_precision_quantization.md %})、[核心 GPU 算子]({% link _llm/llm_gpu_kernels.md %})、[推理图编译与 CUDA Graph]({% link _llm/llm_graph_compile_and_fusion.md %})以及[分布式通信与重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})提供全套实证观测与归因工具。
-- **衔接收官与训练章节**：
-  - {% include book_ref.html id="tuning_cases" %}作为第三部分集大成收官章，直接沿用本章的漏斗排查法与测量纪律，完整复盘长上下文 Prefill、中低并发 Decode 与多卡 MoE/PD 分离三类端到端调优实战；
-  - 第四部分{% include book_ref.html id="distributed_training" %}也将复用本章的 DCGM 与多卡 `nsys` 方法论进行千卡级 MFU 拆解与慢节点定位。
 
 ---
 

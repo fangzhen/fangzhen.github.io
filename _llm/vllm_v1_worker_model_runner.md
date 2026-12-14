@@ -11,7 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})在 GPU Worker 上建立了模型模块树、绑定了物理 KV Cache 张量并预热捕获了 CUDA Graph 候选；[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})在每个调度步为活跃请求分配了 Token 预算与各组物理块号，并打包出 `SchedulerOutput`。本文承接这两个上游产出，聚焦单个执行步在 GPU 侧的完整闭环：**V2 `GPUModelRunner` 同步持久请求状态、匹配执行图、构造输入与注意力元数据、驱动 Flash 40 层前向计算，并完成 GPU 采样与异步回传**。
+启动期在 GPU Worker 上完成模型加载、KV Cache 张量绑定与 CUDA Graph 捕获后，每个调度步由[调度器]({% link _llm/vllm_v1_scheduler_kv_cache.md %})交付 `SchedulerOutput`。本文聚焦单个执行步在 GPU 侧的完整闭环：**V2 `GPUModelRunner` 同步持久请求状态、匹配执行图、构造输入与注意力元数据、驱动 DeepSeek-V4.1-Flash 40 层前向计算，并完成 GPU 采样与异步回传。**
 
 在 V2 执行架构中，Worker 进程内围绕两类对象分工协作：**启动就绪的静态资产**跨全生命周期复用于每一轮前向，**运行期动态容器**则基于预分配缓冲承接每个批次的增量调度指令：
 
@@ -611,11 +611,3 @@ $$
 3. 对照请求 A 首步 Chunk 与末步 Chunk，沿 `sample()` → `Sampler.__call__()` → `get_num_sampled_and_rejected()` → `AsyncOutput.get_output()` 追踪 `logits_indices`、`num_sampled` 置零以及 `postprocess_sampled()` 更新 `last_sampled_tokens` 的完整路径。
 
 </details>
-
-### 系列前后衔接
-
-- [启动与模型抽象]({% link _llm/vllm_v1_startup.md %})：本文依赖的静态执行资产（模块树、`G0`–`G3` 物理布局、51 份已绑定张量、已捕获 CUDA Graph 与 `DeepseekV41ModelState`）的规划与构建过程。
-- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %})：控制面逻辑块表寻址、`BlockPool`、前缀哈希、CoW 触发与 DCP 虚拟块对齐算法，与本文数据面块清零、CoW 拷贝和槽位映射构成完整闭环。
-- [调度器与单步执行闭环]({% link _llm/vllm_v1_scheduler_kv_cache.md %})：本文消费的 `SchedulerOutput` 的单步编排过程，以及 `ModelRunnerOutput` 返回后调度侧的进度清算、抢占与释放。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：承接本文 `ActiveKVConnector` 的 `pre_forward` / `post_forward` 钩子，展开 NIXL 与 OffloadingConnector 等外部搬运机制。
-- [请求生命周期]({% link _llm/vllm_v1_request_lifecycle.md %})：将 Frontend、EngineCore、Scheduler 与本文的 GPU 执行闭环串联为一次完整的端到端流式生成。

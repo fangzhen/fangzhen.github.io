@@ -13,7 +13,7 @@ invisible: true
 
 将 decoder-only 语言模型变成可持续并发服务多用户的推理系统，核心问题在于跨进程分工与状态归属：协议接入与文本解码需要高并发非阻塞事件循环，调度决策需要集中掌握所有请求的进度与显存账本，模型前向与采样则需要贴近 GPU 显存做批量张量计算。
 
-本文作为 vLLM V1 架构精读系列的总览与端到端闭环篇，沿一条流式 `POST /v1/chat/completions` 请求走完完整生命周期：**Frontend 负责协议接入、模板渲染、增量解码与 SSE 封装，ZMQ IPC 衔接跨进程消息，EngineCore 驱动调度与缓存账本，Worker 内的 V2 `GPUModelRunner` 将调度计划落实为模型前向与 GPU 采样。** 全文保持模型无关，完整覆盖端到端机制；涉及启动资源建立、异构缓存管理器和 GPU 核级执行的深度展开，分别衔接同系列后续各篇。
+本文沿一条流式 `POST /v1/chat/completions` 请求走完 vLLM V1 的端到端生命周期：**Frontend 负责协议接入、模板渲染、增量解码与 SSE 封装，ZMQ IPC 衔接跨进程消息，EngineCore 驱动调度与缓存账本，Worker 内的 V2 `GPUModelRunner` 将调度计划落实为模型前向与 GPU 采样。** 全文保持模型无关，聚焦跨进程控制流与数据交接主线。
 
 **1. 核心组件职责与进程布局**
 
@@ -522,14 +522,4 @@ data: {"id":"chatcmpl-...","object":"chat.completion.chunk","choices":[{"index":
 3. **出站解码与双向终止追踪**：沿 `ModelRunnerOutput` → `Scheduler.update_from_output()`（后端 `check_stop()`）→ `EngineCoreOutputs` → `OutputProcessor.process_outputs()`（`IncrementalDetokenizer.update()` 与 `check_stop_strings()`）→ `RequestOutputCollector` → `chat_completion_stream_generator()` 区分 Token 边界、UTF-8 文本边界与 SSE 帧边界，并顺路查看 `reqs_to_abort` 如何回发 `ABORT`。
 
 </details>
-
-### 系列阅读导航
-
-本文串联了单条流式请求的端到端主线；若需深入启动期资源构建、KV Cache 核心算法、调度器闭环、GPU 执行细节与外部 KV 传输（主干均以 DeepSeek-V4.1-Flash-1017 为完整实例），可按以下顺序继续阅读：
-
-- [启动与模型抽象]({% link _llm/vllm_v1_startup.md %})：从 `vllm serve` 到配置层（`VllmConfig`）、执行层（模块树与权重加载）与状态层（`KVCacheSpec` → `KVCacheConfig` 规划、物理张量绑定、CUDA Graph 捕获与调度器就绪）的完整建立过程。
-- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %})：深入运行期逻辑块表寻址、共享 `BlockPool`、自动前缀缓存与 CoW、异构多组协调（HMA）、全谱系专用 Manager 与分布式块映射。
-- [调度器与单步执行闭环]({% link _llm/vllm_v1_scheduler_kv_cache.md %})：承接 `KVCacheManager` 窄接口，深入 `Scheduler.schedule()` / `update_from_output()` 闭环、两本执行预算、Flash 运行切片、异步调度、抢占与外部 KV 接入。
-- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：承接 `SchedulerOutput`，深入 V2 `GPUModelRunner` 的持久槽位同步、CUDA Graph 派发、`ModelState` 扩展点、40 层混合前向与 GPU 采样异步回传。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：展开 KV Cache 跨越单实例 GPU 显存边界后的 `KVConnectorBase_V1` 协议、NIXL PD 分离与多级分层卸载。
 

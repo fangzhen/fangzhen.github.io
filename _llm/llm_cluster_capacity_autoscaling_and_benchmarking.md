@@ -10,14 +10,14 @@ invisible: true
 * TOC
 {:toc}
 
-上一章[推理集群调度、KV 感知路由与 PD 编排]({% link _llm/llm_cluster_routing_and_pd_orchestration.md %})围绕在线请求路径拆解了网关分层、增量 KV-Events 前缀索引、PD 分离边缘编排以及单协程 Actor 集中流控。具备精细选路与流控能力之后，大规模推理集群在规划、运行与验收阶段还面临四类紧耦合的定量工程问题：
+具备精细选路与集中流控能力之后，大规模推理集群在规划、运行与验收阶段还面临四类紧耦合的定量工程问题：
 
 - **容量边界与 P:D 配比缺乏静态锚点**：连续批处理引入了算力、HBM 带宽、KV 显存容量与跨池 RDMA 传输四重约束，一旦到达率越过饱和拐点，抢占重算与缓存失效会引发 Goodput 急剧坍塌；同时，PD 分离架构下的最优副本比例高度依赖有效输入输出比与前缀命中率。
 - **传统启发式打分难以直接兑现延迟 SLO**：仅凭队列长度与 KV 利用率的线性加权，只能表达“相对轻重”，无法定量回答“把这条 8K 请求派往该副本后，其 P90 TTFT 与 TPOT 是否仍落在业务 SLO 之内”。
 - **通用监控指标在弹性扩缩容中失真**：常规 `GPU-Util` 在低并发 Decode 与异步 KV 拉取阶段均会产生误导，而排队拐点上的延迟尖峰容易导致 HPA 剧烈过冲与前缀缓存抖动；冷启动长达数分钟的权重加载与图捕获进一步压缩了响应窗口。
 - **孤立吞吐压测掩盖真实可交付容量**：忽视 Open-loop 到达过程、前缀复用拓扑、流式指标精确口径或客户端压测器饱和，容易高估集群上线后的稳态承压能力。
 
-本章以定量建模与闭环控制为主线，代码实现锁定 **`llm-d`**（`733f17d8`）、**`llm-d-router`**（`8baa9fa2`）、**`llm-d-latency-predictor`**（`51e801ac`）及 **`vllm`**（`0c81a0371`），并在压测标定与缓存复位机制处对照 **`sglang`**（`1776e2dc`）。全文按**“二维受限排队与 P:D 配比模型（一）→ 在线延迟预测与 SLO 裕度路由（二）→ 推理信号扩缩容控制律与冷启动治理（三）→ 压测方法论与 Goodput / Pareto 容量标定（四）→ 总结与源码导航（五）”**展开，补齐集群侧“规划—预测—伸缩—标定”的工程闭环。
+本章以定量建模与闭环控制为主线，代码实现结合 **`llm-d`**、**`llm-d-router`**、**`llm-d-latency-predictor`** 与 **`vllm`**，并在压测标定与缓存复位机制处对照 **`sglang`**（各仓库锁定基线见文末）。
 
 ---
 
@@ -638,11 +638,6 @@ vllm bench serve \
 | vLLM 前缀复用与生产 Trace 数据集 | `vllm`: `vllm/benchmarks/datasets/datasets.py` |
 | vLLM 自动化梯度扫描、缓存复位与 Pareto 前沿 | `vllm`: `vllm/benchmarks/sweep/{serve_workload.py,server.py,serve.py,plot_pareto.py}` |
 | SGLang 服务压测、Goodput 达标率与 `/flush_cache` 对照 | `sglang`: `python/sglang/benchmark/{serving.py,goodput.py}` |
-
-### 系列前后衔接
-
-- **承上（第二部分完整收官）**：本章紧承[推理集群调度、KV 感知路由与 PD 编排]({% link _llm/llm_cluster_routing_and_pd_orchestration.md %})，将在线请求的选路、编排与流控推进至定量容量规划、机器学习延迟预测、弹性控制律与压测验收；至此，第二部分“推理引擎与集群调度”从单引擎控制流到大规模云原生集群体系实现完整闭环。
-- **启下（第三部分硬件与性能工程）**：本章确立的 TTFT / TPOT / ITL / Goodput 指标口径与 Pareto 前沿标定框架，直接作为第三部分底层性能工程的统一验收标尺——沿[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})一路深入至[NVIDIA GPU 推理性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})，并将在{% include book_ref.html id="tuning_cases" %}中用于端到端基线复现与调优收益量化验证。
 
 ---
 

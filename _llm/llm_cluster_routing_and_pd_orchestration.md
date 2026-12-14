@@ -10,15 +10,13 @@ invisible: true
 * TOC
 {:toc}
 
-前文围绕单个推理引擎及其紧耦合并行组，依次拆解了请求控制流、显存块池、连续批处理调度、ModelRunner 执行闭环、[外部 KV 传输]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})以及[单引擎分布式并行]({% link _llm/vllm_v1_distributed_single_engine.md %})与[大规模 MoE 跨引擎 DP/Wide-EP]({% link _llm/vllm_v1_distributed_moe.md %})。当推理服务扩展至数十乃至数百副本的集群规模时，工程重心会从单引擎内核上移到网关与集群控制面，集中体现为三类问题：
+当推理服务扩展至数十乃至数百副本的集群规模时，工程重心从单引擎内核上移到网关与集群控制面，集中体现为三类问题：
 
 - **显存前缀状态打破无状态负载均衡假设**：传统 L7 轮询与最小连接数策略忽略各副本显存中沉淀的 KV 前缀，把共享系统提示词或多轮对话历史的请求打散到不同节点，造成大量重复 Prefill 计算，显著拉长首 Token 延迟（TTFT）。
 - **单机队列无法承接多租户与过载治理**：请求过早派发至后端引擎局部队列后，网关失去重排、公平隔离与优先级抢占的能力；长上下文请求与低优批任务会挤占高优在线交互的显存与队列预算，进而诱发抢占雪崩。
 - **跨阶段解耦需要分布式编排与协议对齐**：将 Prefill 与 Decode 拆分为独立节点池后，集群须按单次请求的缓存命中实况动态决定是否触发分离，协调两阶段选路，并安全可靠地完成 `kv_transfer_params` 交接与长流式响应透传。
 
-本章以通用推理集群调度原理为骨架，在实现层聚焦 Kubernetes Gateway API Inference Extension（GIE）与 **`llm-d-router`**（锁定 `8baa9fa2`，已整合 EPP 控制面、精确 KV 索引库 `pkg/{kvcache,kvevents}` 与边缘 PD 编排 Sidecar `cmd/pd-sidecar`）同 **vLLM**（锁定 `0c81a0371`）的跨语言双端协同，并在遥测采集、KV-Events 索引与 PD 编排处对照 **SGLang**（锁定 `1776e2dc`）的工程取舍。
-
-从架构视角看，整套集群调度体系可以清晰拆解为**先立底座、再走主链路**两个层次：前两节先建立网关分层模型，并交代两条脱离单请求路径持续运转的**后台状态面**（实时负载遥测与全局前缀索引）如何收敛为在线特征视图；随后三节严格沿着一条请求穿越控制面与数据面的真实时间顺序，依次展开**集中流控准入 → KV 感知单池选路 → PD 分离跨池编排与边缘接力**；集群容量建模、延迟预测、弹性扩缩容与压测标定则留待下一章[推理集群容量建模与弹性压测标定]({% link _llm/llm_cluster_capacity_autoscaling_and_benchmarking.md %})专题讨论。
+本章以通用推理集群调度原理为骨架，在实现层聚焦 Kubernetes Gateway API Inference Extension（GIE）与 **`llm-d-router`**（已整合 EPP 控制面、精确 KV 索引库 `pkg/{kvcache,kvevents}` 与边缘 PD 编排 Sidecar `cmd/pd-sidecar`）同 **vLLM** 的跨语言双端协同，并在遥测采集、KV-Events 索引与 PD 编排处对照 **SGLang** 的工程取舍（各仓库锁定基线见文末）。
 
 ---
 
@@ -693,11 +691,6 @@ global: 模式 B：全局分布式 KV 池 (Mooncake Store / 多级 Tiering) {
 | Decode Sidecar 代理、GA 白名单与多协议连接器 | `llm-d-router`: `cmd/pd-sidecar/main.go`、`pkg/sidecar/proxy/{options.go,proxy.go,proxy_helpers.go,dispatch.go,allowlist.go,connector_nixlv2.go,connector_pd_common.go,vllm_grpc.go}`、`pkg/common/{routing/common.go,request/tokens.go}` |
 | vLLM KV-Events 发布、指标与前端准入兜底 | `vllm`: `vllm/v1/core/{block_pool.py,kv_cache_manager.py,sched/scheduler.py}`、`vllm/distributed/kv_events.py`、`vllm/v1/metrics/loggers.py`、`vllm/v1/engine/async_llm.py` |
 | SGLang KV-Events、RadixAttention 与 `sgl-router` 对照 | `sglang`: `python/sglang/srt/disaggregation/{kv_events.py,common/conn.py}`、`python/sglang/srt/mem_cache/{radix_cache.py,events.py}`、`sgl-router/src/state/kv_events/{tree.rs,hash.rs,subscriber.rs}` |
-
-### 系列前后衔接
-
-- **承上（推理引擎与跨实例数据面）**：本章建立在[外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})的 NIXL / `OffloadingConnector` 协议与[大规模 MoE 分布式并行]({% link _llm/vllm_v1_distributed_moe.md %})的跨 DP 边界之上，将单套引擎能力升级为具备全局前缀视野与多租户隔离的云原生集群控制面。
-- **启下（定量建模、扩缩容与压测标定）**：本章重点解决了在线请求路径上的状态感知、流控保护、多目标选路与跨池编排；紧接着在[推理集群容量建模与弹性压测标定]({% link _llm/llm_cluster_capacity_autoscaling_and_benchmarking.md %})中，将从排队论与定量建模视角切入，系统推导二维受限排队、P:D 资源配比、延迟预测模型、KEDA + EPP 扩缩容控制律以及基于 `vllm/benchmarks/` 的 Goodput 与 Pareto 容量标定方法。
 
 ---
 

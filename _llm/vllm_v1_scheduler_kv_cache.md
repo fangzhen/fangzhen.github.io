@@ -11,9 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %}#startup-state-layer)完成了模型加载、显存张量绑定与静态分组规划；[KV Cache 管理与核心算法篇]({% link _llm/vllm_v1_kv_cache_internals.md %})承接静态规划产物，建立了共享 `BlockPool`、多组协调器、各组专用 Manager 与逻辑块表寻址，并向上暴露请求级 `KVCacheManager` 窄接口。
-
-本文承接这一控制面边界，聚焦 EngineCore 中 `Scheduler` / `AsyncScheduler` 的核心职责：**维护请求调度状态机与进度账本，在每步受双执行预算与 KV 容量双重约束下编排混合批次（Chunked Prefill + Decode），打包 `SchedulerOutput` 驱动 GPU 前向，并在 `ModelRunnerOutput` 返回后完成进度清算、抢占恢复、异步在途保护与资源释放**。
+在 EngineCore 控制面中，[`KVCacheManager`]({% link _llm/vllm_v1_kv_cache_internals.md %}) 屏蔽了底层块池、前缀哈希与异构缓存组细节，向上暴露请求级窄接口。本文聚焦 `Scheduler` / `AsyncScheduler` 的单步闭环：**维护请求调度状态机与进度账本，在双执行预算与 KV 容量双重约束下编排混合批次（Chunked Prefill + Decode），打包 `SchedulerOutput` 驱动 GPU 前向，并在 `ModelRunnerOutput` 返回后完成进度清算、抢占恢复、异步在途保护与资源释放。**
 
 ```mermaid
 flowchart LR
@@ -368,11 +366,3 @@ vLLM V1 调度器将“请求编排与执行预算”同“异构 KV 缓存物�
 3. 在 `Scheduler._mark_prefix_replay()` 与 `_update_waiting_for_remote_kv()` 中核对 `replay_start` 的计算与外部加载完成后的重放判定逻辑。
 
 </details>
-
-### 系列前后衔接
-
-- [启动与模型抽象]({% link _llm/vllm_v1_startup.md %})：静态配置、模型构建、`G0`–`G3` 分组规划与显存张量绑定。
-- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %})：本文调用的 `KVCacheManager` 窄接口之下的完整实现，包括逻辑块表寻址、`allocate_slots()` 五步编排、`BlockPool` 双端淘汰与防自驱逐、链式哈希与 CoW、HMA 不动点收敛、全谱系 Manager 及 DCP/PCP 块映射。
-- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：承接本文产出的 `SchedulerOutput`（请求 A 推进 64 Token 与四组块号 `[1,2]`、`[3,4]`、`[5]`、`[6]`），追踪 V2 Runner 如何组织 GPU 输入、执行块清零/CoW 与 Flash 40 层前向并异步回传 `ModelRunnerOutput`。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：承接本文第三章第 3 节的调度状态机，深入 `KVConnectorBase_V1` 协议、NIXL Pull/Push、OffloadingConnector 多级卸载与 `MultiConnector` 故障恢复。
-- [请求生命周期]({% link _llm/vllm_v1_request_lifecycle.md %})：串联 Frontend、EngineCore、Scheduler 与 Worker 的端到端流式生成主线。

@@ -10,9 +10,7 @@ invisible: true
 * TOC
 {:toc}
 
-第二部分从推理引擎视角拆解了请求控制流、KV Cache 管理、连续批处理调度与分布式并行架构；第三部分则下潜到硬件与执行底层，回答决定推理吞吐与延迟上限的根本问题：模型计算怎样落在芯片的计算单元与存储层次上，以及为什么不同阶段会撞上截然不同的物理天花板。
-
-作为第三部分的共同前置底座，本章沿**“单卡芯片微架构 → CUDA 执行与异步流水 → 多卡及集群物理互联阶梯 → Roofline 与 $$\alpha\text{-}\beta$$ 性能建模”**建立一套统一的物理图景与定量标尺。后续的低精度量化、核心 GPU 算子、图编译与 CUDA Graph、分布式通信体系以及性能剖析工具链，都将直接复用本章确立的硬件实体与瓶颈模型。
+推理吞吐与延迟上限最终受制于芯片的计算单元、存储层次与互联带宽。本章从单卡 SM 微架构与 CUDA 异步执行出发，建立覆盖机内/集群物理互联阶梯、单卡 Roofline 与多卡 $$\alpha\text{-}\beta$$ 通信模型的底层物理图景与定量标尺。
 
 ---
 
@@ -328,24 +326,6 @@ $$
 2. **显存带宽与访存受限（Memory Bound）**：GPU 持续繁忙、HBM 带宽逼近上限（或因非合并访存、L2 抖动、Shared Memory Bank Conflict 放大无效流量）。常见于 Decode 权重读取、超长上下文 KV 扫描及未融合逐元素算子链。
 3. **算力与流水线受限（Compute / Latency Bound）**：Prefill 大矩阵使 Tensor Core 饱和；或实测 TFLOPS 远低于理论屋顶，根因在于未命中 Tensor Core、维度未对齐、尾波效应或同步屏障阻滞 SM 发射。
 4. **并行通信受限（Communication Bound）**：TP `AllReduce`、PP 流水气泡或 MoE `All-to-All` 暴露在关键路径上，既可能受限于跨机/PCIe 带宽，也可能在小包 Decode 下受限于固定启动延迟 $$\alpha$$ 或慢卡拖尾（Straggler）。
-
----
-
-## 五、总结与后续衔接
-
-本章建立了贯通单卡与集群的底层物理与数学坐标系：
-
-1. **单卡底座**：`GPU → GPC → TPC → SM → Sub-core` 的算力组织与 `Register → SMEM/L1 → L2 → HBM` 的存储阶梯，配合多 Warp 零开销切换实现延迟隐藏；Occupancy、尾波效应与 Host Launch Overhead 共同界定了单卡执行效率边界。
-2. **集群物理阶梯**：从片内 HBM（TB/s）到机内 NVLink/NVSwitch（百 GB/s）再到机间 RDMA（数十 GB/s）存在数量级带宽断层，机内 NUMA 绑定与 GPU–NIC `PIX` 亲和是发挥硬件潜能的前提。
-3. **统一性能模型**：单卡侧用 Roofline 拐点 $$I^\ast = P_{\mathrm{peak}}/\mathrm{BW}_{\mathrm{HBM}}$$ 划清访存与算力边界，多卡侧用 $$\alpha\text{-}\beta$$ 临界包长 $$M^\ast = \alpha\beta$$ 与算力带宽比划清延迟、带宽与重叠边界。
-
-### 章节前后衔接
-
-- [低精度数值格式与量化推理工程]({% link _llm/low_precision_quantization.md %})：沿本章 Roofline 模型从数值位宽切入，展开 FP8/FP4/INT4 格式设计、量化误差控制与推理引擎落地。
-- [LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})：基于本章 SM 与片上存储层次，深入 GEMM、FlashAttention-2/3/4、Paged/Split-KV、MLA 与 Fused MoE 的分块与异步流水实现。
-- [推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})：承接本章 Host Launch Overhead 与异步流机制，系统展开 Piecewise/Full CUDA Graph、`torch.compile` 推理化改造与轻量算子融合。
-- [分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})：在本章物理互联阶梯与 $$\alpha\text{-}\beta$$ 模型之上，深入 RDMA/RoCEv2 协议、Rail-Optimized 组网、NCCL、单边通信（DeepEP/NIXL）及核内计算–通信重叠。
-- [NVIDIA GPU 推理性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})与{% include book_ref.html id="tuning_cases" %}：使用 DCGM、PyTorch Profiler、`nsys` 与 `ncu` 对本章建立的四类瓶颈进行实证定位与端到端实战调优。
 
 ---
 

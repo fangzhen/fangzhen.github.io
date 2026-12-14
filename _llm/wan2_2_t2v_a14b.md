@@ -12,9 +12,7 @@ invisible: true
 
 Wan2.2-T2V-A14B 是通义万相（Wan）开源的文生视频（Text-to-Video）扩散模型系统，支持 480P 与 720P 两种分辨率的 16 FPS 视频生成。模型采用时间步级混合专家（Mixture-of-Experts, MoE）架构，由高噪声专家与低噪声专家两个结构完全对称、参数量各为 14.29B 的三维扩散 Transformer 组成：整个系统总参数量为 **34.385B**（双 DiT 专家合计 **28.577B**，UMT5-XXL 文本编码器 **5.681B**，因果 3D VAE **0.127B**），单次去噪步仅激活其中一个 14.29B 专家网络。
 
-本文假定读者已熟悉 Rectified Flow、潜空间去噪与无分类器引导（CFG）的通用原理，直接进入 **Wan2.2-T2V-A14B** 的模型结构与前向计算链。第一章给出全局计算地图、三阶段执行频次与贯穿全文的 81 帧 720P 样例；随后三章沿“循环前准备 → 40 步采样外循环 → 单步 14.29B 专家网络”的嵌套顺序依次拆解文本条件编码与因果 3D VAE（第二章）、反向流匹配极性与 SNR 双专家路由外循环（第三章）、以及 `WanTransformer3DModel` 的内部算子与精确参数构成（第四章）；第五章汇总全链路张量形状速查表、请求级可配参数边界（去噪步数与视频时长）、Wan2.2-T2V-A14B 与 MiniMax-H3 的架构对照以及 Wan2.2 产品家族的系统边界。
-
-本文主口径以 Hugging Face Diffusers 官方标准推理路径（`WanPipeline`、`WanTransformer3DModel`、`AutoencoderKLWan`、`UMT5EncoderModel`、`UniPCMultistepScheduler`）及发布仓库 `Wan-AI/Wan2.2-T2V-A14B-Diffusers` 的配置与权重为准，并在调度参数与求解器章节显式注明 `vllm-omni` 与官方 `Wan-Video/Wan2.2` 仓库的配置差异。分布式并行切分（FSDP、Ulysses SP）、权重卸载、量化与推理加速缓存属于部署工程范畴，不在本文讨论范围内；内部训练数据配比、美学标注流水线与损失采样分布未在仓库完整公开，正文严格区分已验证源码/配置事实与公式推导结论。
+本文假定读者已熟悉 Rectified Flow、潜空间去噪与无分类器引导（CFG）的通用原理，直接拆解 **Wan2.2-T2V-A14B** 的模型结构与前向计算链。正文主口径以 Hugging Face Diffusers 官方标准推理路径（`WanPipeline`、`WanTransformer3DModel`、`AutoencoderKLWan`、`UMT5EncoderModel`、`UniPCMultistepScheduler`）及发布仓库 `Wan-AI/Wan2.2-T2V-A14B-Diffusers` 的配置与权重为准，并在调度参数与求解器部分显式注明 `vllm-omni` 与官方 `Wan-Video/Wan2.2` 仓库的配置差异；分布式并行切分（FSDP、Ulysses SP）、权重卸载、量化、推理加速缓存以及未公开的训练数据与损失配方不在讨论范围内。
 
 ## 一、Wan2.2-T2V-A14B 整体架构与计算地图
 
@@ -496,7 +494,7 @@ flowchart TB
 
 ## 参考来源与核对版本
 
-- **权重与配置文件（精确核对参数量与超参）**：本地克隆 `Wan-AI/Wan2.2-T2V-A14B-Diffusers`（Git commit `5be7df9619b54f4e2667b2755bc6a756675b5cd7`），含 `model_index.json`、`README.md`、`text_encoder/config.json`、`transformer/config.json`、`transformer_2/config.json`、`vae/config.json`、`scheduler/scheduler_config.json` 及各子模块 `*.safetensors.index.json`。
+- **权重与配置文件（精确核对参数量与超参）**：`Wan-AI/Wan2.2-T2V-A14B-Diffusers`（Git commit `5be7df9619b54f4e2667b2755bc6a756675b5cd7`），含 `model_index.json`、`README.md`、`text_encoder/config.json`、`transformer/config.json`、`transformer_2/config.json`、`vae/config.json`、`scheduler/scheduler_config.json` 及各子模块 `*.safetensors.index.json`。
 - **上游参考源码（核对前向算子与调度公式）**：Hugging Face `diffusers` 主分支源码（`pipeline_wan.py`、`transformer_wan.py`、`autoencoder_kl_wan.py`、`scheduling_unipc_multistep.py`）。
-- **推理生态差异核对**：本地克隆 `vllm-omni`（Git commit `6acff2a58062349cf8349dd39f0bd4b1fd903fe5`，`vllm_omni/diffusion/models/wan2_2/pipeline_wan2_2.py`）。
+- **推理生态差异核对**：`vllm-project/vllm-omni`（Git commit `6acff2a58062349cf8349dd39f0bd4b1fd903fe5`，`vllm_omni/diffusion/models/wan2_2/pipeline_wan2_2.py`）。
 - **架构对照来源**：[MiniMax-H3 的模型架构与音视频联合生成]({% link _llm/minimax_h3.md %})（MiniMax-H3 Base 全链路架构拆解）。

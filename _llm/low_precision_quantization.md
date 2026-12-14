@@ -11,9 +11,9 @@ invisible: true
 * TOC
 {:toc}
 
-[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})确立了大模型推理的两道物理天花板：长提示词的 Prefill 阶段受限于 Tensor Core 浮点吞吐（Compute-bound），逐 token 自回归的 Decode 阶段则受限于 HBM 显存带宽与容量（Memory-bound）。**低精度量化（Quantization）**是同时撬动这两道天花板的最直接工程手段：降低参数与 KV Cache 的存储位宽可直接压缩显存占用并成倍提升 Decode 有效带宽；配合 Hopper/Blackwell 架构原生的 FP8 与 FP4 Tensor Core 指令，Prefill 与大 Batch Decode 的矩阵计算峰值也能同步翻倍甚至四倍提升。
+大模型推理面对两道物理天花板：长提示词的 Prefill 阶段受限于 Tensor Core 浮点吞吐（Compute-bound），逐 token 自回归的 Decode 阶段则受限于 HBM 显存带宽与容量（Memory-bound）。**低精度量化（Quantization）**能够同时撬动这两道天花板：压缩参数与 KV Cache 位宽可直接降低显存占用并提升 Decode 有效带宽；配合 Hopper/Blackwell 原生的 FP8 与 FP4 Tensor Core 指令，Prefill 与大 Batch Decode 的算力峰值也能同步翻倍乃至四倍提升。
 
-然而，比特数的压缩伴随着动态范围收缩与舍入噪声放大。在千亿参数、超长上下文和复杂推理链场景下，粗粒度的截断会迅速引发激活离群值失真、注意力分布偏移乃至长程推理崩塌。本章沿**“数值编码与硬件算力 → 量化数学与误差控制 → 权重/激活/KV 分层策略 → vLLM V1 引擎落地与开销边界”**的主线，建立一套可直接用于工程选型与源码落地的低精度推理体系。
+然而，比特数压缩伴随着动态范围收缩与舍入噪声放大，粗粒度截断在千亿参数、超长上下文和复杂推理链场景下容易引发激活离群值失真、注意力分布偏移乃至长程推理崩塌。本章从数值编码与量化误差控制出发，系统梳理权重、激活与 KV Cache 的分层策略以及 vLLM V1 中的引擎落地边界。
 
 ---
 
@@ -495,18 +495,6 @@ flowchart LR
 1. **分布漂移快速体检（秒级/分钟级）**：在固定校准集上对比 BF16 基线与量化模型的逐 token Logits 的 **KL 散度**与 **Top-1 / Top-5 吻合率**。相比最终抽样结果，KL 散度对细微数值退化极度敏感，能快速定位是哪一层、哪一个算子或 `scale` 转换出了错（例如平台 `fnuz` 2 倍缩放漏乘、融合权重 scale 广播维度错位）。
 2. **高敏感业务基准（分钟级/小时级）**：重点覆盖对单 token 翻转零容忍的任务——数学/代码多步推理（GSM8K / MATH / LiveCodeBench）、长上下文大海捞针（NIAH / RULER，专门暴露 KV Cache 量化截断）以及结构化 JSON / Tool Calling 准确率。
 3. **异常排查定位顺序**：遇到精度骤降时，按“**敏感层排除检查**（`lm_head` / Router Gate / 压缩器是否被误量化）→ **KV Cache 单独退回 BF16 对照**（隔离权重激活误差与 KV 缓存误差）→ **激活切换为动态量化或缩小块粒度**（排查离线静态 `input_scale` 失配与离群值截断）→ **启用确定性/逐层反量化对照**（如 vLLM `VLLM_BATCH_INVARIANT` 路径核对自定义融合核是否引入数值 bug）”四步二分定位。
-
----
-
-## 五、总结与后续衔接
-
-低精度量化是横跨**硬件微架构、数值分析与推理引擎工程**的系统性权衡：
-
-1. **格式与硬件对齐**：从 `BF16` 到 `FP8 (E4M3)` 再到微缩放 `MXFP4` / `NVFP4`，演进的核心是以极低的块级缩放元数据换取指数动态范围，从而同时兑现 HBM 带宽压缩与 Tensor Core 原生算力翻倍。
-2. **误差控制兼顾舍入精度与离群值**：对称与细粒度分块是硬件友好的基石；面对低比特固有舍入误差与系统性激活离群值，通道缩放（SmoothQuant/AWQ）、二阶补偿（GPTQ）、正交旋转（QuaRot/SpinQuant）与原生块量化训练构成了互补工具箱。
-3. **引擎落地决胜于细节**：在 vLLM V1 中，`QuantizationConfig` 与 `QuantizeMethodBase` 将存储加载、离线重排与热路径算子解耦；而线上真实吞吐是否达标，取决于动态量化融合、敏感层保护、对齐打包以及面向目标并发区间的精度组合选型。
-
-本章承接[硬件与性能模型篇]({% link _llm/gpu_architecture_and_perf_model.md %})的 Roofline 边界，确立了数值格式与量化策略体系。后续各章沿系统栈逐层展开：[LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})拆解低精度 GEMM、FlashAttention、MLA 与 Fused MoE 如何在片上寄存器与 SRAM 中跑满 Tensor Core；[推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})展开动态量化与上游算子的编译融合；[分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})利用低比特压缩削减跨机通信流量；[性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})则提供实证度量量化端到端收益的方法。
 
 ---
 

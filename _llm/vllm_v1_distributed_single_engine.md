@@ -11,7 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-在前序的[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})、[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})与[Worker 与 ModelRunner 篇]({% link _llm/vllm_v1_worker_model_runner.md %})中，主干推演聚焦在 $$\text{PP}=\text{PCP}=\text{DCP}=1$$ 的单段执行路径上。`EngineCore` 本质上是**调度边界**而非 GPU 数量或物理节点边界：单个 `EngineCore` 可以驱动一张卡，也可以同时驱动跨多卡甚至多节点的多个 Worker。
+`EngineCore` 本质上是**调度边界**而非 GPU 数量或物理节点边界：单个 `EngineCore` 可以驱动一张卡，也可以同时驱动跨多卡甚至多节点的多个 Worker。
 
 按**控制面边界与步内同步耦合度**，vLLM V1 的分布式体系分为三层：
 
@@ -775,11 +775,3 @@ flowchart LR
 | PCP 双块切分与全收集 | `vllm/v1/worker/gpu/pcp_manager.py::PCPManager`、`vllm/v1/attention/ops/pcp.py` |
 | 全局 KV 分组、容量对齐与 TP 副本识别 | `vllm/v1/core/kv_cache_planning.py::{get_global_kv_cache_groups,generate_scheduler_kv_cache_config,kv_cache_groups_tp_replicas}` |
 | DCP 虚拟块、交错槽位与 MLA/GQA 合并 | `vllm/v1/worker/gpu/{block_table.py,cp_utils.py}`、`vllm/v1/attention/ops/dcp.py::{cp_lse_ag_out_rs,dcp_a2a_lse_reduce}`、`vllm/model_executor/layers/attention/mla_attention.py`、`vllm/v1/attention/backends/{flash_attn.py,flashinfer.py}`、`vllm/config/vllm.py::VllmConfig.adjust_dcp_kv_cache_interleave_size` |
-
-### 系列前后衔接
-
-- [启动流程与模型抽象]({% link _llm/vllm_v1_startup.md %})：上游配置解析与静态规划流程，本文的分布式通信组、TP/PP 权重切分与全局 KV 规划在其阶段内完成初始化。
-- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-table)：介绍控制面的逻辑块表、物理块池与前缀缓存管理，是本文统一块号与 DCP 虚拟块的基础。
-- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：V2 `GPUModelRunner` 数据面主线，本文的 `PPHandler`、`PCPManager` 与 `BatchSharder` 均挂接在其 `execute_model` / `sample_tokens` 生命周期中。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：分布式体系第三层（跨实例松耦合数据面），通过 `kv_cache_groups_tp_replicas()` 与 `cp_kv_cache_interleave_size` 在支持的布局兼容边界与本文单引擎并行对接。
-- [大规模 MoE 分布式并行]({% link _llm/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 `DP` 锁步协同、Wide-EP、MoE SP、All-to-All 后端谱系、DBO 微批重叠与 EPLB / Elastic EP。

@@ -11,9 +11,9 @@ invisible: true
 * TOC
 {:toc}
 
-[LLM 推理核心 GPU 算子原理与优化]({% link _llm/llm_gpu_kernels.md %})深入单算子内部，展示了 GEMM、FlashAttention、MLA 与 Fused MoE 借片上分块与异步流水逼近硬件算力或显存带宽极限的机理。然而，将数十个顶级单算子拼接成完整的 40–80 层大模型并在 PyTorch Eager 模式下执行时，端到端 Decode 吞吐往往仍远低于算子耗时之和。问题出在**算子之外的执行框架层**：每层重算子之间夹杂着十余个轻量访存算子（残差加、RMSNorm、RoPE、动态量化、SwiGLU、张量视图重排），在中小批量 Decode 场景下，单步推理需要从 CPU 发射数千个微秒级 Kernel，导致 **Host 端发射开销压过 GPU 实际计算时间**，并在各小算子间反复读写 HBM 浪费带宽。
+将数十个高度优化的单算子拼接成 40–80 层大模型并在 PyTorch Eager 模式下执行时，端到端 Decode 吞吐往往仍远低于算子耗时之和。问题出在**算子之外的执行框架层**：每层重算子之间夹杂着十余个轻量访存算子（残差加、RMSNorm、RoPE、动态量化、SwiGLU、张量视图重排），在中小批量 Decode 下，单步需要从 CPU 发射数千个微秒级 Kernel，导致 **Host 端发射开销压过 GPU 实际计算时间**，并在各小算子间反复读写 HBM 浪费带宽。
 
-解决这一系统瓶颈需要把优化视角从“单个 Kernel”抬升到**“整图执行与编译编排”**。本章承接[硬件与性能模型篇]({% link _llm/gpu_architecture_and_perf_model.md %})的异步流与 Launch Overhead 机制、[低精度量化篇]({% link _llm/low_precision_quantization.md %})的动态量化开销问题，以及第二部分的图捕获预热与运行时派发，沿**“CPU Launch 瓶颈与静态 CUDA Graph 边界 → vLLM V1 分段/全量/可中断图体系 → TorchDynamo/Inductor 一次追踪与自定义算子契约 → 内核融合与 PostGrad Pass 流水线 → DeepSeek-V4.1-Flash 软硬协同 → 编译缓存、冷启动与显存权衡”**展开系统剖析。
+解决这一系统瓶颈需要把优化视角从单个 Kernel 抬升到**整图执行与编译编排**。本章结合 vLLM V1 实现，解析静态/分段/可中断 CUDA Graph 捕获体系、`torch.compile` 推理化裁剪、PostGrad 内核融合流水线以及 DeepSeek-V4.1-Flash 的软硬协同编排。
 
 ---
 
@@ -392,26 +392,6 @@ stage1.l20kv -> brk.trim: "切出至 Eager 段" {class: edge-label}
 | **极致低延迟 Decode（PD 分离 D 节点）** | `FULL` / `FULL_DECODE_ONLY`（配合紧致小步长 Bucket 与小 `max_cudagraph_capture_size`）；特定平台启用 `specialized_decode` | D 节点基本无长 Prefill，去掉大尺寸 `PIECEWISE` 捕获既加快启动又释放显存给 KV Cache；缩小最大捕获桶防高水位挤压显存 |
 | **长上下文 Prefill 节点（PD 分离 P 节点）** | `VLLM_COMPILE`（融合 Pass 开启）+ `NONE` 或轻量 `PIECEWISE` | P 节点单步达数千 Token、完全处于 Compute-bound，CPU Launch 占比微乎其微，省去大量 CUDA Graph 捕获可腾出更多显存与启动时间 |
 | **功能开发 / 模型调试 / 精度逐比特复现** | 调试期用 **`O0`**（`NONE` Eager）或 `evaluate_guards=True`；确定性复现时开启 `VLLM_BATCH_INVARIANT` | 确定性模式会自动关闭 `benchmark_combo_kernel` 等非确定调优；调试 `CUDA_ERROR_STREAM_CAPTURE_UNSUPPORTED` 时优先检查同步点、动态分配与 `@eager_break_during_capture` 嵌套顺序 |
-
----
-
-## 七、总结、源码导航与后续衔接
-
-推理图编译、CUDA Graph 与内核融合共同解决了“顶级单算子如何高效编排为低气泡整图执行”的系统工程难题，其核心思想可归结为四点：
-
-1. **分离动态规划与静态执行**：以 `FULL_AND_PIECEWISE` 双态切换与 Bucket 查表填充，让动态连续批处理无缝享受静态 CUDA Graph 的 $$O(1)$$ 硬件发射红利；面对跨设备异步预取与批中途裁剪等高级形态，用运行时 `BreakableCUDAGraphWrapper` 替代僵硬的静态切分。
-2. **为推理裁剪编译器假设**：通过“符号化 Token 维 + 一次追踪 + 丢弃运行时 Guard + 同构层去重缓存”，把通用训练编译器 `torch.compile` 驯化为低延迟、可预测、无在线重编译抖动的推理底座。
-3. **自动代码生成与规则融合双轮驱动**：借助 `direct_register_custom_op` 与函数化往返（`auto_functionalized` → 融合 Pass → `FixFunctionalizationPass`），在无副作用纯函数 IR 上安全串联 Inductor Triton 自动融合与高价值手写融合核（AllReduce/Norm/Quant/RoPE/KV），同步削减内核发射数与中间激活 HBM 流量。
-4. **把图编排前置到模型架构设计**：DeepSeek-V4.1-Flash 的错移 Single-Pass mHC、Engram 异步主机预取以及 CED 层间有界重放嵌套图，证明前沿模型与推理编译器已形成双向协同——算法主动暴露可融合、可预取、可裁剪的结构边界，执行引擎则用图中断、副流与特化融合核将其兑现为真实吞吐。
-
-### 章节前后衔接
-
-- **承接前序章节**：本章在整图编译与执行编排层闭环了[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})（异步流与 Launch Overhead）、[低精度量化篇]({% link _llm/low_precision_quantization.md %})（动态量化融合开销）、[核心 GPU 算子篇]({% link _llm/llm_gpu_kernels.md %})（自定义重算子接入），以及第二部分启动捕获、ModelRunner 派发与 DeepSeek-V4.1-Flash 的软硬协同架构。
-- **衔接后续章节**：
-  - [分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})在多卡与集群维度展开 RDMA、NCCL、单边通信，以及将通信与本章融合算子、CUDA Graph 深度结合的核内融合与双微批重叠实现；
-  - [NVIDIA GPU 推理性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})提供了用 `nsys`（含 CUDA Graph 节点展开 `--cuda-graph-trace=node`）量化观测 CPU Launch 气泡、内核融合前后 HBM 流量变化与副流重叠效果的实操工具链；
-  - {% include book_ref.html id="tuning_cases" %}将把前序硬件模型、量化、核心算子、图编译与通信重叠串联为中低并发 Decode、长上下文 Prefill 与多卡 MoE 的端到端实战调优闭环；
-  - 第四部分{% include book_ref.html id="distributed_training" %}还将对比推理静态图与训练期 `torch.compile`（含反向传播、Activation Checkpointing 与梯度同步融合）的异同。
 
 ---
 

@@ -13,7 +13,7 @@ invisible: true
 
 当推理服务进入长上下文与高并发阶段，单实例 GPU 显存往往同时承受两重压力：其一，Prefill 阶段的计算密集特性与 Decode 阶段的访存带宽特性相互干扰，集群需要将二者拆分到独立的 Prefill 池与 Decode 池（PD 分离）；其二，多轮对话与热点系统提示词的复用跨度远超单机显存容量，需要把冷热 KV Cache 分层卸载到主机内存（CPU RAM）乃至共享文件、对象存储或邻近节点。
 
-vLLM V1 将这两类看似不同的需求收口到同一套运行时扩展层——**V1 KV Connector**（`vllm/distributed/kv_transfer/kv_connector/v1/`），源码基线固定在 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)。全文按 **“全局定位与双路径（一） → 统一单步底座与协议（二） → 横向 PD 分离实现（三）与纵向分层卸载实现（四） → HMA/多后端组合/多卡容错横切层（五） → 可观测性与路由协同（六）”** 的层次递进展开。
+vLLM V1 将这两类需求收口到同一套运行时扩展层——**V1 KV Connector**（`vllm/distributed/kv_transfer/kv_connector/v1/`），源码基线固定在 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)。本文从统一协议底座出发，分别拆解横向 PD 分离（NIXL）与纵向分层卸载（OffloadingConnector）的实现机制、多后端组合容错及可观测性接口。
 
 ---
 
@@ -707,13 +707,3 @@ vLLM V1 KV Connector 通过“**控制面窄状态机 + 数据面零侵入钩子
 | NIXL PD 分离（Pull / Push） | `vllm/distributed/kv_transfer/kv_connector/v1/nixl/{connector,metadata,tp_mapping,base_scheduler,base_worker,pull_scheduler,pull_worker,push_scheduler,push_worker}.py` |
 | Offloading 与多级 Tiering | `vllm/distributed/kv_transfer/kv_connector/v1/offloading_connector.py`；`vllm/distributed/kv_transfer/kv_connector/v1/offloading/{config,scheduler,worker,canonical_mapping}.py`；`vllm/v1/kv_offload/{base.py,file_mapper.py,cpu/,tiering/}` |
 | 组合编排与多 Rank 聚合 | `vllm/distributed/kv_transfer/kv_connector/v1/multi_connector.py::MultiConnector`；`vllm/distributed/kv_transfer/kv_connector/utils.py::{KVOutputAggregator,TransferTopology}` |
-
-### 系列前后衔接
-
-- [启动与模型抽象]({% link _llm/vllm_v1_startup.md %})：静态配置、模型构建、`G0`–`G3` 分组规划与显存张量绑定，是 KV Connector 注册显存与校验兼容性的起点。
-- [请求生命周期]({% link _llm/vllm_v1_request_lifecycle.md %})：串联 OpenAI API、`SamplingParams`、`EngineCoreRequest`、`OutputProcessor` 与流式响应主线，承接本文 `kv_transfer_params` 的端到端流转。
-- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %})：本地 `BlockPool`、链式前缀哈希、`MambaManager` 边界状态与分布式块映射，是理解外部键构造与源块保护的基础。
-- [调度器与单步执行闭环]({% link _llm/vllm_v1_scheduler_kv_cache.md %})：聚焦单步预算、抢占、异步调度占位与 DeepSeek-V4.1 Flash 的 SWA 有界重放主干。
-- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：展开 V2 Runner 组织输入批次、执行块清零/CoW、模型前向与驱动 `ActiveKVConnector` 的精确上下文。
-- [单引擎分布式并行]({% link _llm/vllm_v1_distributed_single_engine.md %})：分布式体系第一层，剖析单个 `EngineCore` 内的 TP、PP、PCP 与 DCP 张量布局，与本文 NIXL 异构映射及 `CanonicalPageMapping` 直接对接。
-- [大规模 MoE 分布式并行]({% link _llm/vllm_v1_distributed_moe.md %})：分布式体系第二层，展开跨引擎 DP 锁步与 Wide-EP；PD 分离集群中 P 池与 D 池可各自独立运行 Wide-EP，两池之间经本文的 KV Connector 按请求交接状态。

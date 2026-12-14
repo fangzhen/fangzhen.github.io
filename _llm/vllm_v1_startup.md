@@ -779,16 +779,6 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 - **影响跨组件协作的差异通过窄接口向上声明**：多模态输入与原始 token 保留通过 `SupportsMultiModal` 与 `requires_raw_input_tokens` 声明，异构缓存需求通过 `KVCacheSpec` 子类向上申报。
 - **改变存储分配与回收语义的差异才进入规划器与缓存管理器**：如压缩比 `tokens_per_state`、滑窗淘汰与每请求单块的环形缓冲。
 
-### 系列后续阅读
-
-本文覆盖了从 `vllm serve` 启动到模型配置、模块树与 KV Cache 绑定就绪的完整建立过程。运行期链路按产物交接顺序展开于以下几篇：
-
-- [KV Cache 管理与核心算法]({% link _llm/vllm_v1_kv_cache_internals.md %})：承接本文规划完成的 4 组 `scheduler_kv_cache_config` 与统一 `num_blocks`，深入运行期逻辑块表寻址、共享 `BlockPool`、自动前缀缓存与 CoW、异构多组协调及分布式块映射。
-- [调度器与单步执行闭环]({% link _llm/vllm_v1_scheduler_kv_cache.md %})：承接 `KVCacheManager` 窄接口，追踪 `Scheduler.schedule()` / `update_from_output()` 单步预算分配、Flash 运行切片、异步调度、抢占与外部 KV 接入。
-- [Worker 与 ModelRunner]({% link _llm/vllm_v1_worker_model_runner.md %})：承接本文加载好的模块树与已绑定张量以及调度器产出的 `SchedulerOutput`，追踪 V2 Runner 如何同步块表、执行块清零/CoW、跑完 Flash 40 层前向并异步回传采样结果。
-- [外部 KV 传输、PD 分离与分层卸载]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})：横向展开 KV Cache 跨越单实例 GPU 显存边界后的 Connector 协议、NIXL PD 分离与多级分层卸载。
-- [请求生命周期]({% link _llm/vllm_v1_request_lifecycle.md %})：站在端到端视角，将 Frontend、EngineCore、Scheduler 与 Worker 串回一次完整的流式生成链路。
-
 ### 源码导航
 
 | 主题 | 固定基线（`0c81a0371`）中的关键入口 |

@@ -11,9 +11,9 @@ invisible: true
 * TOC
 {:toc}
 
-[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})确立了从片内 HBM 到机内 NVLink/NVSwitch 再到机间 RDMA 网络的四级带宽阶梯，并用 $$\alpha\text{-}\beta$$ 模型与计算–通信重叠临界条件划定了延迟受限区与带宽受限区的物理边界；随后三章依次在单卡维度打通了低精度量化、核心算子与图编译融合。
+当推理或训练跨越单卡乃至单机边界时，片内 HBM、机内 NVLink/NVSwitch 与机间 RDMA 之间存在数量级的带宽断层。如何让软件通信栈贴合物理拓扑跑满线速、在极小包 Decode 下压低固定延迟 $$\alpha$$，并打破计算与通信之间的串行依赖，直接决定了 TP、CP、PP、Wide-EP 与 PD 分离等大规模并行的扩展效率。
 
-当推理或训练跨越单卡乃至单机边界时，如何让软件通信栈贴合物理拓扑跑满线速、在极小包 Decode 下压低固定延迟 $$\alpha$$，并打破计算与通信之间的串行依赖，直接决定了大规模并行（TP、CP、PP、Wide-EP 与 PD 分离）的扩展效率。本章沿**“跨卡/跨机传输底座与集群组网 → 集合通信 NCCL 与机内小包优化 → 面向 Wide-EP 与 PD 分离的单边通信体系 → 计算–通信核内融合与细粒度重叠 → 通信体检、排障陷阱与并行映射指南”**展开，构筑贯通分布式推理与分布式训练的底层通信优化体系。
+本章从跨卡/跨机传输底座与集群组网出发，剖析集合通信（NCCL 与机内小包优化）、单边通信（DeepEP 与 NIXL）、计算–通信核内融合重叠以及典型通信排障与并行映射原则。
 
 ---
 
@@ -355,24 +355,6 @@ mega: "方案 B：SM100 单核持久融合 (DeepGEMM MegaMoE)" {
 | **Wide-EP（大规模专家并行）** | 每层 MoE 2 次非对称 `All-to-All`（Dispatch + Combine） | 优先 MNNVL 域内；跨机依赖 **Rail-Optimized + DeepEP（两级去重 / IBGDA 单边）** | 结合 FP8 传输压缩、DBO/MegaMoE 重叠与 EPLB 负载均衡压低热点 Incast |
 | **DP / ZeRO / FSDP** | 训练每步梯度 `ReduceScatter` + 参数 `AllGather`（推理 DP 仅轻量元数据同步） | **跨机 Scale-Out（沿同轨 Rail 1 跳闭环）** | 训练期通过逐层预取与反向计算重叠隐藏跨机通信 |
 | **PD 分离 KV 迁移 / RL 权重同步** | 请求级或迭代级 GB 级单向大块突发传输 | **独立 Scale-Out RDMA 后端网（与前端业务网物理隔离）** | 使用 NIXL 异步单边批量搬运或 RDMA Broadcast，避免挤占推理尾延迟 |
-
----
-
-## 六、总结与后续衔接
-
-分布式通信优化的本质，是在机内 NVLink/NVSwitch 与机间 RDMA 网络的物理约束上，通过**协议栈下沉、算法匹配拓扑、单边解除同步**与**核内计算重叠**四个层次持续压榨端到端效率：
-
-1. **传输与网络底座**：机内依托 CUDA IPC / VMM 共享显存，跨机依托 GPUDirect RDMA 内核旁路、可控拥塞网络（IB / 精细调参的 RoCEv2）与 Rail-Optimized 轨道组网将高频跨机流量收敛在 1 跳 Leaf 之内。
-2. **软件通信双轨演进**：规则对称的块同步负载由 **NCCL**（Ring / Double Binary Tree / NVLS / LL128 / GIN）与机内 Direct P2P / SymmMem 把持；动态稀疏 Wide-EP 与弹性异构 PD 分离则分别转向 **NVSHMEM/IBGDA（DeepEP）** 与 **NIXL** 单边体系。
-3. **打破串行依赖**：在算子与引擎边界，TP 靠 `AllReduce + RMSNorm` 核内融合、Tile 级流水与 `multimem` Epilogue 直驱消融通信开销；EP 靠 DBO 双微批交错与 SM100 持久化 `MegaMoE` 将跨机通信隐藏在计算之后。
-
-### 章节前后衔接
-
-- **承接前序章节**：本章直接承接[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})的物理拓扑与 $$\alpha\text{-}\beta$$ 模型，并与[低精度量化篇]({% link _llm/low_precision_quantization.md %})（FP8 压缩传输）、[核心 GPU 算子篇]({% link _llm/llm_gpu_kernels.md %})（GEMM/MoE 算子）及[图编译与融合篇]({% link _llm/llm_graph_compile_and_fusion.md %})（CUDA Graph 与融合 Pass）闭合，同时补齐第二部分 PD 分离、单引擎并行与跨引擎 Wide-EP 的底层通信机理。
-- **衔接后续章节**：
-  - [NVIDIA GPU 推理性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})提供用 DCGM（`NVLTX`/`NVLRX`）与多卡 `nsys` 实证观测暴露通信时间、SM 争抢与 Straggler 慢卡效应的剖析方法；
-  - {% include book_ref.html id="tuning_cases" %}通过多卡 MoE 与 PD 分离实战案例串联完整调优闭环；
-  - 第四部分{% include book_ref.html id="distributed_training" %}与{% include book_ref.html id="rl_post_training" %}将直接复用本章的通信底座，展开千卡级 3D/5D 并行通信掩盖与训推分离 RDMA 权重同步。
 
 ---
 

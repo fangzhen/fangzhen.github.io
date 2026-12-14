@@ -11,9 +11,9 @@ invisible: true
 * TOC
 {:toc}
 
-[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})确立了单卡 SM 微架构、片上存储层次与 Roofline 边界，[低精度数值格式与量化推理工程]({% link _llm/low_precision_quantization.md %})则从数值编码与块缩放角度压缩了访存字节并抬高了算力屋顶。然而，硬件标称的数千 TFLOPS 低精度算力与数 TB/s HBM 带宽不会自动兑现，推理系统能否真正逼近 Roofline 上界，取决于核心 GPU 算子（Kernel）能否把算法结构精准映射到芯片的存储层次与异步执行流水线上。
+硬件标称的数千 TFLOPS 低精度算力与数 TB/s HBM 带宽不会自动兑现；推理系统能否逼近 [Roofline]({% link _llm/gpu_architecture_and_perf_model.md %}) 上界，取决于核心 GPU 算子（Kernel）能否把算法结构精准映射到片上存储层次与异步执行流水线上。
 
-大语言模型推理的单卡核心耗时高度集中在三类重算子：**稠密/低精度线性投影（GEMM）**、**多形态注意力（FlashAttention、PagedAttention、MLA 与稀疏注意力）**，以及**稀疏混合专家（Fused MoE）**。本章以 **NVIDIA Hopper（SM90）** 为核心微架构参照，向上溯源至 **Ampere（SM80）** 的异步演进起点，向下延伸至 **Blackwell（SM100）** 的新一代张量内存（TMEM）与微缩放原生指令，沿**“片上分块与低精度 GEMM 底座 → 标准 FlashAttention 演进 → 推理服务化 Paged/Split-KV 注意力 → MLA 与 DeepSeek-V4.1-Flash 稀疏注意力内核 → Fused MoE 分组计算”**展开剖析（多卡维度的计算–通信核内融合与重叠将在[分布式通信体系篇]({% link _llm/gpu_cluster_topology_and_comm.md %})统一展开）。
+大语言模型推理的单卡核心耗时集中在三类重算子：**稠密/低精度线性投影（GEMM）**、**多形态注意力（FlashAttention、PagedAttention、MLA 与稀疏注意力）**与**稀疏混合专家（Fused MoE）**。本章以 **NVIDIA Hopper（SM90）** 为核心微架构参照，兼顾 **Ampere（SM80）** 与 **Blackwell（SM100）** 的代际演进，聚焦单卡算子的片上分块、异步流水与引擎后端实现。
 
 ---
 
@@ -602,19 +602,10 @@ MoE 在大批量 Prefill 下计算密集、效率极高；一旦进入中小批�
 
 ---
 
-## 六、总结、源码导航与后续衔接
-
-纵览从低精度 GEMM、FlashAttention-2/3/4、Paged/Split-KV、MLA/CSA2 稀疏注意力到 Fused MoE 的单卡算子演进，底层贯穿四条跨硬件代际不变的工程法则：
-
-1. **片上复用优先（On-chip Reuse）**：一切融合与分块的终极目标是削减 HBM 往返——GEMM 依靠 Shared Memory 分块、XOR Swizzle 与 L2 Rasterization，FlashAttention 依靠 Online Softmax 消除 $$N^2$$ 物化，MLA 依靠 $$K/V$$ 同源压缩复用，Mega-Attention 消除前后小算子落盘。
-2. **异步解耦与角色特化（Asynchrony & Specialization）**：硬件从 Ampere `cp.async` 演进至 Hopper TMA/Warp Specialization 再到 Blackwell TMEM/单线程 UMMA，核心趋势都是把**数据搬运、矩阵乘与非矩阵乘（SFU/量化）**拆给不同硬件单元和 Warp 角色并行推进，消除互相等待的气泡。
-3. **化不规则为规则（Regularizing Irregularity）**：面对变长请求、非连续 Paged KV、稀疏 Top-K 选行与动态 MoE 路由，内核通过 AOT 持久化 Tile 调度、Split-KV 分片、`moe_align_block_size` 对齐补块或静态 Masked 3D 槽位，把离散碎片重新折叠为 Tensor Core 偏爱的规整稠密计算块。
-4. **模型结构与硬件微架构双向奔赴（Co-design）**：DeepSeek-V4.1-Flash 的 528 B/tok MXFP8 压缩 KV、两级稀疏索引与 4-bit 路由专家，印证了前沿 LLM 推理性能突破来自算法形态与 GPU 硬件约束的联合设计。
-
-在引擎工程架构上，vLLM V1 针对 Fused MoE 采用的**正交模块化抽象**（`FusedMoEKernel` 将通信与格式准备 `FusedMoEPrepareAndFinalize` 同纯专家矩阵乘 `FusedMoEExperts` 彻底解耦，经由 `Standard` / `BatchedExperts` 两种激活契约对接）有效避免了后端与通信底座的 $$M \times N$$ 组合爆炸。
+## 参考资料与版本边界
 
 <details markdown="1">
-<summary>源码导航：vLLM V1 单卡核心算子后端全景映射（基线 `0c81a0371`）</summary>
+<summary>源码导航：vLLM V1 单卡核心算子后端全景映射（基线 0c81a0371）</summary>
 
 | 算子家族 | 核心抽象与代表后端 | 源码路径（`vllm/`） | 目标硬件与关键机制 |
 | --- | --- | --- | --- |
@@ -623,19 +614,6 @@ MoE 在大批量 Prefill 下计算密集、效率极高；一旦进入中小批�
 | **Fused MoE 正交架构** | `FusedMoEKernel` = `FusedMoEPrepareAndFinalize` × `FusedMoEExperts`<br>专家核：`TritonExperts` / `CutlassExperts*` / `DeepGemm*Experts` / `BatchedDeepGemmExperts` / `MarlinExperts` | `model_executor/layers/fused_moe/modular_kernel.py`<br>`model_executor/layers/fused_moe/moe_align_block_size.py`<br>`model_executor/layers/fused_moe/experts/`<br>`model_executor/layers/fused_moe/prepare_finalize/` | 通信准备与专家矩阵乘解耦；支持 `moe_align_block_size` 对齐与 Contiguous/Masked 双路径 |
 
 </details>
-
-### 章节前后衔接
-
-- **承接前序章节**：本章直接建立在[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})（SM 微架构、片上存储与 Roofline）与[低精度数值格式与量化推理工程]({% link _llm/low_precision_quantization.md %})（FP8/FP4 块缩放与 W4A16）之上，并在算子内核层闭合了第二部分（Paged KV、MLA/CSA2、ModelRunner 与 Fused MoE）的底层计算机理。
-- **衔接后续性能工程与训练章节**：
-  - [推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})把视角从单个重算子拉高到整图执行层，剖析 `torch.compile`、Piecewise CUDA Graph、轻量算子链融合与 CPU Launch 开销治理；
-  - [分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})在多卡与集群维度进一步展开 RDMA、NCCL、单边通信，以及将通信与本章 GEMM / MoE 算子融合重叠的核内实现；
-  - [NVIDIA GPU 推理性能剖析工具链与方法论]({% link _llm/nvidia_gpu_inference_profiling.md %})与{% include book_ref.html id="tuning_cases" %}提供用 `nsys` 与 `ncu` 实证诊断本章各类内核（Tensor Core 利用率、Bank Conflict、Warp Stall 与尾波效应）的系统方法与端到端实战案例；
-  - 第四部分{% include book_ref.html id="distributed_training" %}还将继续复用本章的 FlashAttention 与 Grouped GEMM 底座（并扩展至反向传播路径）。
-
----
-
-## 参考资料与版本边界
 
 - **vLLM 源码基线**：锁定修订 `0c81a0371f586cc50a0daad6d216fbac21cf1a2d`（2026-10-29），重点核对 `vllm/v1/attention/backends/`（`flash_attn.py`、`flashinfer.py`、`mla/`）、`vllm/model_executor/layers/sparse_mqa_indexer.py`、`vllm/models/deepseek_v41/nvidia/flash_mla_mega_attn.py` 及 `vllm/model_executor/layers/fused_moe/`。
 - **对照模型基线**：`DeepSeek-V4.1-Flash-1017` 锁定修订 `1bae0e1088993b9b82de08f59de5be5a34e42170`（2026-10-17），核对 CSA2 两级索引器（`candidate_block_size=8`、`candidate_topk_blocks=2048`、`index_topk=512`）、压缩条目与 384 路由专家结构。

@@ -11,9 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-MiniMax-H3 是一个支持文本、图像、视频与音频条件输入，并原生联合生成 24 FPS 视频与 32 kHz 立体声的扩散模型系统。本文聚焦已开源的 **MiniMax-H3 Base** 常规全注意力、Euler 推理路径，涵盖文生音视频（`T2VA`）、首尾帧生音视频（`FL2VA`）与多模态参考生音视频（`Ref2VA`）三类任务，沿着完整前向计算链拆解其生成机制与模型架构。
-
-文章面向熟悉 Transformer 但尚未接触扩散模型的读者：第一章先用一章篇幅建立扩散生成与 Rectified Flow 的通用直觉（已熟悉扩散模型的读者可直接收起或跳过）；第二章进入 MiniMax-H3 本体，给出全局计算地图、三阶段执行频次与抽象张量符号；随后四章严格按“循环前准备 → 50 步采样外循环 → 单步 33B 速度网络”的时间线与内外嵌套顺序依次拆解——多模态潜空间编解码（第三章）、单流打包与 3D MM-RoPE（第四章）、双时间表外循环与条件锚定（第五章）以及 H3-Omni-Transformer 单步前向（第六章）；第七章汇总全链路张量形状、推理配置与系统边界。
+MiniMax-H3 是一个支持文本、图像、视频与音频条件输入，并原生联合生成 24 FPS 视频与 32 kHz 立体声的扩散模型系统。本文聚焦已开源的 **MiniMax-H3 Base** 常规全注意力、Euler 推理路径，涵盖文生音视频（`T2VA`）、首尾帧生音视频（`FL2VA`）与多模态参考生音视频（`Ref2VA`）三类任务，沿着完整前向计算链拆解其生成机制与模型架构（第一章先建立扩散生成与 Rectified Flow 的通用直觉，已熟悉扩散模型的读者可直接跳过）。
 
 为保持信息口径清晰，正文明确区分四类来源：**官方 README 公开描述**、**发布权重配置与自带 VAE 源码**、**vLLM-Omni 适配实现的具体行为**，以及**由公式和配置推导得出的结论**。推理工程优化（并行切分、量化、算子特化、参考 KV 缓存与 AdaLN 缓存实现）及派生加速变体不在本文范围；内部训练损失权重、时间采样分布与数据配方未公开，正文只讨论通用 Rectified Flow 机制与官方确认的 CFG 蒸馏事实。
 
@@ -993,14 +991,14 @@ $$
 
 ## 参考来源与核对版本
 
-本文全部架构尺寸、张量形状、公式与行为细节均对照以下本地固定版本仓库静态核对：
+本文全部架构尺寸、张量形状、公式与行为细节均对照以下固定版本仓库静态核对：
 
-1. **MiniMax-H3 官方发布仓**（`/home/daneel/develop/upstream/MiniMax-H3`，Git HEAD `12253298adb81e36757eabebb81d2ba1c0cc70cc`）：
+1. **MiniMax-H3 官方发布仓**（`MiniMaxAI/MiniMax-H3`，Git commit `12253298adb81e36757eabebb81d2ba1c0cc70cc`）：
    - 系统与模型说明：`README.md`、`model_index.json`、`FL2VA/model_index.json`、`Ref2VA/model_index.json`；
    - 主干与调度配置：`transformer/config.json`、`transformer_ref/config.json`、`transformer/diffusion_pytorch_model.safetensors.index.json`、`text_encoder/config.json`、`tokenizer/tokenizer_config.json`、`scheduler/scheduler_config.json`、`audio_scheduler/scheduler_config.json`；
    - 自带 VisualVAE 源码：`vae/config.json`、`FL2VA/video_vae/source/config.json`、`FL2VA/video_vae/{klvae.py,vae_processor.py,vae_cnn.py,conv.py,norm.py,vae_module.py,vae_vit.py,base_module.py,attention.py,func.py}`；
    - 自带 AudioVAE 源码：`audio_vae/config.json`、`FL2VA/audio_vae/{config.json,config.yaml,metadata.json,dac_audio_vae.py,dac_attn_proj.py,dac_bigvgan.py,dac_activations.py,dac_alias_free_act.py,dac_alias_free_resample.py,dac_alias_free_filter.py}`。
-2. **vLLM-Omni 推理适配仓**（`/home/daneel/develop/upstream/vllm-omni`，Git HEAD `6acff2a58062349cf8349dd39f0bd4b1fd903fe5`）：
+2. **vLLM-Omni 推理适配仓**（`vllm-project/vllm-omni`，Git commit `6acff2a58062349cf8349dd39f0bd4b1fd903fe5`）：
    - DiT 与块实现：`vllm_omni/diffusion/models/minimax_h3/{minimax_h3_transformer.py,minimax_h3_blocks.py}`、`vllm_omni/diffusion/layers/indexed_modulation.py`；
    - 编码、打包、MM-RoPE 与采样：`vllm_omni/diffusion/models/minimax_h3/{encoder.py,encoder_processing.py,vae.py,packed_tokens.py,packed_sequence.py,pipeline_minimax_h3.py,condition_noise.py,denoise_loop.py,sampling.py,time_request.py,scheduling_minimax_h3_euler_ancestral.py}`、`vllm_omni/diffusion/sampler.py`；
    - 时长与长视频模式：`vllm_omni/model_executor/models/minimax_h3/{encoder_processing.py,long_video.py}`；
