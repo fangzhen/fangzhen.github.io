@@ -52,7 +52,7 @@ invisible: true
 | --- | --- | --- |
 | **外部数据面代理**（非 `llm-d` 代码） | Envoy Gateway / Istio / AgentGateway（亦支持 Standalone Envoy） | 承担客户端 TLS 终止、`HTTPRoute` 转发与 HTTP/SSE 长流式连接透传；通过 Envoy `ext-proc`（`FULL_DUPLEX_STREAMED`）回调控制面 EPP |
 | **上游 K8s 推理标准**（GIE，`sigs.k8s.io/gateway-api-inference-extension`） | `InferencePool` CRD、Endpoint Picker Protocol | 扩展 Kubernetes Gateway API：将同模型、带 `llm-d.ai/role` 角色标签的 Pod 聚合为逻辑后端池，并定义代理与 EPP 间的通信契约 |
-| **`llm-d` 控制面核心**（`llm-d-router`，锁定 `8baa9fa2`） | EPP（`cmd/epp`）+ `InferenceObjective` / `InferenceModelRewrite` CRD（`apix/`） | 消费 `InferencePool` 与请求管理 CRD，在 `ext-proc` 回调中完成流控、遥测、多 Profile 选路与响应观测，将目标地址写入 Envoy 动态元数据 `envoy.lb.x-gateway-destination-endpoint` 与对应请求头 |
+| **`llm-d` 控制面核心**（`llm-d-router`） | EPP（`cmd/epp`）+ `InferenceObjective` / `InferenceModelRewrite` CRD（`apix/`） | 消费 `InferencePool` 与请求管理 CRD，在 `ext-proc` 回调中完成流控、遥测、多 Profile 选路与响应观测，将目标地址写入 Envoy 动态元数据 `envoy.lb.x-gateway-destination-endpoint` 与对应请求头 |
 | **`llm-d` 精确 KV 索引**（嵌入 EPP 进程内） | `kvcache` / `kvevents`（`llm-d-router/pkg/{kvcache,kvevents}`） | 嵌入 EPP 进程内，订阅后端引擎 ZMQ KV-Events 维护全局前缀块驻留索引，向调度器提供实时前缀命中特征 |
 | **`llm-d` 边缘 PD 编排**（数据面 Sidecar） | Disaggregation Sidecar（`llm-d-router/cmd/pd-sidecar`、`pkg/sidecar/`） | 部署在 Decode Pod 内的轻量反向代理容器，截获带 Prefill 路由头的请求，在数据面边缘完成 P→D 两阶段接力与流式透传 |
 | **推理执行层**（后端引擎） | vLLM / SGLang Pods（`role=prefill` / `decode` / `prefill-decode`） | 执行模型前向计算与跨池 RDMA KV 传输，向控制面暴露 Prometheus `/metrics` 与 ZMQ KV-Events |
@@ -172,11 +172,11 @@ StreamingServer.Process(srv)                                         # pkg/epp/h
 
 从高层看，推理网关判断一台副本“忙不忙”只需要紧盯三类核心物理信号：**排队与并发**（请求有没有开始积压）、**KV 显存水位**（距离触发抢占雪崩还有多远），以及**异常与传输状态**（是否已经发生抢占、拒收或 PD 跨机拉取拥塞）。整条遥测链路按**“引擎暴露指标 → 网关后台高频拉取 → 清洗假空闲与异常节点”**运转：既要控制百副本高频抓取下的解析开销，又要防止刚启动的零值节点被误判为空闲，或是把 Decode 等待远端 KV 传输的请求误算成算力过载。
 
-#### 引擎侧遥测暴露（`vllm` `0c81a0371`）
+#### 引擎侧遥测暴露（`vllm`）
 
 在 `vllm` 中，`PrometheusStatLogger`（`vllm/v1/metrics/loggers.py`）以 `vllm:` 前缀暴露上述三类信号（附带 `model_name` 与 DP rank 标签 `engine`）：
 
-| 类别 | `vllm` 精确指标名（`0c81a0371`） | 类型 | 路由与流控中的工程语义 |
+| 类别 | `vllm` 精确指标名 | 类型 | 路由与流控中的工程语义 |
 | --- | --- | --- | --- |
 | **排队与并发** | `vllm:num_requests_running` / `vllm:num_requests_waiting` | Gauge | 正在步进计算的活跃请求数 / 引擎内总等待请求数 |
 | **排队细分** | `vllm:num_requests_waiting_by_reason` | Gauge | 按 `reason` 区分 `"capacity"`（算力/显存不足）与 `"deferred"`（LoRA 槽位、异步 KV 拉取等瞬时阻塞） |
@@ -226,7 +226,7 @@ StreamingServer.Process(srv)                                         # pkg/epp/h
 
 #### 精确 KV-Events 的跨语言解耦设计
 
-选择精确事件路线后，网关面临两大工程挑战：**如何低延迟、不乱序地把 Python 引擎内高频发生的块变动同步给 Go 网关**，以及**如何屏蔽不同引擎的内部哈希算法与分块粒度差异**。`llm-d-router`（`8baa9fa2`）在 `pkg/{kvevents,kvcache}` 中确立了一项关键架构决策：**网关不在 Go 中复现引擎内部复杂的块哈希算法**，而是自算一套统一的**网关规范键 `RequestKey`**，并维护一张 **`engineKey → []requestKey` 动态翻译表**。写入时用父块翻译表续接前缀链，淘汰或介质迁移时通过 `engineKey` 反查关联规范键精准清理，上层查询只面向统一的规范键。
+选择精确事件路线后，网关面临两大工程挑战：**如何低延迟、不乱序地把 Python 引擎内高频发生的块变动同步给 Go 网关**，以及**如何屏蔽不同引擎的内部哈希算法与分块粒度差异**。`llm-d-router` 在 `pkg/{kvevents,kvcache}` 中确立了一项关键架构决策：**网关不在 Go 中复现引擎内部复杂的块哈希算法**，而是自算一套统一的**网关规范键 `RequestKey`**，并维护一张 **`engineKey → []requestKey` 动态翻译表**。写入时用父块翻译表续接前缀链，淘汰或介质迁移时通过 `engineKey` 反查关联规范键精准清理，上层查询只面向统一的规范键。
 
 沿着一条块变更事件的生命周期，整条跨语言同步链路可以拆成**“引擎增量发布 → 网关保序同步 → 规范键翻译入库”**三段协作，如下图与随后三步所示：
 
@@ -254,7 +254,7 @@ sequenceDiagram
     Note over SUB,IDX: BlockRemoved 经 engineKey 反查 requestKeys 精准淘汰
 ```
 
-1. **引擎侧异步批量发布（`vllm` `0c81a0371`）**：
+1. **引擎侧异步批量发布（`vllm`）**：
    - `BlockPool`（`vllm/v1/core/block_pool.py`）在缓存完整块、驱逐块或重置缓存时将 `BlockStored` / `BlockRemoved` / `AllBlocksCleared` 入队，并通过 `maybe_convert_block_hash()` 生成外部块哈希；
    - `KVCacheManager.take_events()`（`kv_cache_manager.py`）原子取出事件并按注意力组 `group_idx` 补齐缓存规格；
    - `Scheduler.update_from_output()`（`sched/scheduler.py`）合并 `OffloadingConnector` 的 CPU / STORAGE 介质事件，封装为 `KVEventBatch(ts, events, data_parallel_rank)` 交给 `ZmqEventPublisher`（`vllm/distributed/kv_events.py`）；
@@ -288,9 +288,9 @@ sequenceDiagram
 <details markdown="1">
 <summary>横向对照：vLLM + llm-d-router 与 SGLang + sgl-router 的索引设计分叉</summary>
 
-对照本地 `sglang`（`1776e2dc`）源码，SGLang 引擎在 `python/sglang/srt/disaggregation/kv_events.py` 中采用了与 vLLM 几乎同构的 ZMQ 3 帧传输协议（`EventBatch` 位置数组、带 `"type"` 键的 msgpack map、`replay_endpoint` 与 `END_SEQ = -1`），并增加了相邻事件合并（`KVCacheEventRecorder`）与四级介质（`GPU` / `CPU_PINNED` / `DISK` / `EXTERNAL`）。两套路由索引层在哈希对齐与丢包恢复上走出了不同的工程路线：
+对照 `sglang` 源码，SGLang 引擎在 `python/sglang/srt/disaggregation/kv_events.py` 中采用了与 vLLM 几乎同构的 ZMQ 3 帧传输协议（`EventBatch` 位置数组、带 `"type"` 键的 msgpack map、`replay_endpoint` 与 `END_SEQ = -1`），并增加了相邻事件合并（`KVCacheEventRecorder`）与四级介质（`GPU` / `CPU_PINNED` / `DISK` / `EXTERNAL`）。两套路由索引层在哈希对齐与丢包恢复上走出了不同的工程路线：
 
-| 对比维度 | vLLM + `llm-d-router`（Go，`8baa9fa2`） | SGLang + `sgl-router`（Rust，`1776e2dc`） |
+| 对比维度 | vLLM + `llm-d-router`（Go） | SGLang + `sgl-router`（Rust） |
 | --- | --- | --- |
 | **引擎本地前缀结构** | 固定块长 `BlockPool` 哈希表 + 引用计数空闲 LRU 队列 | 压缩基数树 `RadixCache`（边存变长 Token 切片，本地匹配无需哈希，事件发布时惰性算原生 SHA-256） |
 | **路由侧哈希对齐方式** | **解耦翻译**：网关自算 `FNV-64a(CBOR)`（或 `xxh64`）规范键并维护 `engineKey → []requestKey` 映射与 `partial_block_anchor`，屏蔽不同引擎哈希与 `block_size` 差异 | **严格复现**：`sgl-router/src/state/kv_events/hash.rs` 逐字节复现 SGLang 的 SHA-256 32B 链式哈希 + `int64` 截断与 `CacheNamespace`，嵌入分片 `HashTree` 省去映射表 |
@@ -350,7 +350,7 @@ $$
 
 如果只用一个全局 FIFO 队列把超额请求拦在网关，依然无法解决多租户隔离与优先级倒置问题——高优交互请求还是会排在低优离线任务后面，单个突发租户也会把队列塞满。因此，网关队列必须在三个正交维度上分层解耦：**先按业务优先级分桶（Tier 1），再在同级内按租户公平轮转（Tier 2），最后在单个租户流内按到达或截止期定序（Tier 3）**；而在并发执行层，则将高并发入队、池饱和度判定与队列出队统一收口到单协程 Actor 循环中，从根源上消除多线程锁竞争与出队超发。
 
-在 `llm-d-router`（`8baa9fa2`，`pkg/epp/flowcontrol/`，经 `flowControl` 特性开关启用）中，这套架构围绕二维身份键 **`FlowKey{ID, Priority}`** 展开：
+在 `llm-d-router`（`pkg/epp/flowcontrol/`，经 `flowControl` 特性开关启用）中，这套架构围绕二维身份键 **`FlowKey{ID, Priority}`** 展开：
 
 - **`FlowKey` 身份标识**：`Priority` 来自 `InferenceObjective`（默认 `0`；负值标记为可丢弃/可驱逐流量 `IsSheddable`）；`ID`（`FairnessID`）取自可信上游网关注入的 `x-llm-d-inference-fairness-id`（边界网关须剥离客户端自报头并按 API Key 重写）。
 - **三层派发结构**：
@@ -631,7 +631,7 @@ sequenceDiagram
 <details markdown="1">
 <summary>横向对照：llm-d 串行 Sidecar 接力与 SGLang 并行 Bootstrap 编排</summary>
 
-对比 `llm-d`（vLLM NIXL）与 `sglang`（`1776e2dc`，`python/sglang/srt/disaggregation/` + `sgl-router`），业界 PD 分离存在两种代表性的编排范式（`llm-d-router` 的 `pd-sidecar` 亦内置了 `sglang`/`mooncake` 并行连接器以兼容后者）：
+对比 `llm-d`（vLLM NIXL）与 `sglang`（`python/sglang/srt/disaggregation/` + `sgl-router`），业界 PD 分离存在两种代表性的编排范式（`llm-d-router` 的 `pd-sidecar` 亦内置了 `sglang`/`mooncake` 并行连接器以兼容后者）：
 
 | 对比维度 | vLLM + `llm-d`（默认串行 Sidecar 接力） | SGLang + `sgl-router`（并行 Bootstrap 编排） |
 | --- | --- | --- |

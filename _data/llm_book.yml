@@ -15,8 +15,9 @@ notes: |
     * sglang | 1776e2dcf8ec663054901e0e371eedd546cd00f3 | 2026-10-28
     * llm-d | 733f17d8e3c8ebaa25ef7cc4fbda199afe420000 | 2026-12-06
     * llm-d-router | 8baa9fa2e85452efaddea95e12e78ad7fe8d97cc | 2026-12-10
+    * llm-d-latency-predictor | 51e801acb515d2cd49342ce63da04ffd5cea0f7c | 2026-11-17
   - 暂缓备选：vLLM V1 投机解码执行体系（草稿器、树验证、GPU 拒绝采样与 KV 回滚）暂不单开章，后续视需要补入调度器、模型执行或调优实战章节。
-  - 写作推进顺序建议：阶段一补齐底层性能专项的收官章节（tuning_cases）；阶段二补齐集群调度章节（cluster_routing）；阶段三展开训练与后训练系统（training_overview → distributed_training → rl_post_training）。
+  - 写作推进顺序建议：阶段一补齐底层性能专项的收官章节（tuning_cases）；阶段二展开训练与后训练系统（training_overview → distributed_training → rl_post_training）。
 writing_rules:
   front_matter: '普通章节统一设 featured: false 与 invisible: true（仅通过 _llm/index.md 组织阅读）；仅在发布后发生实质性修订时填写 update 实际修改日期。'
   structure: '长章节在 front matter 后插入 * TOC + {:toc}；开篇导读直接放在 {:toc} 之后、## 一、... 之前（不设无编号的 ## ...整体视角）；标题凝练概括本节核心逻辑或功能目的，避免“A、B 与 C”式并列罗列内容或动作清单；编号统一为 ## 一、... → ### 1. ...（不用 ### 1.1）→ #### ...，最深到四级，更细层次用加粗或列表；文末按章节性质使用 ## N、总结与源码导航（+ ### 系列前后衔接）或 ## N、总结与后续衔接 + ## 参考资料与版本边界。'
@@ -56,7 +57,7 @@ parts:
   - id: vllm
     label: 第二部分
     title: 推理引擎与集群调度
-    summary: 按“请求控制流 → 启动抽象 → KV 存储体系 → 调度与执行 → 外部 KV 与分布式扩展 → 集群路由与压测”的顺序拆解 vLLM V1 源码实现与多副本服务化架构。
+    summary: 按“请求控制流 → 启动抽象 → KV 存储体系 → 调度与执行 → 外部 KV 与分布式扩展 → 集群路由编排与容量压测”的顺序拆解 vLLM V1 源码实现与多副本服务化架构。
     chapters:
       - id: vllm_lifecycle
         doc: _llm/vllm_v1_request_lifecycle.md
@@ -85,6 +86,9 @@ parts:
       - id: cluster_routing
         doc: _llm/llm_cluster_routing_and_pd_orchestration.md
         summary: 网关分层、遥测与 KV-Events 状态底座、单协程 Actor 集中流控、KV 感知选路与 PD 分离边缘编排。
+      - id: cluster_capacity_benchmarking
+        doc: _llm/llm_cluster_capacity_autoscaling_and_benchmarking.md
+        summary: 二维受限排队与 P:D 配比、在线延迟预测与 SLO 裕度路由、KEDA 弹性控制律及 Goodput/Pareto 压测标定。
 
   - id: performance
     label: 第三部分
