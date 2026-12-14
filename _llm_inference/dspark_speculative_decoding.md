@@ -507,7 +507,7 @@ DSpark 把生成的一轮计算拆成三个相互衔接的部分：
 
 ## 参考资料与版本边界
 
-查阅日期：2026-11-12。1017 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；报告 revision 与校验和见[主干篇]({% link _llm/deepseek_v41_flash.md %})文末。文中的源码尺寸以 1017 配置为准，调度与训练算法以 DSpark 论文 v1 为准。
+查阅日期：2026-11-12。1017 revision 为 `1bae0e1088993b9b82de08f59de5be5a34e42170`；报告 revision 与校验和见[主干篇]({% link _llm_inference/deepseek_v41_flash.md %})文末。文中的源码尺寸以 1017 配置为准，调度与训练算法以 DSpark 论文 v1 为准。
 
 - [1] DeepSeek-AI，*DeepSeek-V4.1 Technical Report*，官方 `DeepSeek-V4.1-Flash` 仓库中的 `DeepSeek_V41_Tech_Report.pdf`，§2.4.3。半自回归草拟器、阶段训练关系与部署说明。
 - [2] 1017 官方仓库，`inference/config.json` 与根目录 `config.json`。草拟 block 数量、Markov head 维度与专家配置。

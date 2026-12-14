@@ -1,4 +1,4 @@
-{%- assign book_key = include.book | default: page.book | default: "llm_book" -%}
+{%- assign book_key = include.book | default: page.book | default: "llm_inference_book" -%}
 {%- assign book = site.data[book_key] -%}
 {%- assign ref_part = nil -%}
 {%- assign ref_part_index = 0 -%}

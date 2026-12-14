@@ -58,7 +58,7 @@ collections:
   notes:
     output: true
     order: 10
-  llm:
+  llm_inference:
     output: true
     order: 15
   readings:
@@ -73,7 +73,7 @@ collections:
 defaults:
   - scope:
       path: ""
-      type: llm
+      type: llm_inference
     values:
       layout: post
-      book: llm_book
+      book: llm_inference_book

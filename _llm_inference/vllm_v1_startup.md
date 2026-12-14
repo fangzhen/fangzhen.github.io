@@ -534,7 +534,7 @@ ratio-2 记录：       s0      s1    ...     s127
 ```
 
 - **层缓存、逻辑块（logical block）与页（page）**：某一层中由单个 `AttentionLayerBase` 模块维护的一类缓存称为一份**层缓存**。每 `block_size` 个原始 Token 构成一个逻辑块；该逻辑块在某份具体层缓存中对应的连续存储段称为一**页**。同一逻辑块区间内，不同层缓存的压缩比与单条记录字节宽（`state_content_bytes`）可以不同，因此页面大小（`page_size_bytes`，含对齐填充）各自独立。
-- **缓存组（group）与物理块（physical block）**：逻辑块跨度、分片方式与保留/回收规则兼容的多份层缓存归入同一**缓存组**，共用同一张请求块表。请求在该组的一个逻辑块，对应组内全部成员缓存各一页；这一整套页面共同放进底层块池预留的一个**物理块**（以整数 `block_id` 标识）。运行期如何由原始 Token 位置查块表得到 `block_id` 与页内记录号，见[KV Cache 管理与核心算法篇第一章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-table)。
+- **缓存组（group）与物理块（physical block）**：逻辑块跨度、分片方式与保留/回收规则兼容的多份层缓存归入同一**缓存组**，共用同一张请求块表。请求在该组的一个逻辑块，对应组内全部成员缓存各一页；这一整套页面共同放进底层块池预留的一个**物理块**（以整数 `block_id` 标识）。运行期如何由原始 Token 位置查块表得到 `block_id` 与页内记录号，见[KV Cache 管理与核心算法篇第一章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-block-table)。
 
 上述静态粒度经由三组跨进程契约对象（`vllm/v1/kv_cache_interface.py`）在 Worker 与 EngineCore 之间传递：
 
@@ -671,8 +671,8 @@ EngineCore._initialize_kv_caches(vllm_config)               # vllm/v1/engine/cor
 
 步骤 4–6 衔接了“缓存就绪”与“服务就绪”，其中两项机制直接影响运行期延迟与排障观测：
 
-- **CUDA Graph 两阶段准备与编译预热**：为消除运行期逐算子下发的 CPU 调度开销，V2 `GPUModelRunner` 将 CUDA Graph 准备拆为紧邻缓存绑定的两个阶段。第一阶段位于步骤 4 的 `initialize_kv_cache()` 中：建立注意力后端与块表后，`resolve_cudagraph_mode_and_sizes()` 结合 `cudagraph_capture_sizes` 与注意力后端能力确定最终模式和捕获尺寸，构造 `ModelCudaGraphManager` 并在 `_init_candidates()` 中生成待捕获的描述符与运行时匹配候选表（例如面向 Decode 的 `FULL` 整图候选，以及面向 Prefill 或混合批次的 `PIECEWISE` 分段图候选）。第二阶段位于步骤 5 的 `Worker.compile_or_warm_up_model()`：先完成 `torch.compile` 尺寸预热和内核预热，再调用 `GPUModelRunner.capture_model()` → `cudagraph_manager.capture()`，使用已加载模型、已绑定的真实 KV Cache 张量与可复用输入缓冲区，按候选描述符组织模拟批次完成预热与正式捕获（区别于步骤 3 profiling 阶段为估算显存进行的试捕获），最后置 `_graphs_captured = True`；运行期每个批次如何匹配候选并执行回放见[Worker 与 ModelRunner 篇第一章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-state-dispatch)。
-- **调度器构建、`READY` 握手与服务接流边界**：`_initialize_kv_caches()` 返回最终 `scheduler_kv_cache_config` 后，`EngineCore.__init__()` 据此构建 `Scheduler` 及其内部的 `KVCacheManager`、`HybridKVCacheCoordinator`、各组管理器与共享 `BlockPool`（详见[KV Cache 管理与核心算法篇第一章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)），再由 `EngineCoreProc` 向 Frontend 发送 `READY` 信号并进入 `run_busy_loop()`。Frontend 收到 `READY` 后在 `build_and_serve()` 中完成 FastAPI 路由与 OpenAI Serving 状态初始化，正式在监听 socket 上处理请求。由于监听 socket 在 `run_server()` 早期即可完成绑定，排查启动卡顿或健康检查状态时应区分“端口绑定”“EngineCore `READY`”与“HTTP 请求处理开始”三个时间点。
+- **CUDA Graph 两阶段准备与编译预热**：为消除运行期逐算子下发的 CPU 调度开销，V2 `GPUModelRunner` 将 CUDA Graph 准备拆为紧邻缓存绑定的两个阶段。第一阶段位于步骤 4 的 `initialize_kv_cache()` 中：建立注意力后端与块表后，`resolve_cudagraph_mode_and_sizes()` 结合 `cudagraph_capture_sizes` 与注意力后端能力确定最终模式和捕获尺寸，构造 `ModelCudaGraphManager` 并在 `_init_candidates()` 中生成待捕获的描述符与运行时匹配候选表（例如面向 Decode 的 `FULL` 整图候选，以及面向 Prefill 或混合批次的 `PIECEWISE` 分段图候选）。第二阶段位于步骤 5 的 `Worker.compile_or_warm_up_model()`：先完成 `torch.compile` 尺寸预热和内核预热，再调用 `GPUModelRunner.capture_model()` → `cudagraph_manager.capture()`，使用已加载模型、已绑定的真实 KV Cache 张量与可复用输入缓冲区，按候选描述符组织模拟批次完成预热与正式捕获（区别于步骤 3 profiling 阶段为估算显存进行的试捕获），最后置 `_graphs_captured = True`；运行期每个批次如何匹配候选并执行回放见[Worker 与 ModelRunner 篇第一章]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-state-dispatch)。
+- **调度器构建、`READY` 握手与服务接流边界**：`_initialize_kv_caches()` 返回最终 `scheduler_kv_cache_config` 后，`EngineCore.__init__()` 据此构建 `Scheduler` 及其内部的 `KVCacheManager`、`HybridKVCacheCoordinator`、各组管理器与共享 `BlockPool`（详见[KV Cache 管理与核心算法篇第一章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)），再由 `EngineCoreProc` 向 Frontend 发送 `READY` 信号并进入 `run_busy_loop()`。Frontend 收到 `READY` 后在 `build_and_serve()` 中完成 FastAPI 路由与 OpenAI Serving 状态初始化，正式在监听 socket 上处理请求。由于监听 socket 在 `run_server()` 早期即可完成绑定，排查启动卡顿或健康检查状态时应区分“端口绑定”“EngineCore `READY`”与“HTTP 请求处理开始”三个时间点。
 
 ### 3. 实例追踪：DeepSeek-V4.1-Flash-1017 的状态申报、绑定与服务就绪
 

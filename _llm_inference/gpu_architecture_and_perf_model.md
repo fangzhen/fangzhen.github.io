@@ -118,7 +118,7 @@ GPU 依赖 CPU（Host）发起全部计算与搬运任务，两者通过**异步
 
 - **CUDA Stream（流）与跨流并发**：一条 Stream 是一条有序 GPU 命令队列，同流内的 Kernel 严格按提交顺序串行（Hopper 的 PDL 仅允许存在依赖的相邻两核在收尾阶段轻微重叠）；不同 Stream 相互独立，在 SM 资源有余量时可在芯片上并行执行（例如计算 Stream 与通信/拷贝 Stream 重叠）。当主干大 GEMM 占满全部 SM 时，跨流核通常只能在大核尾波空出 SM 时插缝启动（Tail Overlap），因此高性能推理引擎常限制通信核的 SM 上限或使用 CUDA **Green Context** 显式切分 SM 配额。
 - **CUDA Event 与 Host 同步点**：Event 是插入 Stream 的硬件时间戳，用于 GPU 侧跨流同步（`cudaStreamWaitEvent`，不阻塞 CPU）或精确计时；与之相对，**Host 同步点**（`cudaDeviceSynchronize()`、PyTorch 中将 GPU 标量读回 CPU 的 `.item()` 或分页内存拷贝）会强行卡住 CPU 直至 GPU 队列排空，破坏异步提前发射的流水优势。
-- **Launch Overhead（发射开销）**：每次从 Python 经 PyTorch 派发一个 CUDA Kernel，需经过解释器、ATen 分发与驱动入队，耗时约 $$5 \sim 15\ \mu\text{s}$$。Prefill 阶段大 GEMM 耗时数百微秒，发射开销完全被隐藏；但在小 batch Decode 阶段，轻量算子（RMSNorm、RoPE、小形状投影）在 GPU 上仅执行数微秒，CPU 发射跟不上 GPU 消费速度，GPU 时间线便出现密集气泡。工程上通过**内核融合（减少发射总数与 HBM 往返）**与 **CUDA Graph（将整段算子打包为单次硬件提交）**协同治理，其完整机理与工程边界将在[推理图编译、CUDA Graph 与内核融合]({% link _llm/llm_graph_compile_and_fusion.md %})展开。
+- **Launch Overhead（发射开销）**：每次从 Python 经 PyTorch 派发一个 CUDA Kernel，需经过解释器、ATen 分发与驱动入队，耗时约 $$5 \sim 15\ \mu\text{s}$$。Prefill 阶段大 GEMM 耗时数百微秒，发射开销完全被隐藏；但在小 batch Decode 阶段，轻量算子（RMSNorm、RoPE、小形状投影）在 GPU 上仅执行数微秒，CPU 发射跟不上 GPU 消费速度，GPU 时间线便出现密集气泡。工程上通过**内核融合（减少发射总数与 HBM 往返）**与 **CUDA Graph（将整段算子打包为单次硬件提交）**协同治理，其完整机理与工程边界将在[推理图编译、CUDA Graph 与内核融合]({% link _llm_inference/llm_graph_compile_and_fusion.md %})展开。
 
 ---
 
@@ -208,7 +208,7 @@ GPU3    NV18  NV18  NV18   X    NODE  NODE  PIX   PIX   0-55          0
 该物理拓扑决定了两项必须守住的机内亲和原则：
 
 - **进程与 NUMA 亲和（CPU–GPU 绑定）**：管理 GPU 0–3 的 Worker 进程应绑定在 NUMA 0 的 CPU 核与本地内存，GPU 4–7 绑定在 NUMA 1。在开启 Host DRAM 分层 KV 卸载或训练 CPU Offload 时，锁页内存若误分配到对端 NUMA，所有 H2D/D2H 拷贝都会跨 CPU 间总线（UPI/xGMI），导致 PCIe 有效带宽大幅下跌且拖累调度延迟。
-- **GPU 与 NIC 同 Switch 亲和（`PIX` 配对）**：GPU `k` 应优先绑定同颗 PCIe Switch 下游的 `NIC k`（如 GPU 0 对应 `mlx5_0`），确保跨机 RDMA 数据直通不绕行 CPU Root Complex（相关 RDMA 协议、PCIe ACS 陷阱与跨卡借道 PXN 机制将在[分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})展开）。
+- **GPU 与 NIC 同 Switch 亲和（`PIX` 配对）**：GPU `k` 应优先绑定同颗 PCIe Switch 下游的 `NIC k`（如 GPU 0 对应 `mlx5_0`），确保跨机 RDMA 数据直通不绕行 CPU Root Complex（相关 RDMA 协议、PCIe ACS 陷阱与跨卡借道 PXN 机制将在[分布式通信体系与计算–通信重叠优化]({% link _llm_inference/gpu_cluster_topology_and_comm.md %})展开）。
 
 ---
 
@@ -316,7 +316,7 @@ $$
 
 1. **算力带宽比（$$P_{\text{eff}} / \beta$$）决定 TP 上限**：当 FP8/FP4 使 $$P_{\text{eff}}$$ 翻倍乃至四倍时，若互联带宽 $$\beta$$ 未同步放大，原本被计算隐藏的通信会立刻暴露为主瓶颈——这正是 Hopper/Blackwell 必须将 NVLink 同步翻倍至 $$900 / 1{,}800\ \text{GB/s}$$ 的物理动因。
 2. **小 Batch Decode 无法靠增大模型隐藏 $$\alpha$$**：在低并发 Decode 访存受限区，计算耗时随权重切分缩小，固定延迟 $$\alpha$$ 占比不断膨胀，盲目扩大 $$N_{\text{TP}}$$ 往往收益递减。
-3. **重叠必须打破数据依赖**：单微批串行执行时，GEMM 结束才能启动 `AllReduce`，后者完成才能进入下层 `RMSNorm`；打破串行依赖需要算子级分块流水或微批交错（详见[分布式通信体系与计算–通信重叠优化]({% link _llm/gpu_cluster_topology_and_comm.md %})）。
+3. **重叠必须打破数据依赖**：单微批串行执行时，GEMM 结束才能启动 `AllReduce`，后者完成才能进入下层 `RMSNorm`；打破串行依赖需要算子级分块流水或微批交错（详见[分布式通信体系与计算–通信重叠优化]({% link _llm_inference/gpu_cluster_topology_and_comm.md %})）。
 
 ### 4. 推理系统的四类典型瓶颈画像
 

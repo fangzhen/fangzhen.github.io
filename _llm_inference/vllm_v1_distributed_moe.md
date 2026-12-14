@@ -11,7 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-在[单引擎分布式并行篇]({% link _llm/vllm_v1_distributed_single_engine.md %})中，唯一一个 `EngineCore` 做出调度决策，再把同一份 `SchedulerOutput` 广播下发给旗下的所有 Worker 共同执行。然而在部署具备上百个路由专家的大规模稀疏混合专家模型（MoE，例如 DeepSeek-V3 架构）时，Attention 与 MoE 两个子模块对并行维度的需求明显分叉：
+在[单引擎分布式并行篇]({% link _llm_inference/vllm_v1_distributed_single_engine.md %})中，唯一一个 `EngineCore` 做出调度决策，再把同一份 `SchedulerOutput` 广播下发给旗下的所有 Worker 共同执行。然而在部署具备上百个路由专家的大规模稀疏混合专家模型（MoE，例如 DeepSeek-V3 架构）时，Attention 与 MoE 两个子模块对并行维度的需求明显分叉：
 
 - **Attention 与 KV Cache 倾向数据并行（DP）**：若把几十张 GPU 全部放入同一个 TP 组，单卡分得的注意力头数会过少（甚至退化为 KV 头复制），而且每层都需要跨机 AllReduce。将集群拆分为多个独立的 `EngineCore`（DP 副本），每个引擎使用较小的本地 TP 独立维护请求队列与 KV Cache，可以控制单引擎通信域规模并扩展并发吞吐。
 - **MoE 路由专家倾向跨引擎大专家并行（Wide-EP）**：若每个 DP 副本都完整保存全部路由专家权重，单卡显存开销成倍放大，且单副本路由到单个专家的 token 批量偏小。把路由专家分散到跨 $$\mathrm{DP} \times \mathrm{PCP} \times \mathrm{TP}$$ 的全部 GPU 上，让多个 DP 引擎共享同一套分布式专家池，既分摊单卡权重显存，又汇聚多副本的 token 提升专家 GEMM 利用率。

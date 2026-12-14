@@ -11,7 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-在 EngineCore 控制面中，[`KVCacheManager`]({% link _llm/vllm_v1_kv_cache_internals.md %}) 屏蔽了底层块池、前缀哈希与异构缓存组细节，向上暴露请求级窄接口。本文聚焦 `Scheduler` / `AsyncScheduler` 的单步闭环：**维护请求调度状态机与进度账本，在双执行预算与 KV 容量双重约束下编排混合批次（Chunked Prefill + Decode），打包 `SchedulerOutput` 驱动 GPU 前向，并在 `ModelRunnerOutput` 返回后完成进度清算、抢占恢复、异步在途保护与资源释放。**
+在 EngineCore 控制面中，[`KVCacheManager`]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}) 屏蔽了底层块池、前缀哈希与异构缓存组细节，向上暴露请求级窄接口。本文聚焦 `Scheduler` / `AsyncScheduler` 的单步闭环：**维护请求调度状态机与进度账本，在双执行预算与 KV 容量双重约束下编排混合批次（Chunked Prefill + Decode），打包 `SchedulerOutput` 驱动 GPU 前向，并在 `ModelRunnerOutput` 返回后完成进度清算、抢占恢复、异步在途保护与资源释放。**
 
 ```mermaid
 flowchart LR
@@ -24,7 +24,7 @@ flowchart LR
 
 **1. 端到端单步调度主线**
 
-`EngineCore.__init__()` 据启动期规划实例化 `Scheduler` 与 `KVCacheManager`（实例化调用链与四层缓存对象详见[KV Cache 管理与核心算法篇第一章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)）。进入服务态后，每次 `EngineCore.step()` 沿如下闭环推进：
+`EngineCore.__init__()` 据启动期规划实例化 `Scheduler` 与 `KVCacheManager`（实例化调用链与四层缓存对象详见[KV Cache 管理与核心算法篇第一章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)）。进入服务态后，每次 `EngineCore.step()` 沿如下闭环推进：
 
 ```text
 EngineCore.add_request() → Scheduler.add_request()           # 新请求进入 WAITING 队列
@@ -46,7 +46,7 @@ EngineCore.step() / step_with_batch_queue()                  # vllm/v1/engine/co
 
 本文沿用全系列同一代码基线与 SM100 固定场景（vLLM 提交 [`0c81a0371`](https://github.com/vllm-project/vllm/tree/0c81a0371f586cc50a0daad6d216fbac21cf1a2d)，**DeepSeek-V4.1-Flash-1017** 40 层主干，无投机解码、`PP=PCP=DCP=1`，开启混合缓存管理、前缀缓存与 SWA bounded replay，SM100 FlashMLA MXFP8 packed 路径）。
 
-进入单步调度时，`KVCacheManager` 已将 Flash 的 51 份层缓存封装为 `G0`–`G3` 四个逻辑组（四组物理布局与查块表公式见[启动篇第三章]({% link _llm/vllm_v1_startup.md %}#startup-flash-four-groups)与[KV Cache 篇第一章]({% link _llm/vllm_v1_kv_cache_internals.md %}#flash-four-groups)）：
+进入单步调度时，`KVCacheManager` 已将 Flash 的 51 份层缓存封装为 `G0`–`G3` 四个逻辑组（四组物理布局与查块表公式见[启动篇第三章]({% link _llm_inference/vllm_v1_startup.md %}#startup-flash-four-groups)与[KV Cache 篇第一章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#flash-four-groups)）：
 
 | 组简称 | 逻辑块跨度与策略类型 | 对调度决策的直接影响 |
 | --- | --- | --- |
@@ -146,11 +146,11 @@ class SchedulerOutput:
 
 | 交互动词 | 调度器调用时机 | 调度器传入信息 | 调度器消费的结果与控制动作 | 底层算法详情 |
 | --- | --- | --- | --- | --- |
-| `new_step_starts()` | `schedule()` 开头 | 无 | 重置单步缓存追踪态（如 Mamba 同一步新缓存防护集合） | [KV Cache 篇第四章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-hma) |
-| `get_computed_blocks(req)` | `WAITING` / 恢复请求首次查前缀 | `Request`（含增量块哈希） | 获得可复用本地前缀块列表、命中 Token 数与 `shared_prefix_boundary`；据此叠加外部 Connector 查询与 SWA 重放决策 | [KV Cache 篇第三、四章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-apc-cow) |
-| `allocate_slots(req, ...)` | `RUNNING` 推进与 `WAITING` 准入守门 | `num_new_tokens`、本地命中块、外部命中长度、Lookahead 与 `reserved_blocks` | 返回本步新增 `KVCacheBlocks` 用于打包 `SchedulerOutput`；返回 `None` 时 `RUNNING` 触发抢占、`WAITING` 停止本轮准入 | [KV Cache 篇第一、二章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects) |
-| `take_new_block_ids()` / `take_kv_cache_block_copies()` / `take_events()` | `schedule()` 打包阶段与事件发布 | 无 | 写入 `SchedulerOutput.new_block_ids_to_zero`、`kv_cache_block_copies` 及对外 `KVEventBatch` | [KV Cache 篇第二、三章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-pool) |
-| `free(req)` / `pop_blocks_for_free(req)` | `update_from_output()` 请求完成或抢占 | `Request` | 同步安全时立即归还块；异步 Consumer 存在未结步序栅栏时先剥离块表并排入延迟释放队列 | [KV Cache 篇第二章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-pool) |
+| `new_step_starts()` | `schedule()` 开头 | 无 | 重置单步缓存追踪态（如 Mamba 同一步新缓存防护集合） | [KV Cache 篇第四章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-hma) |
+| `get_computed_blocks(req)` | `WAITING` / 恢复请求首次查前缀 | `Request`（含增量块哈希） | 获得可复用本地前缀块列表、命中 Token 数与 `shared_prefix_boundary`；据此叠加外部 Connector 查询与 SWA 重放决策 | [KV Cache 篇第三、四章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-apc-cow) |
+| `allocate_slots(req, ...)` | `RUNNING` 推进与 `WAITING` 准入守门 | `num_new_tokens`、本地命中块、外部命中长度、Lookahead 与 `reserved_blocks` | 返回本步新增 `KVCacheBlocks` 用于打包 `SchedulerOutput`；返回 `None` 时 `RUNNING` 触发抢占、`WAITING` 停止本轮准入 | [KV Cache 篇第一、二章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects) |
+| `take_new_block_ids()` / `take_kv_cache_block_copies()` / `take_events()` | `schedule()` 打包阶段与事件发布 | 无 | 写入 `SchedulerOutput.new_block_ids_to_zero`、`kv_cache_block_copies` 及对外 `KVEventBatch` | [KV Cache 篇第二、三章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-block-pool) |
+| `free(req)` / `pop_blocks_for_free(req)` | `update_from_output()` 请求完成或抢占 | `Request` | 同步安全时立即归还块；异步 Consumer 存在未结步序栅栏时先剥离块表并排入延迟释放队列 | [KV Cache 篇第二章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-block-pool) |
 
 ---
 
@@ -267,7 +267,7 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 | `G2` | 1 块 | $$\lceil 64 / 256 \rceil = 1$$（4 份主 latent + 4 份索引 K 共用块 5） | `[5]` |
 | `G3` | 1 块 | 每请求 1 个环形工作块 | `[6]` |
 
-3. **打包下发与回填**：`SchedulerOutput` 通过 `NewRequestData` 携带 `block_ids=([1, 2], [3, 4], [5], [6])`，在顶层记录 `num_scheduled_tokens={"A": 64}` 发往 Worker，随后 `_update_after_schedule()` 将 `A.num_computed_tokens` 推进至 `64`。首步结束时 Prompt 尚未处理完，Worker 侧返回 `sampled_token_ids=[[]]`（详见[Worker 与 ModelRunner 篇第四章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-sampling)），请求 A 留在 `RUNNING` 队列继续推进后续 Chunk。
+3. **打包下发与回填**：`SchedulerOutput` 通过 `NewRequestData` 携带 `block_ids=([1, 2], [3, 4], [5], [6])`，在顶层记录 `num_scheduled_tokens={"A": 64}` 发往 Worker，随后 `_update_after_schedule()` 将 `A.num_computed_tokens` 推进至 `64`。首步结束时 Prompt 尚未处理完，Worker 侧返回 `sampled_token_ids=[[]]`（详见[Worker 与 ModelRunner 篇第四章]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-sampling)），请求 A 留在 `RUNNING` 队列继续推进后续 Chunk。
 
 #### 切片 B：Decode 跨块 `512 → 513`（异构组行为分化与增量同步契约） {#slice-b-decode}
 
@@ -275,7 +275,7 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 
 - **`G2` 新增 1 块**：$$\lceil 512 / 256 \rceil = 2 \to \lceil 513 / 256 \rceil = 3$$，跨越原始 Token 边界 512，为全部 8 份源层长历史与索引 K 共同借出第 3 块。
 - **`G0`/`G1` 回收窗口外旧块并续增新块**：前序推进到 `448` 时安全边界 `448 - 128 + 1 = 321` 已将早期逻辑块 `0–9` 归还；本步 `allocate_slots()` 收到已处理边界 `512`，将安全边界推进至 `512 - 128 + 1 = 385`（$$\lfloor 385 / 32 \rfloor = 12$$），先将刚滑出窗口的逻辑块 `10–11` 归还并改填 `null_block`，再为位置 `512` 借出逻辑块 `16`（逻辑块表共 17 项，仅逻辑块 `12–16` 持有真实物理块）。若存在 GPU 在途工作，安全边界需额外扣除 `num_in_flight_tokens`，推迟回收仍可能被读取的旧窗口页。
-  - **跨进程增量同步边界**：调度器归还旧块后，`CachedRequestData.new_block_ids` 仅按增量向 Worker 追加本步新增的逻辑块 `16`，不回传整张含 `null_block` 的块表；Worker 侧在 `BlockTables.gather_block_tables()` 中依据各组滑窗保留长度（`SlidingWindowSpec.num_retained_tokens`）与当前 `num_computed_tokens`，于前向工作块表视图中自行将窗口外前缀项屏蔽为 `null_block`（`0`），避免读取已回收重用的物理块（详见[Worker 与 ModelRunner 篇第二章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-inputs)）。
+  - **跨进程增量同步边界**：调度器归还旧块后，`CachedRequestData.new_block_ids` 仅按增量向 Worker 追加本步新增的逻辑块 `16`，不回传整张含 `null_block` 的块表；Worker 侧在 `BlockTables.gather_block_tables()` 中依据各组滑窗保留长度（`SlidingWindowSpec.num_retained_tokens`）与当前 `num_computed_tokens`，于前向工作块表视图中自行将窗口外前缀项屏蔽为 `null_block`（`0`），避免读取已回收重用的物理块（详见[Worker 与 ModelRunner 篇第二章]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-inputs)）。
 - **`G3` 块数不变**：请求 A 已持有物理块 6，增量块列表为空。
 
 #### 切片 C：独立长请求命中 `8192` 前缀与 SWA bounded replay {#slice-c-replay}
@@ -284,7 +284,7 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 
 1. **长历史命中查询**：`get_computed_blocks()` 返回 `G2` 命中的 `H = 8192` 个 Token（对应 32 个共享物理块；ratio-2 源层含 4096 条记录，ratio-1 源层含 8192 条记录）。
 2. **有界重放决策**：若无外部 Connector 恢复滑窗，`Scheduler._mark_prefix_replay()` 设置 `req.replay_start = 8192 - 128 = 8064`，把本步实际需要计算的起点从 `8192` 回退 128 个 Token 至 `8064`。
-3. **混合槽位分配与前向屏蔽**：`allocate_slots()` 锁定 `G2` 的 32 个共享物理块，同时为 `G0`/`G1` 分配覆盖重放区 `[8064, 8192)` 及未命中后缀的滑窗块、为 `G3` 分配 1 个私有工作块。`NewRequestData.replay_start = 8064` 下发至 Worker 后，由 Flash 的 `DeepseekV41ModelState.prepare_attn()` 在重放区将 `G2` 的写入 `slot_mapping` 掩码为 `PAD_SLOT_ID`，在复用长历史的同时重建私有 SWA 与压缩器状态（详见[Worker 与 ModelRunner 篇第二章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-flash-model-state)）。
+3. **混合槽位分配与前向屏蔽**：`allocate_slots()` 锁定 `G2` 的 32 个共享物理块，同时为 `G0`/`G1` 分配覆盖重放区 `[8064, 8192)` 及未命中后缀的滑窗块、为 `G3` 分配 1 个私有工作块。`NewRequestData.replay_start = 8064` 下发至 Worker 后，由 Flash 的 `DeepseekV41ModelState.prepare_attn()` 在重放区将 `G2` 的写入 `slot_mapping` 掩码为 `PAD_SLOT_ID`，在复用长历史的同时重建私有 SWA 与压缩器状态（详见[Worker 与 ModelRunner 篇第二章]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-flash-model-state)）。
 
 > **与标准模型的对照**：标准 Llama 仅含 1 个全历史组；切片 A 只借出 $$\lceil 64 / B \rceil$$ 块；切片 B 仅单调增块、无滑窗旧块淘汰与环形单块；切片 C 命中 `8192` 后直接从 `8192` 继续计算，无需 `replay_start` 回退重放。
 
@@ -296,11 +296,11 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 
 ### 1. 异步调度与在途进度保护 {#kv-async-scheduling}
 
-为了掩盖 CPU 调度开销，当 `max_concurrent_batches > 1` 时，`EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715–828`）允许 CPU 在 GPU 执行批次 $$t$$ 的同时提前调度批次 $$t+1$$，把 `(future, scheduler_output, exec_future)` 压入双端队列，按 FIFO 顺序调用 `future.result()` 消费最早完成的结果并回填给 `Scheduler.update_from_output()`。其中，该 `future` 对应的底层执行结果正是 Worker 侧 `GPUModelRunner.sample_tokens()` 返回的 `AsyncOutput`（在独立 copy stream 上异步搬运采样小张量）：`UniProcExecutor` 在 `AsyncOutputFuture.result()` 内调用 `AsyncOutput.get_output()` 解包出 `ModelRunnerOutput`，`MultiprocExecutor` 则在 Worker 侧 `WorkerProc.enqueue_output()` 先解包再经 RPC 回传（详见[Worker 与 ModelRunner 篇第四章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
+为了掩盖 CPU 调度开销，当 `max_concurrent_batches > 1` 时，`EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715–828`）允许 CPU 在 GPU 执行批次 $$t$$ 的同时提前调度批次 $$t+1$$，把 `(future, scheduler_output, exec_future)` 压入双端队列，按 FIFO 顺序调用 `future.result()` 消费最早完成的结果并回填给 `Scheduler.update_from_output()`。其中，该 `future` 对应的底层执行结果正是 Worker 侧 `GPUModelRunner.sample_tokens()` 返回的 `AsyncOutput`（在独立 copy stream 上异步搬运采样小张量）：`UniProcExecutor` 在 `AsyncOutputFuture.result()` 内调用 `AsyncOutput.get_output()` 解包出 `ModelRunnerOutput`，`MultiprocExecutor` 则在 Worker 侧 `WorkerProc.enqueue_output()` 先解包再经 RPC 回传（详见[Worker 与 ModelRunner 篇第四章]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
 
 提前调度引入两个需要正交解决的调度记账问题：
 
-- **长度记账（`AsyncScheduler` 与 `num_output_placeholders`）**：调用 `schedule()` 规划下一步时，批次 $$t$$ 刚采样的真实 Token ID 尚未回传到 CPU。`AsyncScheduler._update_after_schedule()`（`vllm/v1/core/sched/async_scheduler.py:13–56`）对会产生输出的非 Prefill Chunk 请求递增 `num_output_placeholders`（常规无投机增 1，投机路径另计草稿槽），使下一步缺口公式 `num_tokens_with_spec + num_output_placeholders - num_computed_tokens` 能准确算出增量；GPU 侧则由 `RequestState.last_sampled_tokens` 直接衔接真实 Token ID（见[Worker 与 ModelRunner 篇第四章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
+- **长度记账（`AsyncScheduler` 与 `num_output_placeholders`）**：调用 `schedule()` 规划下一步时，批次 $$t$$ 刚采样的真实 Token ID 尚未回传到 CPU。`AsyncScheduler._update_after_schedule()`（`vllm/v1/core/sched/async_scheduler.py:13–56`）对会产生输出的非 Prefill Chunk 请求递增 `num_output_placeholders`（常规无投机增 1，投机路径另计草稿槽），使下一步缺口公式 `num_tokens_with_spec + num_output_placeholders - num_computed_tokens` 能准确算出增量；GPU 侧则由 `RequestState.last_sampled_tokens` 直接衔接真实 Token ID（见[Worker 与 ModelRunner 篇第四章]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
 - **释放安全（`num_in_flight_tokens` 与 deferred free）**：GPU 仍可能正在读取批次 $$t$$ 所需的历史页面。`num_in_flight_tokens` 约束 `allocate_slots()` 内部滑窗回收的安全跳过边界，同时 `_free_blocks()` 在存在未结算在途工作时借助 `pop_blocks_for_free()` 将块暂存至延迟队列，待 `update_from_output()` 推进 `processed_step_seq` 栅栏后由 `_drain_deferred_frees()` 真正归还块池。
 
 ### 2. 抢占与前缀恢复
@@ -311,7 +311,7 @@ Scheduler.update_from_output(scheduler_output, model_runner_output) # vllm/v1/co
 2. 将状态置为 `PREEMPTED`，将 `num_computed_tokens`、草稿与输出占位归零，在途旧输出标记为 `stale` 待结算时丢弃；
 3. 将其重新插回 `WAITING` 队首，同时保留完整的 `_all_token_ids`（Prompt + 已接纳输出）。
 
-再次轮到该请求准入时，它沿标准 `WAITING` 路径经 `get_computed_blocks()` 查询本地前缀（及可选外部历史）。由于 `BlockPool` 在归还已缓存前缀块时将其放入空闲队列尾部并保留哈希索引（见[KV Cache 篇第二章]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-pool)），只要这些块尚未被后续分配淘汰，就能以零重算方式重新绑定恢复；已被淘汰的后缀部分则重新计算，对 Flash 同样按需触发 SWA bounded replay 重建近期窗口。
+再次轮到该请求准入时，它沿标准 `WAITING` 路径经 `get_computed_blocks()` 查询本地前缀（及可选外部历史）。由于 `BlockPool` 在归还已缓存前缀块时将其放入空闲队列尾部并保留哈希索引（见[KV Cache 篇第二章]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-block-pool)），只要这些块尚未被后续分配淘汰，就能以零重算方式重新绑定恢复；已被淘汰的后缀部分则重新计算，对 Flash 同样按需触发 SWA bounded replay 重建近期窗口。
 
 ### 3. 外部 KV 交接调度状态机（PD 分离与缓存卸载）
 
@@ -321,7 +321,7 @@ PD 分离（Prefill 实例向 Decode 实例交接状态）与外部 KV 缓存卸
 2. **终态回填与源块保留（`update_from_output()`）**：主循环之前优先消费 Worker 聚合上报的 `failed_recving`（`_handle_failed_recving()`）与单组 `invalid_block_ids`（`_handle_invalid_blocks()`），按 `kv_load_failure_policy` 中止或回退重算；请求完成时调用 `_connector_finished()`（多组走 `SupportsHMA.request_finished_all_groups()`），若需等待异步发送则暂缓释放源块直至后续 `finished_sending` 到达；步尾 `_update_from_kv_xfer_finished()` 登记接收就绪集合并解除已完成发送的源块锁定。
 3. **就绪恢复与 HMA 重放判定（下次 `schedule()`）**：`_update_waiting_for_remote_kv()` 为已就绪请求登记前缀哈希，并通过 `_load_restores_replay_window()` 比对重放组 ID 与 `connector.get_loaded_kv_cache_group_ids()`。以 DeepSeek-V4.1 Flash 为例，若外部存储仅恢复了 `G2` 长历史而未恢复滑窗组，调度器自动触发 128 Token 的 SWA bounded replay 重建 `G0`/`G1` 与 `G3`，随后将请求转回 `WAITING` / `PREEMPTED` 再次准入计算。多组布局同时要求请求级失败统一通过 `failed_recving` 上报，拒绝使用扁平的 `invalid_block_ids`。
 
-完整的单步控制闭环、`KVConnectorBase_V1` 双侧契约、V2 `ActiveKVConnector` 钩子次序、NIXL Pull/Push 异构映射、`OffloadingConnector` 多级卸载以及 `MultiConnector` 容错语义，均在专门的[外部 KV 传输、PD 分离与分层卸载篇]({% link _llm/vllm_v1_kv_connector_pd_offload.md %}#connector-step-loop)中系统展开（HMA 重放与失败策略详见[第五章]({% link _llm/vllm_v1_kv_connector_pd_offload.md %}#connector-multi-fault)）。
+完整的单步控制闭环、`KVConnectorBase_V1` 双侧契约、V2 `ActiveKVConnector` 钩子次序、NIXL Pull/Push 异构映射、`OffloadingConnector` 多级卸载以及 `MultiConnector` 容错语义，均在专门的[外部 KV 传输、PD 分离与分层卸载篇]({% link _llm_inference/vllm_v1_kv_connector_pd_offload.md %}#connector-step-loop)中系统展开（HMA 重放与失败策略详见[第五章]({% link _llm_inference/vllm_v1_kv_connector_pd_offload.md %}#connector-multi-fault)）。
 
 ### 4. 投机解码的 Lookahead 预留与回滚
 
@@ -356,7 +356,7 @@ vLLM V1 调度器将“请求编排与执行预算”同“异构 KV 缓存物�
 <summary>运行期排查边界与源码跟读建议</summary>
 
 **运行期核对边界**：
-- **物理记录宽度与块步幅随配置重算**：不同硬件与注意力后端下的记录宽度与页对齐规则见[启动篇第三章]({% link _llm/vllm_v1_startup.md %}#startup-flash-four-groups)；切换后端、dtype 或开启投机解码时，`G0`–`G3` 的规划结果会重新生成。
+- **物理记录宽度与块步幅随配置重算**：不同硬件与注意力后端下的记录宽度与页对齐规则见[启动篇第三章]({% link _llm_inference/vllm_v1_startup.md %}#startup-flash-four-groups)；切换后端、dtype 或开启投机解码时，`G0`–`G3` 的规划结果会重新生成。
 - **非块池管理的缓冲**：candidate/top-k 临时工作区不生成 `KVCacheSpec` 或 Manager；视觉编码器缓存走独立的编码器缓存预算与管理路径。
 - **排查证据链**：定位吞吐抖动、频繁抢占或前缀未命中时，按“`Scheduler.schedule()` 两本预算与 `num_in_flight_tokens` → `KVCacheManager.allocate_slots()` 水位线与 `reserved_blocks` → 各组 `req_to_blocks` 与 `BlockPool` 队列”顺序核查。
 

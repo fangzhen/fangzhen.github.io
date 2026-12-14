@@ -11,7 +11,7 @@ invisible: true
 * TOC
 {:toc}
 
-硬件标称的数千 TFLOPS 低精度算力与数 TB/s HBM 带宽不会自动兑现；推理系统能否逼近 [Roofline]({% link _llm/gpu_architecture_and_perf_model.md %}) 上界，取决于核心 GPU 算子（Kernel）能否把算法结构精准映射到片上存储层次与异步执行流水线上。
+硬件标称的数千 TFLOPS 低精度算力与数 TB/s HBM 带宽不会自动兑现；推理系统能否逼近 [Roofline]({% link _llm_inference/gpu_architecture_and_perf_model.md %}) 上界，取决于核心 GPU 算子（Kernel）能否把算法结构精准映射到片上存储层次与异步执行流水线上。
 
 大语言模型推理的单卡核心耗时集中在三类重算子：**稠密/低精度线性投影（GEMM）**、**多形态注意力（FlashAttention、PagedAttention、MLA 与稀疏注意力）**与**稀疏混合专家（Fused MoE）**。本章以 **NVIDIA Hopper（SM90）** 为核心微架构参照，兼顾 **Ampere（SM80）** 与 **Blackwell（SM100）** 的代际演进，聚焦单卡算子的片上分块、异步流水与引擎后端实现。
 
@@ -118,7 +118,7 @@ blk: "Blackwell (SM100)\nTMEM + 单线程 UMMA" {
 
 ### 4. 低精度与块缩放 GEMM 的内核落地模式
 
-承接[低精度数值格式与量化推理篇]({% link _llm/low_precision_quantization.md %})定义的数值与量化方案，不同精度组合在内核层面分化为三种主流执行范式：
+承接[低精度数值格式与量化推理篇]({% link _llm_inference/low_precision_quantization.md %})定义的数值与量化方案，不同精度组合在内核层面分化为三种主流执行范式：
 
 - **W4A16 异构权重解包流水（Marlin / Machete 范式）**：面向 Ampere 与 Hopper 上的 4-bit 权重量化（AWQ / GPTQ）。硬件不支持 INT4×FP16 混合 Tensor Core 指令，内核以 4-bit 打包格式流式读取 HBM 权重，在寄存器中借助高速位逻辑与字节重排指令（`lop3`、`prmt`）以及消除偏移的浮点魔数加法（Fast Int-to-Float）原地解包为 FP16/BF16，紧接同精度 `mma` / `wgmma`。解包指令完全隐藏在下一批权重的异步访存窗口内，使中低批量 Decode 的有效吞吐逼近理论 HBM 带宽的 85%–90%。
 - **Hopper FP8 块缩放双级累加（DeepGEMM 范式）**：如上一章所述，Hopper `wgmma` FP8 指令内部累加器存在约 14-bit 有效尾数截断，在大 $$K$$ 维直接累加会引入精度漂移。以 DeepSeek `DeepGEMM` 为代表的块量化内核采用激活 `1×128` 分组与权重 `128×128` 分块：内循环沿 $$K$$ 维执行 1 次（或少量次）`K=128` 的 FP8 `wgmma`，随即在 CUDA Core 上将部分和乘以该块的标量缩放乘积 `scale_x * scale_w`，提升累加至完整的 FP32 寄存器中。为了掩盖这次 CUDA Core 提升开销，内核依靠多级流水把提升指令与下一个 `K=128` 块的 `wgmma` 交错排布，同时把缩放因子沿 MN-major 对齐存储以确保单条向量加载即可喂满整个 Warp。
@@ -310,7 +310,7 @@ fa4: "FlashAttention-4 (Blackwell SM100)：TMEM 解耦 + 软硬协同 exp2" {
 
 ### 1. Paged KV Cache 物理排布与页块大小权衡
 
-如[KV 缓存内部机制篇]({% link _llm/vllm_v1_kv_cache_internals.md %})所述，PagedAttention 将每条请求的逻辑 KV 序列切分为固定步长 `block_size`（常见 16、32、64、128）的逻辑块，经由 `block_table` 映射到物理显存块池的非连续物理槽位。在算子内部，读入每块 KV 前需先读取一次 `block_table[req_id, logical_block_idx]` 获得物理块基址。
+如[KV 缓存内部机制篇]({% link _llm_inference/vllm_v1_kv_cache_internals.md %})所述，PagedAttention 将每条请求的逻辑 KV 序列切分为固定步长 `block_size`（常见 16、32、64、128）的逻辑块，经由 `block_table` 映射到物理显存块池的非连续物理槽位。在算子内部，读入每块 KV 前需先读取一次 `block_table[req_id, logical_block_idx]` 获得物理块基址。
 
 物理块内部维度排列对 GPU 访存效率影响极大。vLLM V1 通过统一的逻辑 5 维视图 `[L, B, H, N, C]`（`vllm/v1/kv_cache_layout.py`：`L` 层、`B` 物理块数、`H` KV 头数、`N` 块内 Token 数、`C` 通道内容）抽象了两种主流物理排布：
 
@@ -335,7 +335,7 @@ $$
 这一简洁公式揭示了现代 Decode Attention 内核的三重优化杠杆：
 
 1. **GQA 组打包进 Tensor Core（Group Packing）**：标准 MHA 下 $$g = 1, q_{\text{len}} = 1$$，FP16（$$b_{\text{kv}} = 2$$）的算术强度仅为 $$1\ \text{FLOP/B}$$，早期 PagedAttention 只能使用标量 CUDA Core（SIMT 内积）执行。现代模型普遍采用 GQA（如 $$g = 8$$），内核将同一 KV 组内的 $$g$$ 个 Query 头（连同投机解码的 $$q_{\text{len}}$$ 个位置）沿 `M` 维打包为 $$M = g \cdot q_{\text{len}}$$ 的查询矩阵，**从 HBM 读入一份 $$K, V$$ 后供整组 Query 复用**，算术强度直接放大 $$g \cdot q_{\text{len}}$$ 倍，且 `M` 维达到 8–16 以上后即可直接调用 Tensor Core 指令（这也是 FlashInfer `use_tensor_cores` 与 `XQA` 内核大幅领先标量 PagedAttention 的原因）。
-2. **KV Cache 低比特压缩**：将 KV 从 BF16 压缩至 FP8（$$b_{\text{kv}} = 1$$）或 NVFP4（$$b_{\text{kv}} \approx 0.56$$），直接将带宽瓶颈减半乃至压低至近四分之一；如[低精度量化篇]({% link _llm/low_precision_quantization.md %})所述，在 FlashInfer `trtllm-gen` 等内核中支持寄存器原地反量化甚至原生 FP8 Tensor Core 计算。
+2. **KV Cache 低比特压缩**：将 KV 从 BF16 压缩至 FP8（$$b_{\text{kv}} = 1$$）或 NVFP4（$$b_{\text{kv}} \approx 0.56$$），直接将带宽瓶颈减半乃至压低至近四分之一；如[低精度量化篇]({% link _llm_inference/low_precision_quantization.md %})所述，在 FlashInfer `trtllm-gen` 等内核中支持寄存器原地反量化甚至原生 FP8 Tensor Core 计算。
 3. **掩码化草稿验证（Tree / Block Speculative Decoding）**：在 DSpark 等多 Token 投机解码下，$$q_{\text{len}} = 5 \sim 8$$ 与 $$g = 8$$ 叠加使 $$M = 40 \sim 64$$，配合紧凑位掩码（如 FlashInfer `XQA` 的 uint16 打包草稿掩码）一次读入历史 KV 同时完成全部候选 Token 的验证，几乎不增加额外 KV 访存延迟。
 
 ### 3. Split-KV（FlashDecoding）：打破长上下文低并发的 SM 闲置
@@ -469,7 +469,7 @@ $$
 
 ### 3. DeepSeek-V4.1-Flash 的 CSA2 两级稀疏注意力内核
 
-回顾[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm/deepseek_v41_flash.md %})，V4.1 将传统多头 KV 进一步演化为 **CSA2（压缩稀疏注意力 2）**：每条历史条目统一为 512 维（448 NoPE + 64 RoPE，带位置旋转后兼作 Key 与 Value，聚合输出再右乘 $$\mathcal{R}_t$$ 逆旋转）；主注意力包含 64 个 512 维 Query 头，每步仅读取**最近 128 个局部滑窗条目**与由轻量索引器选出的**至多 512 个全局压缩条目**（总候选数 $$N_t \le 640$$），并在编码器/解码器跨层共享全局记忆与索引结果。
+回顾[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm_inference/deepseek_v41_flash.md %})，V4.1 将传统多头 KV 进一步演化为 **CSA2（压缩稀疏注意力 2）**：每条历史条目统一为 512 维（448 NoPE + 64 RoPE，带位置旋转后兼作 Key 与 Value，聚合输出再右乘 $$\mathcal{R}_t$$ 逆旋转）；主注意力包含 64 个 512 维 Query 头，每步仅读取**最近 128 个局部滑窗条目**与由轻量索引器选出的**至多 512 个全局压缩条目**（总候选数 $$N_t \le 640$$），并在编码器/解码器跨层共享全局记忆与索引结果。
 
 把这套稀疏架构落到百万上下文 GPU 算子上，必须攻克三项底层挑战：**避免索引器本身退化为 $$O(L^2)$$ 瓶颈**、**消除 Top-K 离散选行造成的随机访存灾难**，以及**压平小维度前后置算子的 HBM 往返**。
 
@@ -598,7 +598,7 @@ MoE 在大批量 Prefill 下计算密集、效率极高；一旦进入中小批�
 - **路由专家极低比特化（MXFP4 / NVFP4）**：直接把最致命的权重读流量砍半（对比 FP8）乃至缩减至四分之一（对比 BF16）。这正是 DeepSeek-V4.1-Flash 将共享专家保留为 FP8、而将 384 个稀疏路由专家全面采用 4-bit 权重的直接物理动因。
 - **动态收缩 `BLOCK_SIZE_M` 与小 M 特化核**：根据运行时批次大小自动切换更小的 `BLOCK_SIZE_M`（如 16 或 32），或启用面向小 M 优化的 W4A8/FP4 Decode 核与沿 `K` 维切分（Split-K）策略，确保小批量下也能调度足够多 CTA 跑满 HBM 通道。
 - **共享专家并发重叠**：针对包含常驻 `shared_expert` 的架构（如 DeepSeek 系列），在路由专家执行跨卡 EP 通信或稀疏重排的窗口中，把稠密的共享专家派发到独立流并发执行（对应 vLLM `can_overlap_shared_experts()`），填补 SM 利用率空洞。
-- **持久化动态 Tile 窃取 + EPLB 副本分流**：在集群层由[跨引擎分布式与 MoE 篇]({% link _llm/vllm_v1_distributed_moe.md %})介绍的 EPLB 复制热门专家分摊跨卡负载；在单卡算子层依靠持久化 Grouped GEMM 将所有专家的 `(m_tile, n_tile)` 放入统一任务队列供全部 SM 动态认领，彻底拉平单卡内热门与冷门专家的执行尾波。
+- **持久化动态 Tile 窃取 + EPLB 副本分流**：在集群层由[跨引擎分布式与 MoE 篇]({% link _llm_inference/vllm_v1_distributed_moe.md %})介绍的 EPLB 复制热门专家分摊跨卡负载；在单卡算子层依靠持久化 Grouped GEMM 将所有专家的 `(m_tile, n_tile)` 放入统一任务队列供全部 SM 动态认领，彻底拉平单卡内热门与冷门专家的执行尾波。
 
 ---
 

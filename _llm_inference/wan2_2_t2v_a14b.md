@@ -497,4 +497,4 @@ flowchart TB
 - **权重与配置文件（精确核对参数量与超参）**：`Wan-AI/Wan2.2-T2V-A14B-Diffusers`（Git commit `5be7df9619b54f4e2667b2755bc6a756675b5cd7`），含 `model_index.json`、`README.md`、`text_encoder/config.json`、`transformer/config.json`、`transformer_2/config.json`、`vae/config.json`、`scheduler/scheduler_config.json` 及各子模块 `*.safetensors.index.json`。
 - **上游参考源码（核对前向算子与调度公式）**：Hugging Face `diffusers` 主分支源码（`pipeline_wan.py`、`transformer_wan.py`、`autoencoder_kl_wan.py`、`scheduling_unipc_multistep.py`）。
 - **推理生态差异核对**：`vllm-project/vllm-omni`（Git commit `6acff2a58062349cf8349dd39f0bd4b1fd903fe5`，`vllm_omni/diffusion/models/wan2_2/pipeline_wan2_2.py`）。
-- **架构对照来源**：[MiniMax-H3 的模型架构与音视频联合生成]({% link _llm/minimax_h3.md %})（MiniMax-H3 Base 全链路架构拆解）。
+- **架构对照来源**：[MiniMax-H3 的模型架构与音视频联合生成]({% link _llm_inference/minimax_h3.md %})（MiniMax-H3 Base 全链路架构拆解）。

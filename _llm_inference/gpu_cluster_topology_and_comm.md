@@ -25,7 +25,7 @@ invisible: true
 
 在单机 NVSwitch 全互联（或机柜级 MNNVL）域内，软件通信栈依赖三类基础显存访问原语各守其责：
 
-- **CUDA IPC（`cudaIpcGetMemHandle` / `cudaIpcOpenMemHandle`）**：传统多进程间共享显存指针的机制，将对端显存直接映射到本进程虚拟地址空间（UVA），允许本卡 SM 像读本地显存一样经 NVLink Load/Store 读写对端显存。[单引擎分布式篇]({% link _llm/vllm_v1_distributed_single_engine.md %}#dist-topology-comm)中的 vLLM `CustomAllreduce` 正是利用 CUDA IPC 交换缓冲区句柄实现零拷贝低延迟归约。
+- **CUDA IPC（`cudaIpcGetMemHandle` / `cudaIpcOpenMemHandle`）**：传统多进程间共享显存指针的机制，将对端显存直接映射到本进程虚拟地址空间（UVA），允许本卡 SM 像读本地显存一样经 NVLink Load/Store 读写对端显存。[单引擎分布式篇]({% link _llm_inference/vllm_v1_distributed_single_engine.md %}#dist-topology-comm)中的 vLLM `CustomAllreduce` 正是利用 CUDA IPC 交换缓冲区句柄实现零拷贝低延迟归约。
 - **CUDA VMM（Virtual Memory Management，`cuMem*` + Fabric Handle）**：将物理显存分配与虚拟地址解耦，并支持跨节点 MNNVL 导出 `CU_MEM_HANDLE_TYPE_FABRIC` 句柄与硬件多播对象（`cuMulticastCreate`）。需注意，经 `cuMem` 池分配的显存不能由传统 `cudaIpcGetMemHandle` 导出，这是 vLLM 开启 `use_cumem_cudagraph_pool=True` 时 `CustomAllreduce` 须切换中转缓冲的根因。
 - **Host Pinned Memory（锁页内存）与 Copy Engine DMA**：普通主机内存可能被操作系统换出，GPU DMA 引擎无法直接寻址，驱动只能先在 CPU 侧同步拷贝到内部暂存区再发 DMA，阻塞流异步并发。锁定物理页（`cudaHostAlloc` / `pin_memory=True`）后，Copy Engine 可直接以全速 PCIe DMA 异步搬运（如 Host DRAM KV 卸载与训练异步 Checkpoint）。
 
@@ -229,14 +229,14 @@ IBGDA 不仅将小包跨机发起延迟压至数微秒级物理底线，还允�
 
 ### 2. 路线 A 落地：DeepEP 的 Prefill 与 Decode 双路径特化
 
-对应第二部分[跨引擎分布式与 MoE 篇]({% link _llm/vllm_v1_distributed_moe.md %}#moe-ep-sp)与前文[核心 GPU 算子篇]({% link _llm/llm_gpu_kernels.md %})的 `Standard` vs `BatchedExperts` 布局契约，**DeepEP** 将实现拆为两套面向不同物理约束的内核：
+对应第二部分[跨引擎分布式与 MoE 篇]({% link _llm_inference/vllm_v1_distributed_moe.md %}#moe-ep-sp)与前文[核心 GPU 算子篇]({% link _llm_inference/llm_gpu_kernels.md %})的 `Standard` vs `BatchedExperts` 布局契约，**DeepEP** 将实现拆为两套面向不同物理约束的内核：
 
 - **High-Throughput（Normal）内核——带宽优先的两级分层去重**：面向训练与 Prefill 大批量分发，核心矛盾是机内 NVLink 带宽为机间 RDMA 的 9 倍。若某 Token 命中远端节点 $$B$$ 上的 $$r$$ 个专家，Normal 内核顺应 Rail-Optimized 拓扑**经同轨 RDMA 仅跨机发送 1 份数据到节点 $$B$$ 中转卡，再经节点 $$B$$ 内部高速 NVLink 分发给全部命中 GPU**（将跨机流量压至 $$1/r$$；配合模型侧节点受限路由，单 Token 跨机份数严格受限于至多 $$M$$ 个节点）。Combine 逆向执行“先机内 NVLink 局部归约，再单份 RDMA 回传”，并以可控 SM 预算配合异步 Hook 支撑双微批重叠。
 - **Low-Latency 内核——延迟优先的纯单边 IBGDA 与融合**：面向低并发 Decode 小包，一跳中转延迟比省下的带宽更贵。依托 NVSHMEM + IBGDA 与静态三维对称缓冲 `[E_local, capacity, H]`，Dispatch 内联完成 FP8 量化后由 GPU Warp 直写目标专家槽位并更新原子计数，免全局 Barrier 且省去显式 Permute；Combine 单边写回并在接收核内直接融合 **Top-$$k$$ 加权求和规约**，全程兼容 CUDA Graph 且后台传输几乎不占计算 SM。
 
 ### 3. 路线 B 落地：PD 分离瓶颈与 NIXL 多介质批量单边传输
 
-与 Wide-EP 的层内微秒级小包不同，[外部 KV 与 PD 分离篇]({% link _llm/vllm_v1_kv_connector_pd_offload.md %}#connector-nixl)面对的是**请求级（数 MB 至数 GB）、跨池弹性扩缩容、多介质且物理页离散**的大块搬运。静态 NCCL 通信组既难以容忍实例动态上下线与故障隔离，也缺少跨 HBM / Host DRAM / NVMe 的统一抽象。
+与 Wide-EP 的层内微秒级小包不同，[外部 KV 与 PD 分离篇]({% link _llm_inference/vllm_v1_kv_connector_pd_offload.md %}#connector-nixl)面对的是**请求级（数 MB 至数 GB）、跨池弹性扩缩容、多介质且物理页离散**的大块搬运。静态 NCCL 通信组既难以容忍实例动态上下线与故障隔离，也缺少跨 HBM / Host DRAM / NVMe 的统一抽象。
 
 **NIXL（NVIDIA Inference Xfer Library）**提供了统一的异步数据面：
 
@@ -259,14 +259,14 @@ IBGDA 不仅将小包跨机发起延迟压至数微秒级物理底线，还允�
 
 ## 四、计算–通信核内融合与细粒度流水重叠
 
-[硬件与性能模型篇]({% link _llm/gpu_architecture_and_perf_model.md %})推导了计算–通信重叠的宏观临界条件（$$T_{\text{comp}} \ge T_{\text{comm}}$$）。但在单微批朴素串行执行中，即使带宽充足，硬数据依赖仍导致通信完全暴露——GEMM 必须全部写回 HBM 才能发起通信，下一层 `RMSNorm` 又必须等通信全数结束才能读入。结合前两章建立的 GEMM/MoE 算子、CUDA Graph 与本章通信底座，现代引擎通过 **TP 核内融合/分块流水** 与 **EP 双微批/单核持久融合** 打破这一硬串行墙。
+[硬件与性能模型篇]({% link _llm_inference/gpu_architecture_and_perf_model.md %})推导了计算–通信重叠的宏观临界条件（$$T_{\text{comp}} \ge T_{\text{comm}}$$）。但在单微批朴素串行执行中，即使带宽充足，硬数据依赖仍导致通信完全暴露——GEMM 必须全部写回 HBM 才能发起通信，下一层 `RMSNorm` 又必须等通信全数结束才能读入。结合前两章建立的 GEMM/MoE 算子、CUDA Graph 与本章通信底座，现代引擎通过 **TP 核内融合/分块流水** 与 **EP 双微批/单核持久融合** 打破这一硬串行墙。
 
 ### 1. TP 下的计算–通信融合：从 Epilogue 融合到 Multimem 在网归约
 
 张量并行（TP）每层在行并行投影（`o_proj` / `down_proj`）末尾紧跟一次 `AllReduce`（或 SP 下的 `ReduceScatter`）与 `Residual Add + RMSNorm (+ Quant)`。朴素三核串行会产生多达 3 次完整激活 HBM 往返与多次启动开销，现代内核按三个层次逐步消融这一边界：
 
 1. **AllReduce + Residual Add + RMSNorm（+ 量化）单核融合**
-   在中小批量 Decode 下，依托机内 NVLink P2P IPC 或对称内存，融合通信核在完成 1-shot/2-shot（或 NVSwitch Multimem）归约后**不将归约结果写回 HBM**，直接在寄存器中累加残差、完成块内 RMS 归一化并顺手动态量化为下一层所需的 FP8/NVFP4 写出。在前文[图编译与融合篇]({% link _llm/llm_graph_compile_and_fusion.md %})中，vLLM 通过 `AllReduceFusionPass` 自动完成该模式替换；针对 DeepSeek-V4.1 的四路残差，还进一步利用 NVLink Multicast 三代 Lamport 邮箱与硬件链式启动（PDL）在单核内接力完成跨卡归约、四路 mHC 混合收缩、RMSNorm 与 MXFP8 写出（`AllReduceMHC`）。
+   在中小批量 Decode 下，依托机内 NVLink P2P IPC 或对称内存，融合通信核在完成 1-shot/2-shot（或 NVSwitch Multimem）归约后**不将归约结果写回 HBM**，直接在寄存器中累加残差、完成块内 RMS 归一化并顺手动态量化为下一层所需的 FP8/NVFP4 写出。在前文[图编译与融合篇]({% link _llm_inference/llm_graph_compile_and_fusion.md %})中，vLLM 通过 `AllReduceFusionPass` 自动完成该模式替换；针对 DeepSeek-V4.1 的四路残差，还进一步利用 NVLink Multicast 三代 Lamport 邮箱与硬件链式启动（PDL）在单核内接力完成跨卡归约、四路 mHC 混合收缩、RMSNorm 与 MXFP8 写出（`AllReduceMHC`）。
 2. **Tile 级细粒度流水重叠（GEMM + ReduceScatter / AllGather + GEMM）**
    在 Prefill 或大批量 SP+TP 下，单次通信体量达数十 MB。**Tile 级流水（Async TP / Flux 范式）**将行并行 GEMM 输出沿 $$M$$ 维分为 $$P$$ 份（$$P$$ 为 TP 度）：Epilogue 每算完发往 Rank $$r$$ 的分片，立即写入对称内存并原子递增硬件信号量；并发通信流检测到信号就绪即刻对该分片启动跨卡 `ReduceScatter`，无需等待其余分片算完。同理，列并行前的 `AllGather` 每到达一个分片即唤醒 GEMM 消费，将总耗时从 $$T_{\text{GEMM}} + T_{\text{Comm}}$$ 压缩至 $$\max(T_{\text{GEMM}}, T_{\text{Comm}}) + T_{\text{1-tile}}$$。
 3. **GEMM Epilogue 直驱 NVSwitch Multimem 在网归约（`Sm100GemmRsAr`）**

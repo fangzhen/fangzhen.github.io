@@ -35,7 +35,7 @@ invisible: true
 | **资源约束维度** | 主要是 CPU 与线程池并发 | 受计算吞吐、HBM 带宽、KV 显存块容量与单步 Token 预算四重约束 | 仅看连接数无法感知 KV 水位逼近引发的抢占（Preemption）雪崩 |
 | **连接生命周期** | 短连接，快进快出 | SSE 长流式连接持续数秒至数十分钟，取消与超时成本高 | 过载后请求在网关与引擎两层堆积，客户端超时后仍产生无效计算 |
 
-在[大规模 MoE 分布式并行篇]({% link _llm/vllm_v1_distributed_moe.md %}#moe-dp-lockstep)中，vLLM 内置的 `DPLBAsyncMPClient` 利用 `(waiting, running, kv_cache_usage)` 组合指标实现单套 DP 集群内部选路。当服务扩展至跨独立副本、异构 PD 池、全局精确前缀索引与多租户优先级治理时，选路与流控需要上收至独立的**推理感知网关控制面**。
+在[大规模 MoE 分布式并行篇]({% link _llm_inference/vllm_v1_distributed_moe.md %}#moe-dp-lockstep)中，vLLM 内置的 `DPLBAsyncMPClient` 利用 `(waiting, running, kv_cache_usage)` 组合指标实现单套 DP 集群内部选路。当服务扩展至跨独立副本、异构 PD 池、全局精确前缀索引与多租户优先级治理时，选路与流控需要上收至独立的**推理感知网关控制面**。
 
 ### 2. 数据面与控制面分层架构
 
@@ -209,7 +209,7 @@ StreamingServer.Process(srv)                                         # pkg/epp/h
 
 追踪全局前缀分布比采集负载指标难一个量级：负载视图只是每台副本的几个标量数字，每 50ms 全量拉取一次代价极低；而前缀缓存是每台副本上随时创建、淘汰和跨介质迁移的数万个 KV 块——既无法高频全量轮询，不同推理引擎内部的缓存结构（如 vLLM 固定块表与 SGLang 压缩基数树）、哈希算法和分块粒度也互不相同。
 
-单引擎内部的链式前缀复用已在[KV Cache 管理与核心算法篇]({% link _llm/vllm_v1_kv_cache_internals.md %})拆解；扩展至多副本集群后，网关必须先在“部署侵入性”与“状态精确度”之间做出路线选择，再解决跨语言、跨引擎的增量同步难题。
+单引擎内部的链式前缀复用已在[KV Cache 管理与核心算法篇]({% link _llm_inference/vllm_v1_kv_cache_internals.md %})拆解；扩展至多副本集群后，网关必须先在“部署侵入性”与“状态精确度”之间做出路线选择，再解决跨语言、跨引擎的增量同步难题。
 
 #### 两条技术路线：近似估计 vs 精确事件同步
 
@@ -545,7 +545,7 @@ $$
 
 ## 五、PD 分离集群编排与全局 KV 池演进 {#pd-disagg-orchestration}
 
-在混部集群中，执行完第四节的一轮单池选路即可直接把请求发往目标 Pod。当集群将 Prefill 与 Decode 拆分为独立节点池以消除计算—访存相互干扰时（单对点 NIXL RDMA 搬运协议详见[外部 KV 传输篇]({% link _llm/vllm_v1_kv_connector_pd_offload.md %})），选路与执行自然延伸为在线主链路的第三站，包含三层递进协同：
+在混部集群中，执行完第四节的一轮单池选路即可直接把请求发往目标 Pod。当集群将 Prefill 与 Decode 拆分为独立节点池以消除计算—访存相互干扰时（单对点 NIXL RDMA 搬运协议详见[外部 KV 传输篇]({% link _llm_inference/vllm_v1_kv_connector_pd_offload.md %})），选路与执行自然延伸为在线主链路的第三站，包含三层递进协同：
 
 1. **控制面多 Profile 动态编排**：在第四节单池 `SchedulerProfile` 之外套一层编排器，依据候选 Decode 节点的前缀命中情况动态决定是否需要远端 Prefill，按需串联 1 至 3 轮选路。
 2. **边缘数据面安全接力**：EPP 返回目标 Decode 节点与 Prefill 路由头后退出数据路径，由目标 Decode Pod 内的 `pd-sidecar` 完成白名单校验、`Prefill → Decode` 两阶段改写与流式透传。

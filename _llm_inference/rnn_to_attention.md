@@ -13,12 +13,12 @@ invisible: true
 
 ## 一、从固定输入到序列表示
 
-在[前馈网络与反向传播篇]({% link _llm/gradient_descent_and_backpropagation.md %})中，我们把神经网络的训练分为三个环节：**前向传播得到预测，反向传播计算梯度，梯度下降更新参数**。本文沿用这个思路，只是把输入从一个固定维度的向量，换成按顺序到来的序列。
+在[前馈网络与反向传播篇]({% link _llm_inference/gradient_descent_and_backpropagation.md %})中，我们把神经网络的训练分为三个环节：**前向传播得到预测，反向传播计算梯度，梯度下降更新参数**。本文沿用这个思路，只是把输入从一个固定维度的向量，换成按顺序到来的序列。
 
 例如，阅读“我 / 喜欢 / 苹果”时，模型不仅要处理当前词，还需要利用已经读过的内容。若要把 “The / red / cat” 翻译成“红 / 猫”，又多了一个问题：输入和输出的长度不同，也不一定逐位置对应。
 
 本文分为两部分：前四章讲清楚基础 RNN 的前向计算、训练、推理以及随时间反向传播（BPTT）；后半部分用一张全景图串起门控 RNN、Encoder–Decoder、注意力、Transformer 与 Decoder-only，说明各次设计改变了什么。
-后半部分以整体理解为目标：沿同一个翻译例子，理解状态更新、动态读取、序列骨干与前缀续写之间的关系。下一篇[Decoder-only Transformer 篇]({% link _llm/decoder_only_attention.md %})再完整解释注意力模型的计算流程。文中的路线按理解依赖组织，各种组件与架构可以针对任务组合使用。
+后半部分以整体理解为目标：沿同一个翻译例子，理解状态更新、动态读取、序列骨干与前缀续写之间的关系。下一篇[Decoder-only Transformer 篇]({% link _llm_inference/decoder_only_attention.md %})再完整解释注意力模型的计算流程。文中的路线按理解依赖组织，各种组件与架构可以针对任务组合使用。
 
 ## 二、RNN 的状态递推
 
@@ -885,7 +885,7 @@ Encoder–Decoder Transformer 分离源端编码与目标端生成，由解码�
 
 回到第五章的全景图与对照表，这条路线的核心变化是：**先改进状态保留，再扩展条件生成，让历史从固定摘要变为动态读取，随后以自注意力构建序列表示，最后用因果前缀组织自回归任务。**
 
-下一篇[Decoder-only Transformer 篇]({% link _llm/decoder_only_attention.md %})将把最后一个节点完整展开：从 token 嵌入开始，展开位置处理、因果多头自注意力与 FFN 的模块细节，得到下一 token 概率，再解释训练、生成和缓存。本文提供架构地图与简化的前向计算，下一篇沿这条主线深入各模块。
+下一篇[Decoder-only Transformer 篇]({% link _llm_inference/decoder_only_attention.md %})将把最后一个节点完整展开：从 token 嵌入开始，展开位置处理、因果多头自注意力与 FFN 的模块细节，得到下一 token 概率，再解释训练、生成和缓存。本文提供架构地图与简化的前向计算，下一篇沿这条主线深入各模块。
 
 ## 附录：长程梯度的矩阵形式
 

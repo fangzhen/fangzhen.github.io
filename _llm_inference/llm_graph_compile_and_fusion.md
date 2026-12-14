@@ -19,7 +19,7 @@ invisible: true
 
 ## 一、CPU Launch 开销与静态 CUDA Graph 的工程边界
 
-[GPU 硬件架构、互联阶梯与性能模型]({% link _llm/gpu_architecture_and_perf_model.md %})指出，Host 与 Device 依靠异步命令队列解耦；当平均单核 GPU 执行时间低于 CPU 发射间隔时，命令队列会被迅速抽干，中小批量 Decode 便退化为 **CPU Launch-bound**。本节定量拆解这一现象的成因，对照 CUDA Graph 与算子融合两条治理路径，并确立静态图在在线推理中的适用边界。
+[GPU 硬件架构、互联阶梯与性能模型]({% link _llm_inference/gpu_architecture_and_perf_model.md %})指出，Host 与 Device 依靠异步命令队列解耦；当平均单核 GPU 执行时间低于 CPU 发射间隔时，命令队列会被迅速抽干，中小批量 Decode 便退化为 **CPU Launch-bound**。本节定量拆解这一现象的成因，对照 CUDA Graph 与算子融合两条治理路径，并确立静态图在在线推理中的适用边界。
 
 ### 1. Decode 阶段的 Host 发射瓶颈与双重治理路径
 
@@ -272,7 +272,7 @@ p3: "阶段 3：IR 降级与收尾还原（固定尾部，顺序不可逆）" {
 p0 -> p1 -> p2 -> p3
 ```
 
-流水线排序遵循清晰的前后依赖逻辑：前置 `NoOpEliminationPass` 先折叠无实际搬运的 `view`/`reshape` 节点，清除模式匹配障碍；跨度更大的宏观融合（例如把 TP `AllReduce` 与后续 `Residual Add + RMSNorm + Quant` 合并的跨界模式匹配，底层通信融合原理详见[分布式通信体系篇]({% link _llm/gpu_cluster_topology_and_comm.md %})）必须优先于局部 `Norm + Quant` 匹配，防止局部合并阻断长链融合；绝对末尾锁定为 `FixFunctionalizationPass`（且此后禁止运行死代码消除 DCE），将纯函数图上的自定义算子安全还原为原地写调用，抹除函数化引入的额外拷贝。
+流水线排序遵循清晰的前后依赖逻辑：前置 `NoOpEliminationPass` 先折叠无实际搬运的 `view`/`reshape` 节点，清除模式匹配障碍；跨度更大的宏观融合（例如把 TP `AllReduce` 与后续 `Residual Add + RMSNorm + Quant` 合并的跨界模式匹配，底层通信融合原理详见[分布式通信体系篇]({% link _llm_inference/gpu_cluster_topology_and_comm.md %})）必须优先于局部 `Norm + Quant` 匹配，防止局部合并阻断长链融合；绝对末尾锁定为 `FixFunctionalizationPass`（且此后禁止运行死代码消除 DCE），将纯函数图上的自定义算子安全还原为原地写调用，抹除函数化引入的额外拷贝。
 
 <details markdown="1">
 <summary>源码核对：vLLM V1 `PostGradPassManager` 核心融合 Pass 清单</summary>
@@ -300,13 +300,13 @@ p0 -> p1 -> p2 -> p3
 
 ## 五、模型–系统软硬协同案例：DeepSeek-V4.1-Flash 的编译与图编排
 
-通用图编译与融合 Pass 足以把标准 Dense/GQA 模型（如 Llama / Qwen）优化到极高水准；而面对像 **DeepSeek-V4.1-Flash** 这样集成了四路残差（mHC）、百 GB 级条件记忆表（Engram）与编解码两段式主干（CED）的前沿稀疏架构，极致推理性能更进一步依赖于**算法错移、可中断 CUDA Graph 与多流异步重叠的深度协同**。本节承接[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm/deepseek_v41_flash.md %})的数学定义，追踪其在 vLLM V1 锁定基线（`vllm/models/deepseek_v41/`）中的系统落地。
+通用图编译与融合 Pass 足以把标准 Dense/GQA 模型（如 Llama / Qwen）优化到极高水准；而面对像 **DeepSeek-V4.1-Flash** 这样集成了四路残差（mHC）、百 GB 级条件记忆表（Engram）与编解码两段式主干（CED）的前沿稀疏架构，极致推理性能更进一步依赖于**算法错移、可中断 CUDA Graph 与多流异步重叠的深度协同**。本节承接[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm_inference/deepseek_v41_flash.md %})的数学定义，追踪其在 vLLM V1 锁定基线（`vllm/models/deepseek_v41/`）中的系统落地。
 
 ### 1. Single-Pass 错移 mHC 融合与副流系数重叠
 
-回顾[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm/deepseek_v41_flash.md %})，mHC 维护四路并行残差流（`hc_mult = 4`，单 Token 残差状态体积为标准残差的 4 倍）。如果在每个子层前后分别读取四路残差做系数预测、收缩归一化与写回混合，仅残差维护就会制造高昂的 HBM 往返流量与大量小核启动。
+回顾[DeepSeek-V4.1-Flash 主干结构篇]({% link _llm_inference/deepseek_v41_flash.md %})，mHC 维护四路并行残差流（`hc_mult = 4`，单 Token 残差状态体积为标准残差的 4 倍）。如果在每个子层前后分别读取四路残差做系数预测、收缩归一化与写回混合，仅残差维护就会制造高昂的 HBM 往返流量与大量小核启动。
 
-模型在算法定义阶段即采用**错移解耦（Staggered / Single-Pass mHC）**：每个子层读入的是**上一子层提前算好的读入系数**，因此本层写回四路残差、预测下一子层双随机系数以及为下一子层做四路收缩与 RMSNorm 得以在同一次残差遍历中合为单遍融合核（如 SM100 吞吐路径的 `mega_mhc`）；在低并发 Decode 下，还可以把下一子层的系数预测卸载到独立副流 `mhc_stream` 与主计算流并行重叠，彻底隐藏系数组装延迟（涉及 TP 跨卡归约融合的四路残差路径将在[分布式通信体系篇]({% link _llm/gpu_cluster_topology_and_comm.md %})结合对称内存原语说明）。
+模型在算法定义阶段即采用**错移解耦（Staggered / Single-Pass mHC）**：每个子层读入的是**上一子层提前算好的读入系数**，因此本层写回四路残差、预测下一子层双随机系数以及为下一子层做四路收缩与 RMSNorm 得以在同一次残差遍历中合为单遍融合核（如 SM100 吞吐路径的 `mega_mhc`）；在低并发 Decode 下，还可以把下一子层的系数预测卸载到独立副流 `mhc_stream` 与主计算流并行重叠，彻底隐藏系数组装延迟（涉及 TP 跨卡归约融合的四路残差路径将在[分布式通信体系篇]({% link _llm_inference/gpu_cluster_topology_and_comm.md %})结合对称内存原语说明）。
 
 ### 2. Engram 条件记忆的 CPU 卸载、异步预取与可中断图协同
 

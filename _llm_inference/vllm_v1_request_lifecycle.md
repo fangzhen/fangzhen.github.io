@@ -29,7 +29,7 @@ Frontend 与 EngineCore 各自持有面向本层职责的请求对象：前端�
 | `Executor` | `EngineCore` 创建并持有 | 按并行拓扑组织 Worker 调用（单卡 `UniProcExecutor` 同进程，多卡 `MultiprocExecutor` 独立进程） |
 | `Worker` / V2 `GPUModelRunner` | `Executor` 初始化 `Worker`，`Worker` 创建 Runner | 管理 GPU 设备、模型权重与已绑定物理 KV Cache 张量；维护持久请求槽位、图派发、前向计算与 GPU 采样 |
 
-这里的缓存管理存在清晰的跨进程边界：**CPU 侧 `KVCacheManager` 与 `BlockPool` 只分配和回收整数块号，GPU 侧已绑定缓存张量保存各层实际历史状态。** 运行期申请缓存块是在启动期预分配好的设备显存中获得块号使用权并更新映射表（详见[启动与模型抽象篇第三章]({% link _llm/vllm_v1_startup.md %}#startup-state-layer)）。
+这里的缓存管理存在清晰的跨进程边界：**CPU 侧 `KVCacheManager` 与 `BlockPool` 只分配和回收整数块号，GPU 侧已绑定缓存张量保存各层实际历史状态。** 运行期申请缓存块是在启动期预分配好的设备显存中获得块号使用权并更新映射表（详见[启动与模型抽象篇第三章]({% link _llm_inference/vllm_v1_startup.md %}#startup-state-layer)）。
 
 ```mermaid
 flowchart TB
@@ -169,7 +169,7 @@ sequenceDiagram
 
 ## 二、请求入站预处理与 IPC 传输 {#lifecycle-ingress}
 
-本章放大请求从进入 FastAPI 路由到落入后端 `Scheduler.waiting` 队列的完整前端与跨进程路径。模型配置、分词器与 Renderer 实例在服务启动期即已就绪（见[启动与模型抽象篇第一章]({% link _llm/vllm_v1_startup.md %}#startup-baseline)），运行期直接复用。
+本章放大请求从进入 FastAPI 路由到落入后端 `Scheduler.waiting` 队列的完整前端与跨进程路径。模型配置、分词器与 Renderer 实例在服务启动期即已就绪（见[启动与模型抽象篇第一章]({% link _llm_inference/vllm_v1_startup.md %}#startup-baseline)），运行期直接复用。
 
 ### 1. 核心数据结构：`EngineCoreRequest`
 
@@ -272,7 +272,7 @@ POST /v1/chat/completions
 
 ## 三、调度循环、动态组批与前缀复用 {#lifecycle-scheduling}
 
-进入后端循环后，`EngineCore` 持续把活跃请求编排为一个个计算批次。本节提炼驱动主线、双约束调度规则、A/B/C 动态组批实例与前缀缓存复用机制；关于多组异构缓存管理器、块池与前缀缓存算法的完整展开见[KV Cache 管理与核心算法篇]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)，关于单步调度闭环、抢占与外部 KV 接入见[调度器与单步执行闭环篇]({% link _llm/vllm_v1_scheduler_kv_cache.md %})。
+进入后端循环后，`EngineCore` 持续把活跃请求编排为一个个计算批次。本节提炼驱动主线、双约束调度规则、A/B/C 动态组批实例与前缀缓存复用机制；关于多组异构缓存管理器、块池与前缀缓存算法的完整展开见[KV Cache 管理与核心算法篇]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-runtime-objects)，关于单步调度闭环、抢占与外部 KV 接入见[调度器与单步执行闭环篇]({% link _llm_inference/vllm_v1_scheduler_kv_cache.md %})。
 
 ### 1. `EngineCore` 驱动循环与预算/缓存约束
 
@@ -285,7 +285,7 @@ Scheduler.schedule()                                 # 选出本步批次与增�
   → Scheduler.update_from_output(...)                # 接纳有效输出、检查停止条件、回收安全块，产出 EngineCoreOutputs
 ```
 
-当 `max_concurrent_batches > 1`（例如开启异步调度或流水线并发）时，`EngineCoreProc` 自动切换为 `EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715`）：主循环把每个已提交批次的 `(future, scheduler_output, exec_future)` 压入有界双端队列 `batch_queue`，在队未满时先返回继续调度下一批，从而将批次 $$t+1$$ 的 CPU 调度准备与批次 $$t$$ 的 GPU 计算重叠；随后按 FIFO 顺序弹出最早批次并调用 `future.result()`（由 Executor 将 Worker 侧 `AsyncOutput` 解包为 `ModelRunnerOutput`）结算给 `Scheduler.update_from_output()`（详见[调度器与单步执行闭环篇第三章]({% link _llm/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
+当 `max_concurrent_batches > 1`（例如开启异步调度或流水线并发）时，`EngineCoreProc` 自动切换为 `EngineCore.step_with_batch_queue()`（`vllm/v1/engine/core.py:715`）：主循环把每个已提交批次的 `(future, scheduler_output, exec_future)` 压入有界双端队列 `batch_queue`，在队未满时先返回继续调度下一批，从而将批次 $$t+1$$ 的 CPU 调度准备与批次 $$t$$ 的 GPU 计算重叠；随后按 FIFO 顺序弹出最早批次并调用 `future.result()`（由 Executor 将 Worker 侧 `AsyncOutput` 解包为 `ModelRunnerOutput`）结算给 `Scheduler.update_from_output()`（详见[调度器与单步执行闭环篇第三章]({% link _llm_inference/vllm_v1_scheduler_kv_cache.md %}#kv-async-scheduling)）。
 
 `Scheduler.schedule()` 用统一的 Token 进度衡量所有请求：未处理完 Prompt 的请求缺口来自已知输入，Decode 请求缺口来自刚采样得到、尚未写入 KV 缓存的新 Token。每步严格执行“**先推进 `RUNNING`、再准入 `WAITING`**”的次序，并受两类性质不同的资源共同约束：
 
@@ -327,13 +327,13 @@ seq_lens        = [64, 901]                               # 本步结束时两�
 - **零引用保活与 LRU 淘汰**：请求结束释放块引用时，引用计数归零的已缓存块不会立即清除内容，而是保留哈希映射并插入空闲队列尾部（无哈希块放头部优先复用）。后续请求只要在该块被新分配淘汰前命中同一前缀哈希，即可直接递增引用计数并挂入自身块表，省去重复计算。
 - **末 Token 重算约束**：对生成请求，即便整段 Prompt 全部命中本地前缀缓存，`get_max_cache_hit_length()` 仍将最大复用长度限制在 `len(prompt) - 1`，刻意保留最后一个 Prompt Token 参与一次前向计算以产出首步采样所需的 logits。
 
-对于 DeepSeek-V4.1-Flash 这类同时包含全量压缩历史、滑动窗口与环形缓冲的混合缓存模型，前缀复用还受各组缓存类型与对齐边界共同约束（例如命中长历史后触发 128 Token 的 SWA bounded replay 重建私有滑窗状态），完整追踪见[KV Cache 管理与核心算法篇第一章块表寻址]({% link _llm/vllm_v1_kv_cache_internals.md %}#kv-block-table)及[调度器与单步执行闭环篇第二章切片 B、C]({% link _llm/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)。
+对于 DeepSeek-V4.1-Flash 这类同时包含全量压缩历史、滑动窗口与环形缓冲的混合缓存模型，前缀复用还受各组缓存类型与对齐边界共同约束（例如命中长历史后触发 128 Token 的 SWA bounded replay 重建私有滑窗状态），完整追踪见[KV Cache 管理与核心算法篇第一章块表寻址]({% link _llm_inference/vllm_v1_kv_cache_internals.md %}#kv-block-table)及[调度器与单步执行闭环篇第二章切片 B、C]({% link _llm_inference/vllm_v1_scheduler_kv_cache.md %}#slice-c-replay)。
 
 ---
 
 ## 四、模型执行、图匹配与 GPU 采样 {#lifecycle-execution}
 
-`SchedulerOutput` 经由 `Executor` 下发到 GPU `Worker` 后，V2 `GPUModelRunner`（`vllm/v1/worker/gpu/model_runner.py`）负责在 GPU 上完成单步状态同步、输入构建、模型前向与采样。完整的四步执行管道、Flash 40 层前向及 `DeepseekV41ModelState` 特化见[Worker 与 ModelRunner 篇]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-state-dispatch)。
+`SchedulerOutput` 经由 `Executor` 下发到 GPU `Worker` 后，V2 `GPUModelRunner`（`vllm/v1/worker/gpu/model_runner.py`）负责在 GPU 上完成单步状态同步、输入构建、模型前向与采样。完整的四步执行管道、Flash 40 层前向及 `DeepseekV41ModelState` 特化见[Worker 与 ModelRunner 篇]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-state-dispatch)。
 
 ### 1. V2 Runner 状态维护与执行准备四要素
 
@@ -368,7 +368,7 @@ seq_lens        = [64, 901]                               # 本步结束时两�
 2. **尾位置切片、词表投影与 GPU 采样（`sample_tokens()`）**：Runner 按 `logits_indices` 从 `hidden_states` 抽取每个请求的末尾位置向量，经 `model.compute_logits()` 投影至词表维，按需施加结构化输出 `grammar_output` 掩码，再由 `Sampler` 在 GPU 上依次执行惩罚、温度缩放、`min_p`/`top_k`/`top_p` 过滤与贪心或 Gumbel-max 随机抽样。
 3. **未完成 Prefill 的有效数屏蔽**：普通无投机路径下，未完成分块 Prefill 的请求仍随同批请求一起走批量投影和采样内核，避免拆分批次；`Sampler.__call__()` 内部经 `get_num_sampled_and_rejected()` 对满足 `seq_len < prefill_len` 的请求将 `num_sampled` 置 0，回传结果随之被截断为空列表 `[]`，其候选 Token 不会被接纳为生成输出。
 4. **末块产 `y0` 与下一步建缓存的时序**：当请求 A 最后一个 Prompt Chunk 执行完毕时，尾位置隐藏状态预测出首个生成 Token `y0`；**此时 `y0` 本身尚未写入 KV Cache**。直到下一步 Decode 以 `y0` 作为输入（位置 `len(prompt)`）再次穿过模型前向，才为 `y0` 建立各层 KV 缓存并预测 `y1`。
-5. **异步 D2H 与 GPU 原地衔接**：`sample_tokens()` 构造 `AsyncOutput`（`vllm/v1/worker/gpu/async_utils.py`）在独立 copy stream 上启动采样小张量的非阻塞 D2H 拷贝；主计算流紧接着执行 `postprocess_sampled()`，原地更新 GPU 上的 `RequestState.num_computed_tokens` 与 `last_sampled_tokens`。因此在异步调度下，下一步 Decode 无需等待 CPU 绕回即可直接从 GPU 取出刚采样的 `y0` 继续前向（详见[Worker 与 ModelRunner 篇第四章]({% link _llm/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
+5. **异步 D2H 与 GPU 原地衔接**：`sample_tokens()` 构造 `AsyncOutput`（`vllm/v1/worker/gpu/async_utils.py`）在独立 copy stream 上启动采样小张量的非阻塞 D2H 拷贝；主计算流紧接着执行 `postprocess_sampled()`，原地更新 GPU 上的 `RequestState.num_computed_tokens` 与 `last_sampled_tokens`。因此在异步调度下，下一步 Decode 无需等待 CPU 绕回即可直接从 GPU 取出刚采样的 `y0` 继续前向（详见[Worker 与 ModelRunner 篇第四章]({% link _llm_inference/vllm_v1_worker_model_runner.md %}#worker-sampling)）。
 
 ---
 

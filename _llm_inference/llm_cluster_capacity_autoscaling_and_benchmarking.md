@@ -42,7 +42,7 @@ $$
 2. **前缀缓存存活期骤降**：高显存水位急剧压缩空闲块池与 LRU 驻留周期（`vllm:kv_block_lifetime_seconds` 坍缩），多轮对话和共享系统 Prompt 在下一轮到达前就被淘汰，原本由前缀缓存节省的算力重新回流为刚性计算负担。
 3. **僵尸请求吞噬尾延迟**：请求在队列中等待数秒后才排上 GPU，但客户端早已超时断连；若网关与 Sidecar 未能及时向下游传播取消信号，GPU 仍在为无人消费的流式响应执行无效自回归生成。
 
-在上一章[网关集中流控与过载保护]({% link _llm/llm_cluster_routing_and_pd_orchestration.md %}#gateway-flow-control)中，`llm-d-router` 通过 3 层队列、双模式饱和度检测与在途驱逐守住了过载底线。从排队定量视角看，面对携带硬 TTFT 上限的交互式流量，还可引入类似 Mooncake Conductor 的**预测式早拒**判断：依据候选副本待算 Token 积压 $$Q_{\mathrm{tok}}$$、未命中输入长度 $$L_{\mathrm{in}}^{\mathrm{eff}}$$、单副本有效 Prefill 速率 $$C_P$$ 与跨池搬运耗时 $$T_{\mathrm{xfer}}$$，预估首 Token 延迟：
+在上一章[网关集中流控与过载保护]({% link _llm_inference/llm_cluster_routing_and_pd_orchestration.md %}#gateway-flow-control)中，`llm-d-router` 通过 3 层队列、双模式饱和度检测与在途驱逐守住了过载底线。从排队定量视角看，面对携带硬 TTFT 上限的交互式流量，还可引入类似 Mooncake Conductor 的**预测式早拒**判断：依据候选副本待算 Token 积压 $$Q_{\mathrm{tok}}$$、未命中输入长度 $$L_{\mathrm{in}}^{\mathrm{eff}}$$、单副本有效 Prefill 速率 $$C_P$$ 与跨池搬运耗时 $$T_{\mathrm{xfer}}$$，预估首 Token 延迟：
 
 $$
 \hat{T}_{\mathrm{TTFT}} \approx \frac{Q_{\mathrm{tok}} + L_{\mathrm{in}}^{\mathrm{eff}}}{C_P} + T_{\mathrm{xfer}}
@@ -103,7 +103,7 @@ $$
 
 ### 3. 全局 KV 池的算力—带宽盈亏平衡边界
 
-当业务进一步采用[上一章讨论的全局分布式 KV 池]({% link _llm/llm_cluster_routing_and_pd_orchestration.md %}#pd-disagg-orchestration)（如 vLLM `OffloadingConnector` 多级卸载或 Mooncake Store）将前缀沉淀至集群 CPU DRAM / NVMe SSD 时，容量规划还需校核**拉取缓存与本地重算的盈亏平衡条件**。沿用单副本有效 Prefill 速率 $$C_P$$（tok/s，取对应上下文长度下的等效值），对长度为 $$L$$ 的远端前缀，读取总耗时低于直接 Prefill 重算的充要条件为：
+当业务进一步采用[上一章讨论的全局分布式 KV 池]({% link _llm_inference/llm_cluster_routing_and_pd_orchestration.md %}#pd-disagg-orchestration)（如 vLLM `OffloadingConnector` 多级卸载或 Mooncake Store）将前缀沉淀至集群 CPU DRAM / NVMe SSD 时，容量规划还需校核**拉取缓存与本地重算的盈亏平衡条件**。沿用单副本有效 Prefill 速率 $$C_P$$（tok/s，取对应上下文长度下的等效值），对长度为 $$L$$ 的远端前缀，读取总耗时低于直接 Prefill 重算的充要条件为：
 
 $$
 \frac{L \cdot b_{\mathrm{token}}}{B_{\mathrm{xfer}}} < \frac{L}{C_P} \iff B_{\mathrm{xfer}} > C_P \cdot b_{\mathrm{token}}
@@ -119,13 +119,13 @@ $$
 
 ## 二、在线延迟预测与 SLO 裕度感知路由 {#latency-prediction-slo}
 
-在上一章构建的[推理集群网关与 KV 感知选路体系]({% link _llm/llm_cluster_routing_and_pd_orchestration.md %}#kv-aware-routing)中，队列深度、KV 水位与前缀命中率经线性加权后能够判断候选副本的“相对轻重”，但在连续批处理的非线性延迟曲线下，这类启发式打分难以定量回答“把这条 8K 请求派往该副本后，其首字延迟与生成间隔是否仍落在业务承诺之内”。
+在上一章构建的[推理集群网关与 KV 感知选路体系]({% link _llm_inference/llm_cluster_routing_and_pd_orchestration.md %}#kv-aware-routing)中，队列深度、KV 水位与前缀命中率经线性加权后能够判断候选副本的“相对轻重”，但在连续批处理的非线性延迟曲线下，这类启发式打分难以定量回答“把这条 8K 请求派往该副本后，其首字延迟与生成间隔是否仍落在业务承诺之内”。
 
 在线服务通常用 **SLO（Service Level Objective，服务等级目标）** 约束可接受的量化延迟上限（如 P90 TTFT $$\le 1000\;\text{ms}$$、P90 TPOT $$\le 40\;\text{ms}$$），而 **SLO 裕度（SLO Headroom）** 度量目标上限减去预测延迟后剩余的安全空间（$$h = \mathrm{SLO} - \widehat{\mathrm{Latency}}$$）：正裕度表示预测达标且尚有余量，负裕度表示预测违约及超时幅度。`llm-d` 为此在上一章同一套 EPP 流水线中接入独立预测微服务 **`llm-d-latency-predictor`** 以及 `llm-d-router` 的 `predictedlatency`、`slo-headroom-tier-filter`、`latency-scorer` 插件，建立“在线预测 → 裕度选路 → 真实观测回流 → 增量重训”的自学习闭环。本节先说明这套机制如何嵌入上一章的 EPP 流水线并完整运转，再依次拆解双服务读写分离架构、预测模型与特征设计，以及 Router 侧批量合并客户端与 SLO 裕度打分规则。
 
 ### 1. 嵌入 EPP 流水线的预测与训练闭环
 
-本节的延迟预测与 SLO 选路机制直接复用上一章[网关五阶段请求流水线]({% link _llm/llm_cluster_routing_and_pd_orchestration.md %}#cluster-gateway-datalayer)与[集群状态底座]({% link _llm/llm_cluster_routing_and_pd_orchestration.md %}#cluster-state-foundation)，以可插拔组件的形式扩展其三个关键阶段，并向下一节的弹性扩缩容输出预测信号（各扩展组件的内部机制将在随后第 2、3、4 小节依次展开）：
+本节的延迟预测与 SLO 选路机制直接复用上一章[网关五阶段请求流水线]({% link _llm_inference/llm_cluster_routing_and_pd_orchestration.md %}#cluster-gateway-datalayer)与[集群状态底座]({% link _llm_inference/llm_cluster_routing_and_pd_orchestration.md %}#cluster-state-foundation)，以可插拔组件的形式扩展其三个关键阶段，并向下一节的弹性扩缩容输出预测信号（各扩展组件的内部机制将在随后第 2、3、4 小节依次展开）：
 
 | EPP 流水线阶段 | 上一章基础能力（状态底座与启发式选路） | 本节扩展能力与各小节对应位置 |
 | --- | --- | --- |
@@ -361,7 +361,7 @@ $$
 
 ## 三、面向推理信号的弹性扩缩容与冷启动治理 {#autoscaling-control-laws}
 
-集群潮汐流量昼夜差异可达 5–10 倍。在 Kubernetes 环境中，沿用传统的 CPU 或 `GPU-Util` 指标驱动 HPA 容易导致扩缩容失真：正如[GPU 硬件架构与性能模型篇]({% link _llm/gpu_architecture_and_perf_model.md %})所指出，`nvidia-smi` 上报的 `GPU-Util` 仅反映时间采样窗内是否存在任意活跃 Kernel，低并发 Decode 阶段（内存带宽受限，算力空闲）即可打满 `95%+`，而异步 KV 拉取与调度排队间隙却呈现锯齿跌落。`llm-d` 摒弃了 `GPU-Util`，以 **KEDA + Prometheus Recording Rules + EPP 原生推理信号**构建可组合的弹性控制体系。本节依次梳理六类扩缩容信号族、推导 SLO-Aware KEDA 抗尖峰控制律、对比无预测器场景下的两类物理信号控制律，并总结冷启动加速与缩容摘流机制。
+集群潮汐流量昼夜差异可达 5–10 倍。在 Kubernetes 环境中，沿用传统的 CPU 或 `GPU-Util` 指标驱动 HPA 容易导致扩缩容失真：正如[GPU 硬件架构与性能模型篇]({% link _llm_inference/gpu_architecture_and_perf_model.md %})所指出，`nvidia-smi` 上报的 `GPU-Util` 仅反映时间采样窗内是否存在任意活跃 Kernel，低并发 Decode 阶段（内存带宽受限，算力空闲）即可打满 `95%+`，而异步 KV 拉取与调度排队间隙却呈现锯齿跌落。`llm-d` 摒弃了 `GPU-Util`，以 **KEDA + Prometheus Recording Rules + EPP 原生推理信号**构建可组合的弹性控制体系。本节依次梳理六类扩缩容信号族、推导 SLO-Aware KEDA 抗尖峰控制律、对比无预测器场景下的两类物理信号控制律，并总结冷启动加速与缩容摘流机制。
 
 ### 1. 弹性控制栈架构与推理扩缩容信号族
 
@@ -492,7 +492,7 @@ $$
 
 ### 4. 冷启动加速与弹性切换机制
 
-控制律算得再准，执行速度最终仍受限于大模型 Pod 的物理拉起耗时。一个百亿至千亿参数推理 Pod 的完整冷启动通常耗时 1–5 分钟，拆解为四段刚性开销：**多 GB CUDA 容器镜像拉取 → 百 GB 级权重从远端对象存储下载至 CPU/GPU → 分布式 NCCL 通信组初始化 → CUDA Graph 多档位捕获与 `torch.compile` 预热**（详见[启动与模型抽象篇]({% link _llm/vllm_v1_startup.md %})）。与前三小节聚焦 KEDA/HPA 副本数决策不同，冷启动加速与优雅缩容需要推理引擎、网关与底层 Kubernetes 存储/网络基础设施协同落地：
+控制律算得再准，执行速度最终仍受限于大模型 Pod 的物理拉起耗时。一个百亿至千亿参数推理 Pod 的完整冷启动通常耗时 1–5 分钟，拆解为四段刚性开销：**多 GB CUDA 容器镜像拉取 → 百 GB 级权重从远端对象存储下载至 CPU/GPU → 分布式 NCCL 通信组初始化 → CUDA Graph 多档位捕获与 `torch.compile` 预热**（详见[启动与模型抽象篇]({% link _llm_inference/vllm_v1_startup.md %})）。与前三小节聚焦 KEDA/HPA 副本数决策不同，冷启动加速与优雅缩容需要推理引擎、网关与底层 Kubernetes 存储/网络基础设施协同落地：
 
 1. **权重就近缓存与高速分发**：利用宿主机本地 NVMe 持久化卷、高性能并行文件系统（如 Lustre、Weka、GPFS）、流式并发加载工具（如 `Run:ai Model Streamer`）或集群内 P2P 分发系统（如 Dragonfly）与 RDMA 权重广播，绕开对象存储出口与慢速网络瓶颈。
 2. **编译产物缓存与图捕获裁剪**：为 `vLLM` 与 `PyTorch Inductor` 挂载持久化缓存目录（如 `VLLM_CACHE_ROOT`、`TORCHINDUCTOR_CACHE_DIR`）并按实际业务并发梯度精简 CUDA Graph 捕获批量档位，把原本分钟级的启动编译压缩至十秒级。
