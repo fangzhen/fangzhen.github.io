@@ -1,7 +1,7 @@
 ---
 layout: post
 title: ACPI 规范概述
-tags: [ACPI]
+tags: architecture boot acpi
 date: 2023-06-28
 update: 2023-10-23
 ---

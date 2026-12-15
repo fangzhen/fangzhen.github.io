@@ -2,7 +2,7 @@
 layout: post
 title: 读书笔记 操作系统：原理与实践 第四卷 持久化存储
 date: 2025-05-20
-tags: OS Concurrency
+tags: os storage
 ---
 ## 第11章：文件系统——介绍与概述
 

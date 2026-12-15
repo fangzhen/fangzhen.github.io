@@ -1,0 +1,36 @@
+# 顶部导航栏配置
+# 一级项：title + url
+# 分组下拉项：title + children（每项包含 title、url）
+# 如需启用「关于」页面，完善 about.md 后取消末尾注释即可。
+
+- title: 精选
+  url: /
+
+- title: 全部
+  url: /all/
+
+- title: 专题
+  children:
+    - title: LLM 推理
+      url: /llm_inference/
+    - title: LLM 全景
+      url: /llm_overview/
+
+- title: 笔记
+  children:
+    - title: 学习笔记
+      url: /notes/
+    - title: 读书笔记
+      url: /readings/
+    - title: 排障与备忘
+      url: /cases/
+
+- title: 标签
+  url: /tags/
+
+- title: 草稿
+  url: /drafts/
+  collection: drafts
+
+# - title: 关于
+#   url: /about/

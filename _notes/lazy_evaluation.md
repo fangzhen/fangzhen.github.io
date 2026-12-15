@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 非严格语义与惰性求值
-tags: ["lazy evaluation", "non-strict semantics"]
+tags: functional-programming programming-languages
 date: 2023-11-13
 ---
 

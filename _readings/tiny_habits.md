@@ -2,7 +2,7 @@
 layout: post
 title: 读书分享 - 福格行为模型
 date: 2025-04-22
-tags: habit learning
+tags: learning
 excerpt: nil
 
 # metadata used by pandoc

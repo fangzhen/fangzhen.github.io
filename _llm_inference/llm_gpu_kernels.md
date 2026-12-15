@@ -1,7 +1,7 @@
 ---
 layout: post
 title: LLM 推理核心 GPU 算子原理与优化
-tags: llm gpu kernel flashattention pagedattention mla moe gemm
+tags: llm inference gpu cuda attention moe
 date: 2026-12-08
 update: 2026-12-09
 featured: false

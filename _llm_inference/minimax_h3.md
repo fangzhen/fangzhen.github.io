@@ -1,7 +1,7 @@
 ---
 layout: post
 title: MiniMax-H3 的模型架构与音视频联合生成
-tags: minimax diffusion dit multimodal 深度学习
+tags: deep-learning diffusion multimodal
 date: 2026-11-27
 update: 2026-12-01
 featured: false

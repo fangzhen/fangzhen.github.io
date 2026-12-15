@@ -1,7 +1,7 @@
 ---
 layout: post
 title: DSpark 半自回归草拟与推测解码
-tags: deepseek dspark speculative-decoding llm 深度学习 推测解码
+tags: llm deep-learning deepseek speculative-decoding
 date: 2026-11-09
 update: 2026-12-07
 featured: false

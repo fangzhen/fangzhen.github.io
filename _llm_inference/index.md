@@ -5,7 +5,6 @@ nav_title: LLM 推理
 date: 2026-12-03
 featured: true
 book: llm_inference_book
-site_header: true
 ---
 
 本专题按**“基础原理与模型结构 → 推理引擎与集群调度 → 底层硬件、算子与性能工程”**的顺序组织，形成一套连贯的大模型推理系统工程参考。`DeepSeek-V4.1-Flash` 作为核心对照模型，贯穿主干结构与 vLLM V1 引擎剖析各章。目录中标有“规划中”的条目为后续写作计划，章节间翻页会自动跳过规划中条目。

@@ -1,7 +1,7 @@
 ---
 layout: post
 title: ABI与调用约定
-tags: [ABI, "calling convention"]
+tags: architecture programming-languages abi
 date: 2023-06-26
 update: 2023-06-26
 ---

@@ -2,7 +2,7 @@
 layout: post
 title: 脚本中执行ssh之后，stdout `Resource temporarily unavailable`错误
 date: 2021-07-27
-tags: ssh
+tags: troubleshooting linux ssh shell
 update: 2021-07-29
 ---
 

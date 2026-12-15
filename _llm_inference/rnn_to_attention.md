@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 循环网络、序列学习与注意力
-tags: rnn lstm seq2seq attention transformer 深度学习
+tags: deep-learning attention transformer
 date: 2026-10-22
 update: 2026-12-07
 featured: false

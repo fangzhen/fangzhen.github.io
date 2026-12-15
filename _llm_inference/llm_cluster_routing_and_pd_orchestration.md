@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 推理集群调度、KV 感知路由与 PD 编排
-tags: llm vllm llm-d sglang architecture distributed-systems routing
+tags: llm inference vllm distributed-systems
 date: 2026-12-11
 featured: false
 invisible: true

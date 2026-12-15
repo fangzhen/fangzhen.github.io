@@ -2,7 +2,9 @@
 layout: post
 title: linux 下arp相关内核参数
 date: 2024-02-05
-tags: arp
+tags: memo linux networking kernel
+redirect_from:
+  - /scraps/arp.html
 ---
 
 ## 发送arp请求

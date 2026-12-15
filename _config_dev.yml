@@ -2,5 +2,6 @@ collections:
   drafts:
     output: true
     order: 100
+    nav_title: 草稿
 host: 0.0.0.0
 url: ""

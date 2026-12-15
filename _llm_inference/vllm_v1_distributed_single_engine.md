@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：单引擎分布式并行（通信底座、Executor、TP/PP 与上下文并行）"
-tags: llm vllm architecture distributed-systems
+tags: llm inference vllm distributed-systems
 date: 2026-11-24
 update: 2026-12-07
 featured: false

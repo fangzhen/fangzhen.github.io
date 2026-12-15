@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：Worker 与 ModelRunner（以 DeepSeek-V4.1 Flash 为例）"
-tags: llm vllm architecture distributed-systems deepseek gpu-kernel
+tags: llm inference vllm deepseek gpu
 date: 2026-10-30
 update: 2026-12-07
 featured: false

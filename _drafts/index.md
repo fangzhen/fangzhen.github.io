@@ -1,7 +1,6 @@
 ---
 layout: collection_index
-description: Drafts
-title: Drafts
-site_header: true
+title: 草稿
+description: 草稿
 invisible: true
 ---

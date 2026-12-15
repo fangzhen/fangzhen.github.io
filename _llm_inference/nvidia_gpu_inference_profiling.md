@@ -1,7 +1,7 @@
 ---
 layout: post
 title: NVIDIA GPU 推理性能剖析工具链与方法论
-tags: gpu cuda nvidia llm inference profiling performance dcgm nsys ncu
+tags: llm inference gpu cuda performance
 date: 2026-12-02
 update: 2026-12-09
 featured: false

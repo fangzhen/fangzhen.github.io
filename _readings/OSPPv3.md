@@ -2,7 +2,7 @@
 layout: post
 title: 读书笔记 操作系统：原理与实践 第三卷：内存管理
 date: 2025-05-13
-tags: OS Concurrency
+tags: os memory-management
 ---
 
 ## 第 8 章：地址转换

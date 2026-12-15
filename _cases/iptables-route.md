@@ -1,7 +1,7 @@
 ---
 layout: post
 title:  "vip切换导致celery连接卡住问题"
-tags: iptables vip
+tags: troubleshooting linux networking iptables
 date: 2018-11-19
 update: 2021-06-29
 ---

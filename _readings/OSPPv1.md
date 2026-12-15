@@ -2,7 +2,7 @@
 layout: post
 title: 读书笔记 操作系统：原理与实践 - 第一卷 内核与进程
 date: 2025-03-13
-tags: kernel, OS
+tags: os kernel
 ---
 
 * TOC

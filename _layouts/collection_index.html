@@ -4,12 +4,15 @@ layout: default
 
 <div class="home">
   {%- assign coll = site.collections | where: "label", page.collection | first -%}
-  <h1 class="page-heading">{{ page.description | default: coll.label }}</h1>
+  <h1 class="page-heading">{{ page.title | default: coll.nav_title | default: coll.label | escape }}</h1>
 
-  {{ content }}
+  {%- assign trimmed_content = content | strip -%}
+  {%- if trimmed_content != "" -%}
+    <div class="collection-intro">{{ content }}</div>
+  {%- endif -%}
 
   {% assign all_posts = coll.docs | sort: "date" | reverse %}
   {% include post_list.html %}
-  <p class="rss-subscribe">subscribe <a href="{{ "/feed.xml" | relative_url }}">via RSS</a></p>
+  <p class="rss-subscribe">通过 <a href="{{ "/feed.xml" | relative_url }}">RSS 订阅</a></p>
 
 </div>

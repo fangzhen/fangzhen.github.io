@@ -2,7 +2,7 @@
 layout: post
 title: 读书笔记 - 人工智能：现代方法，第三部分：知识、推理和规划
 date: 2025-03-26
-tags: AI
+tags: ai
 ---
 
 ## 第七章：逻辑智能体

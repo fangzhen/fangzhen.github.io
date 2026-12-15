@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：请求生命周期"
-tags: llm vllm architecture distributed-systems
+tags: llm inference vllm architecture
 date: 2026-10-30
 update: 2026-12-07
 featured: false

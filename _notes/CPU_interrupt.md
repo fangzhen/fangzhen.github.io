@@ -1,7 +1,7 @@
 ---
 layout: post
 title: TimeTomb - x86 CPU异常与中断概述
-tags: [Interrupt, "CPU Exception"]
+tags: architecture os interrupt
 date: 2023-06-25
 update: 2024-01-05
 ---

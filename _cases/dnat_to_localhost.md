@@ -1,8 +1,10 @@
 ---
 layout: post
 title: 使用iptables重定向特定流量到localhost
-tags: iptables dnat nat
+tags: memo linux networking iptables
 date: 2023-10-18
+redirect_from:
+  - /scraps/dnat_to_localhost.html
 ---
 
 ## Case说明

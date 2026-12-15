@@ -3,19 +3,13 @@ layout: default
 ---
 
 <div class="home">
-  {% assign all_posts = site.documents | where_exp: "post", "post.collection != 'posts'" | where_exp: "post", "post.invisible != true" | sort: "date" | reverse %}
+  {% assign all_posts = site.documents | where_exp: "post", "post.collection != 'posts'" | where_exp: "post", "post.collection != 'drafts'" | where_exp: "post", "post.invisible != true" | sort: "date" | reverse %}
   {% assign list_mode = page.list_mode | default: "featured" %}
   {% if list_mode == "featured" %}
     {% assign all_posts = all_posts | where_exp: "post", "post.featured == true" %}
   {% endif %}
 
-  <div class="article-list-header">
-    <h1 class="page-heading">{{ page.heading | default: "精选" | escape }}</h1>
-    <nav class="article-list-nav" aria-label="文章列表">
-      <a href="{{ '/' | relative_url }}"{% if list_mode == 'featured' %} class="is-active" aria-current="page"{% endif %}>精选</a>
-      <a href="{{ '/all/' | relative_url }}"{% if list_mode == 'all' %} class="is-active" aria-current="page"{% endif %}>All</a>
-    </nav>
-  </div>
+  <h1 class="page-heading">{{ page.heading | default: "精选文章" | escape }}</h1>
 
   {{ content }}
 
@@ -30,5 +24,5 @@ layout: default
   {% else %}
     <p class="article-list-empty">暂无文章。</p>
   {% endif %}
-  <p class="rss-subscribe">subscribe <a href="{{ '/feed.xml' | relative_url }}">via RSS</a></p>
+  <p class="rss-subscribe">通过 <a href="{{ '/feed.xml' | relative_url }}">RSS 订阅</a></p>
 </div>

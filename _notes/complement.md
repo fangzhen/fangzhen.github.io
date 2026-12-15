@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 理解补数与补码：如何统一整数加法
-tags: complement 补码
+tags: computer-science
 featured: true
 date: 2023-06-02
 update: 2026-10-14

@@ -1,9 +1,11 @@
 ---
 layout: post
 title: archlinux 升级后问题记录
-tags: X openvpn hostname archlinux emacs
+tags: troubleshooting linux memo
 date: 2022-07-12
 update: 2022-07-12
+redirect_from:
+  - /scraps/archlinux_update.html
 ---
 
 archlinux大概一年多没有升级，升级了一下，遇到一些问题，简单做个记录。

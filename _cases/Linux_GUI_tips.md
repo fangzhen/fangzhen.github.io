@@ -1,9 +1,11 @@
 ---
 layout: post
 title: Linux 下GUI相关概念，Tips
-tags: X wayland krfb
+tags: memo linux
 date: 2023-07-12
 update: 2023-07-12
+redirect_from:
+  - /scraps/Linux_GUI_tips.html
 ---
 
 ## 窗口系统

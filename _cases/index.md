@@ -1,7 +1,11 @@
 ---
 layout: collection_index
-description: 记录实际遇到的问题与解决过程/方案
-title: B4
-site_header: true
+title: 排障与备忘
+description: 排障与备忘
 invisible: true
+redirect_from:
+  - /scraps/
+  - /scraps/index.html
 ---
+
+记录实际遇到的问题排查过程，以及日常运维与工具使用备忘。

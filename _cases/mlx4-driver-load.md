@@ -2,7 +2,7 @@
 layout: post
 title: udev加载完成后mellanox网卡对应sysfs文件延迟出现
 date: 2019-12-23
-tags: driver
+tags: troubleshooting linux kernel
 update: 2021-06-30
 ---
 

@@ -2,7 +2,9 @@
 layout: post
 title: grub2 pxe 启动配置文件搜索逻辑
 date: 2024-01-31
-tags: pxe grub2
+tags: memo boot pxe
+redirect_from:
+  - /scraps/grub_net.html
 ---
 
 之前遇到一个问题，虽然最后的原因跟grub没关系，不过在分析case的过程中看了下grub的相关实现，也借此记录一下。

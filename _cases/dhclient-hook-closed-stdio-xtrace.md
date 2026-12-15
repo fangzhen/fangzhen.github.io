@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "dhclient hook 中关闭的标准输出如何污染命令替换"
-tags: dhclient bash shell file-descriptor
+tags: troubleshooting linux shell
 date: 2026-10-22
 ---
 

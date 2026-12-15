@@ -2,7 +2,7 @@
 layout: post
 title: 读书笔记 操作系统：原理与实践 - 第二卷 并发
 date: 2025-05-13
-tags: OS Concurrency
+tags: os concurrency
 ---
 
 ## 第四章：并发与线程

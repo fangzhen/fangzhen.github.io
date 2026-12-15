@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：KV Cache 管理与核心算法"
-tags: llm vllm architecture distributed-systems memory-management
+tags: llm inference vllm kv-cache memory-management
 date: 2026-11-23
 update: 2026-12-07
 featured: false

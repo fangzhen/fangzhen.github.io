@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Decoder-only Transformer 的计算、训练与生成
-tags: attention transformer decoder-only llm 深度学习
+tags: llm deep-learning attention transformer
 date: 2026-10-23
 update: 2026-12-07
 featured: false

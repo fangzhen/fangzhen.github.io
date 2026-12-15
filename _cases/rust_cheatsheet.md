@@ -1,9 +1,11 @@
 ---
 layout: post
 title: Rust & Cargo 一些特性概述 & 参考索引
-tags: rust cargo
+tags: memo rust
 date: 2022-09-12
 update: 2023-03-13
+redirect_from:
+  - /scraps/rust_cheatsheet.html
 ---
 
 本文不是rust入门或手册，只是一些对我个人来说容易忘记或混淆的点的整理。

@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Rust 编写 UEFI 应用
-tags: rust uefi
+tags: rust boot
 date: 2021-05-13
 update: 2023-03-22
 ---

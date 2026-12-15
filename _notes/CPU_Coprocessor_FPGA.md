@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 计算机体系结构 - CPU，GPU，DPU，FPGA等基本概念
-tags: CPU GPU FPGA DPU
+tags: architecture gpu hardware
 date: 2023-04-21
 update: 2023-04-21
 ---

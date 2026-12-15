@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 推理集群容量建模与弹性压测标定
-tags: llm vllm llm-d sglang autoscaling capacity benchmarking
+tags: llm inference vllm performance
 date: 2026-12-11
 featured: false
 invisible: true

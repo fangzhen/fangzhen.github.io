@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 纯函数式语言如何处理副作用
-tags: haskell side-effect functional-programming
+tags: functional-programming haskell programming-languages
 featured: true
 date: 2023-03-13
 update: 2026-10-13

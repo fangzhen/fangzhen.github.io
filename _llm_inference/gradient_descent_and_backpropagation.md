@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 前馈网络、梯度下降与反向传播
-tags: backpropagation 梯度下降 神经网络
+tags: deep-learning
 date: 2026-10-19
 update: 2026-12-07
 featured: false

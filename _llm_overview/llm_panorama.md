@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 现代大语言模型技术全景
-tags: llm panorama mechanisms lifecycle architecture training post-training inference agent multimodal
+tags: llm ai inference agent multimodal
 date: 2026-12-14
 featured: false
 invisible: true

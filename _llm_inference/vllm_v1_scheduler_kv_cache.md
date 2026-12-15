@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：调度器与单步执行闭环（以 DeepSeek-V4.1 Flash 为例）"
-tags: llm vllm architecture distributed-systems deepseek scheduling
+tags: llm inference vllm deepseek kv-cache
 date: 2026-10-30
 update: 2026-12-07
 featured: false

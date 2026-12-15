@@ -2,7 +2,7 @@
 layout: post
 title: 经典论文阅读 - 分布式系统中的时间、时钟和事件顺序
 featured: true
-tags: ["Distributed System"]
+tags: distributed-systems
 date: 2025-12-18
 ---
 

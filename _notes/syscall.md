@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Linux 中系统调用实现(x86_64)
-tags: kernel glibc
+tags: linux os kernel
 featured: true
 date: 2020-08-30
 update: 2021-08-30

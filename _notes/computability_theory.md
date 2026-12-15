@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 计算理论杂记
-tags: ["Turing machine", "Computability"]
+tags: computer-science
 featured: true
 date: 2023-07-25
 update: 2023-12-20

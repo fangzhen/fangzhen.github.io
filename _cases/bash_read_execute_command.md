@@ -2,7 +2,9 @@
 layout: post
 title: bash读取和执行命令过程
 date: 2023-10-19
-tags: bash shell quote
+tags: memo linux shell
+redirect_from:
+  - /scraps/bash_read_execute_command.html
 ---
 
 以下文档和脚本都是以bash为基础的。

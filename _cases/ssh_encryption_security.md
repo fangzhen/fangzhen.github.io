@@ -2,7 +2,9 @@
 layout: post
 title: ssh 中的密码学算法/概念
 date: 2023-11-08
-tags: ssh security rsa ecdh
+tags: memo ssh networking security
+redirect_from:
+  - /scraps/ssh_encryption_security.html
 ---
 
 ## ssh中的使用

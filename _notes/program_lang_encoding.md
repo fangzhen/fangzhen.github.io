@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 编程语言中字符串表示
-tags: python encoding string
+tags: programming-languages python
 date: 2020-11-08
 update: 2022-07-26
 ---

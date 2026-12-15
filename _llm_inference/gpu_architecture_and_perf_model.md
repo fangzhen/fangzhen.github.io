@@ -1,7 +1,7 @@
 ---
 layout: post
 title: GPU 硬件架构、互联阶梯与性能模型
-tags: llm gpu cuda architecture nvlink roofline performance
+tags: llm inference gpu cuda performance
 date: 2026-12-09
 featured: false
 invisible: true

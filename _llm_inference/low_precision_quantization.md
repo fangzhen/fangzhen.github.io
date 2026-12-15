@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 低精度数值格式与量化推理工程
-tags: llm quantization fp8 fp4 int4 kv-cache vllm
+tags: llm inference vllm quantization kv-cache
 date: 2026-12-04
 update: 2026-12-09
 featured: false

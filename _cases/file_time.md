@@ -1,9 +1,11 @@
 ---
 layout: post
 title: linux下文件的创建/修改/访问时间
-tags: stat xfs ext4
+tags: memo linux storage
 date: 2022-10-12
 update: 2022-10-12
+redirect_from:
+  - /scraps/file_time.html
 ---
 
 先简单看个例子，通过stat命令可以查看文件的信息，例如在我一台机器上输出如下：

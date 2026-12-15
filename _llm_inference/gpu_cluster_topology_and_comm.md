@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 分布式通信体系与计算–通信重叠优化
-tags: llm gpu nvlink rdma nccl nvshmem deepep nixl overlap
+tags: llm inference gpu distributed-systems networking
 date: 2026-12-07
 update: 2026-12-09
 featured: false

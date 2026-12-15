@@ -2,7 +2,9 @@
 layout: post
 title: linux 下域名解析
 date: 2023-10-24
-tags: dns
+tags: memo linux networking
+redirect_from:
+  - /scraps/linux_name_resolve.html
 ---
 
 简单来说，DNS(域名系统)是将域名映射为IP地址的服务，域名长度限制为255。DNS server使用TCP或UDP的53端口提供服务。

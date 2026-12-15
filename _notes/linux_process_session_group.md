@@ -1,7 +1,7 @@
 ---
 layout: post
 title: linux 下进程的组织结构及应用
-tags: ssh openssh session process pgid pgrp
+tags: linux os ssh
 date: 2022-12-13
 update: 2022-12-13
 ---

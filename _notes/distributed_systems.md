@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 分布式系统的分析框架：系统模型、问题规格与实现方案
-tags: distributed-systems distributed-algorithms
+tags: distributed-systems algorithms
 featured: true
 date: 2023-03-13
 update: 2026-10-19

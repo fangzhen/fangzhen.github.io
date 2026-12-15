@@ -1,7 +1,6 @@
 ---
 layout: collection_index
-description: 读书总结
-title: Readings
-site_header: true
+title: 读书笔记
+description: 读书笔记
 invisible: true
 ---

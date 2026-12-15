@@ -2,7 +2,7 @@
 layout: post
 title: 读书笔记 - 人工智能：现代方法，第一部分：人工智能基础
 date: 2025-03-25
-tags: AI
+tags: ai
 ---
 
 ## **第一章：Introduction（引言）**

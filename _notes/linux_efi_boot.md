@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Linux EFI Stub 启动流程(x86_64)
-tags: linux boot x86_64
+tags: linux os boot
 date: 2023-05-05
 update: 2023-05-31
 ---

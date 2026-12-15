@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Timetomb - 进入Userspace
-tags: [Rust, "Serial Port", UEFI]
+tags: rust os boot
 date: 2023-04-07
 update: 2023-06-14
 ---

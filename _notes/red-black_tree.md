@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 红黑树的插入删除
-tags: ["red-black tree"]
+tags: computer-science algorithms
 date: 2023-11-21
 update: 2023-12-16
 ---

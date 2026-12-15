@@ -2,7 +2,7 @@
 layout: post
 title: Linux 系统负载，iowait，IO
 date: 2023-11-10
-tags: load iowait
+tags: linux kernel performance
 ---
 
 ## iowait

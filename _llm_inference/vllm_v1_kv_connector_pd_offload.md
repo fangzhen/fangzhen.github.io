@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：外部 KV 传输、PD 分离与分层卸载（KV Connector）"
-tags: llm vllm architecture distributed-systems memory-management
+tags: llm inference vllm distributed-systems kv-cache
 date: 2026-11-23
 update: 2026-12-07
 featured: false

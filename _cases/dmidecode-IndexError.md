@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Python C extension中Exception导致后续 Python 代码异常
-tags: Python CPython
+tags: troubleshooting python
 date: 2018-02-03
 update: 2021-06-28
 ---

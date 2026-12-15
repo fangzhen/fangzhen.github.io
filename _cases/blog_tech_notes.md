@@ -1,8 +1,11 @@
 ---
 layout: post
 title: 本博客技术备忘
+tags: memo jekyll
 date: 2024-10-1
 update: 2025-11-20
+redirect_from:
+  - /scraps/blog_tech_notes.html
 ---
 Github Pages默认使用Jekyll构建，也可以通过github actions支持其他的构建方案，或者直接把构建好的网站push到repo。
 

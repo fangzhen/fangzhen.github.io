@@ -1,6 +1,6 @@
 # 仓库说明
 
-这是一个使用 Jekyll 构建的文档站点。`_notes`、`_llm_overview`、`_llm_inference`、`_readings`、`_cases`、`_scraps` 存放已发布内容（其中 `_llm_overview` 由 `_data/llm_overview_book.yml` 编排大模型技术全景综述目录，`_llm_inference` 由 `_data/llm_inference_book.yml` 编排推理与性能工程专著目录、章节导航、`status: planned` 规划章节以及专用写作规则与参考仓库基线；已发布章节跨章引用优先使用 `{% link ... %}`，规划中章节通过 `_includes/book_ref.html` 按章节 `id` 引用），`_drafts` 存放草稿；`org` 存放orgmode源文件，不会被自动构建；`_site` 是生成目录。
+这是一个使用 Jekyll 构建的文档站点。`_notes`（学习笔记）、`_llm_overview`（大模型技术全景专题）、`_llm_inference`（推理与性能工程专著）、`_readings`（读书笔记）、`_cases`（排障与备忘）存放已发布内容（其中 `_llm_overview` 由 `_data/llm_overview_book.yml` 编排大模型技术全景综述目录，`_llm_inference` 由 `_data/llm_inference_book.yml` 编排推理与性能工程专著目录、章节导航、`status: planned` 规划章节以及专用写作规则与参考仓库基线；已发布章节跨章引用优先使用 `{% link ... %}`，规划中章节通过 `_includes/book_ref.html` 按章节 `id` 引用），`_drafts` 存放草稿；顶部导航栏由 `_data/navigation.yml` 统一编排（支持一级链接与二级分组下拉）；`org` 存放orgmode源文件，不会被自动构建；`_site` 是生成目录。
 
 如需独立验证站点或文章构建（如语法/Liquid 检查），请使用临时目录作为输出目标（例如 `TMP_DEST=$(mktemp -d) && bundle exec jekyll build --drafts --destination "$TMP_DEST" && rm -rf "$TMP_DEST"`），切勿直接输出到默认的 `_site`，否则，会与`jekyll serve` 并发运行时造成竞态导致内容 404。
 
@@ -24,7 +24,7 @@ front matter 必须放在文件开头。正文从二级标题开始，文章标�
 ---
 layout: post
 title: 计算平均值
-tags: math 数学
+tags: computer-science algorithms
 date: 2026-10-01
 update: 2026-10-13
 featured: false
@@ -105,11 +105,14 @@ print(average)
 
 - `layout`：普通文章使用 `post`。
 - `title`：文章标题；包含 YAML 特殊字符时使用引号。
-- `tags`：沿用同目录文章的空格分隔格式，如 `math 数学`。
+- `tags`：使用空格分隔的**全小写英文 kebab-case** 词条（如 `llm inference vllm kv-cache`），每篇控制 **2–4 个**，优先采用“领域大类 + 具体主题”组合，驱动全站 `/tags/` 索引页（含专题章节）与文章页标签展示：
+  - 不使用 YAML 方括号数组、引号短语、逗号或中文同义重复标签（如不混用 `GPU`/`gpu`、`distributed-system`/`distributed-systems`、`speculative-decoding`/`推测解码`）；
+  - 新增标签前优先复用既有词表：领域大类如 `llm`、`ai`、`deep-learning`、`inference`、`gpu`、`distributed-systems`、`architecture`、`os`、`linux`、`kernel`、`networking`、`storage`、`boot`、`programming-languages`、`functional-programming`、`computer-science`、`algorithms`、`performance`、`memory-management`、`troubleshooting`、`memo`；具体主题如 `vllm`、`deepseek`、`attention`、`transformer`、`diffusion`、`multimodal`、`kv-cache`、`moe`、`cuda`、`quantization`、`speculative-decoding`、`agent`、`rust`、`haskell`、`python`、`golang`、`shell`、`ssh`、`iptables`、`pxe`；
+  - `_cases` 中的故障排查实录附带 `troubleshooting`，零散速记与配置备忘附带 `memo`。
 - `date`：发布日期，使用 `YYYY-MM-DD`，列表按此字段倒序排列。
 - `update`：可选，内容更新时填写实际修改日期；不替代原发布日期。
 - `featured`：可选，仅精选文章设置为 `true`，普通文章省略或设为 `false`。
-- `invisible`：可选，设置为 `true` 可从列表隐藏文章，但不阻止文章页面生成。
+- `invisible`：可选，设置为 `true` 可从首页和栏目列表隐藏文章（如专题书章节），但不阻止文章页面生成，也不影响 `/tags/` 标签索引收录。
 
 示例日期和精选状态仅用于展示格式，新文章应按实际情况填写。
 

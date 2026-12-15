@@ -2,7 +2,7 @@
 layout: post
 title: TCP连接非预期断开，报错`connection reset by peer`
 date: 2024-03-18
-tags: conntrack vip netfilter
+tags: troubleshooting linux networking iptables
 update: 2024-03-18
 ---
 

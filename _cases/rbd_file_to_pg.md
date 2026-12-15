@@ -2,7 +2,7 @@
 layout: post
 title: 定位PVC中文件对应的ceph pg
 date: 2021-09-24
-tags: rbd ceph
+tags: troubleshooting storage distributed-systems
 update: 2021-09-27
 ---
 

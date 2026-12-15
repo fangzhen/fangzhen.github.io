@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 推理图编译、CUDA Graph 与内核融合
-tags: llm gpu torch-compile cudagraph triton fusion vllm
+tags: llm inference vllm gpu cuda
 date: 2026-12-08
 update: 2026-12-09
 featured: false

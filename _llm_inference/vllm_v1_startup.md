@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：启动流程与模型抽象（以 DeepSeek-V4.1 Flash 为例）"
-tags: llm vllm architecture deepseek distributed-systems
+tags: llm inference vllm deepseek architecture
 date: 2026-11-04
 update: 2026-12-07
 featured: false

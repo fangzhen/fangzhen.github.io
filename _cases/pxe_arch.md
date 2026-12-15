@@ -2,7 +2,9 @@
 layout: post
 title: dnsmasq根据架构提供不同的Bootfile
 date: 2023-10-19
-tags: pxe dnsmasq
+tags: memo boot pxe
+redirect_from:
+  - /scraps/pxe_arch.html
 ---
 
 PXE的简单过程为：

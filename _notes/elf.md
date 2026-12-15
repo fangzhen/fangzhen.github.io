@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 程序构建与执行 - 链接，重定位，地址无关代码
-tags: ELF relocation ld PIC PIE
+tags: architecture linux programming-languages elf
 date: 2023-05-05
 update: 2023-05-31
 ---

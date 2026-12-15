@@ -2,7 +2,7 @@
 layout: post
 title: Rust与内存安全
 featured: true
-tags: ["rust", “memory safety”]
+tags: rust programming-languages memory-management
 date: 2024-08-14
 ---
 * TOC

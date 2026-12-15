@@ -1,7 +1,6 @@
 ---
 layout: collection_index
+title: 学习笔记
 description: 学习笔记
-title: A4
-site_header: true
 invisible: true
 ---

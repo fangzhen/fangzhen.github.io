@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "vLLM V1 架构与实现：大规模 MoE 分布式并行（跨引擎 DP 协同、Wide-EP、DBO 与弹性伸缩）"
-tags: llm vllm architecture distributed-systems moe
+tags: llm inference vllm distributed-systems moe
 date: 2026-11-24
 update: 2026-12-07
 featured: false

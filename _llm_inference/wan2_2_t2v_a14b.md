@@ -1,7 +1,7 @@
 ---
 layout: post
 title: Wan2.2-T2V-A14B 的模型架构与双专家视频生成
-tags: wan diffusion dit video 深度学习
+tags: deep-learning diffusion multimodal
 date: 2026-12-01
 featured: false
 invisible: true

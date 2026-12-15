@@ -1,0 +1,91 @@
+---
+layout: default
+---
+{%- assign tagged_docs = site.documents | where_exp: "doc", "doc.collection != 'posts'" | where_exp: "doc", "doc.collection != 'drafts'" | where_exp: "doc", "doc.layout == 'post'" | sort: "date" | reverse -%}
+
+{%- assign raw_tags = "" | split: "" -%}
+{%- for doc in tagged_docs -%}
+  {%- if doc.tags and doc.tags.size > 0 -%}
+    {%- for tag in doc.tags -%}
+      {%- assign raw_tags = raw_tags | push: tag -%}
+    {%- endfor -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- assign unique_tags = raw_tags | uniq | sort -%}
+
+{%- assign sorted_entries = "" | split: "" -%}
+{%- for tag in unique_tags -%}
+  {%- assign tag_count = 0 -%}
+  {%- for doc in tagged_docs -%}
+    {%- if doc.tags contains tag -%}
+      {%- assign tag_count = tag_count | plus: 1 -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {%- assign inv_count = 9999 | minus: tag_count -%}
+  {%- capture inv_padded -%}0000{{ inv_count }}{%- endcapture -%}
+  {%- assign inv_key = inv_padded | slice: -4, 4 -%}
+  {%- capture entry -%}{{ inv_key }}|{{ tag_count }}|{{ tag }}{%- endcapture -%}
+  {%- assign sorted_entries = sorted_entries | push: entry -%}
+{%- endfor -%}
+{%- assign sorted_entries = sorted_entries | sort -%}
+
+<div class="home tags-page">
+  <header class="tags-header">
+    <h1 class="page-heading">{{ page.title | default: "标签" | escape }}</h1>
+    <p class="tags-stats">共 {{ unique_tags.size }} 个标签 · 收录 {{ tagged_docs.size }} 篇文章（含专题章节）</p>
+  </header>
+
+  <div class="tags-toolbar" hidden>
+    <input type="search" id="tag-filter-input" class="tags-search-input" placeholder="筛选标签或文章标题…" aria-label="筛选标签或文章标题" />
+    <div id="tag-active-bar" class="tags-active-bar" hidden>
+      <span class="tags-active-label">当前标签：<strong id="tag-active-name"></strong></span>
+      <button type="button" id="tag-clear-btn" class="tags-clear-btn">显示全部</button>
+    </div>
+  </div>
+
+  <div class="tag-cloud" aria-label="全部标签">
+    {%- for entry in sorted_entries -%}
+      {%- assign parts = entry | split: "|" -%}
+      {%- assign tag_count = parts[1] -%}
+      {%- assign tag_name = parts[2] -%}
+      <a class="tag-pill" href="#tag-{{ tag_name | slugify }}" data-tag="{{ tag_name | escape }}">
+        <span>{{ tag_name | escape }}</span>
+        <span class="tag-count">{{ tag_count }}</span>
+      </a>
+    {%- endfor -%}
+  </div>
+
+  <p id="tags-empty-state" class="article-list-empty" hidden>没有匹配的标签或文章。</p>
+
+  <div class="tag-sections">
+    {%- assign date_format = site.minima.date_format | default: "%Y-%m-%d" -%}
+    {%- for entry in sorted_entries -%}
+      {%- assign parts = entry | split: "|" -%}
+      {%- assign tag_count = parts[1] -%}
+      {%- assign tag_name = parts[2] -%}
+      <section class="tag-section" id="tag-{{ tag_name | slugify }}" data-tag="{{ tag_name | escape }}">
+        <header class="tag-section-header">
+          <h2 class="tag-section-title">{{ tag_name | escape }}</h2>
+          <span class="tag-section-count">{{ tag_count }} 篇</span>
+        </header>
+        <ul class="tag-article-list">
+          {%- for doc in tagged_docs -%}
+            {%- if doc.tags contains tag_name -%}
+              {%- assign coll = site.collections | where: "label", doc.collection | first -%}
+              {%- assign coll_label = coll.nav_title | default: doc.collection -%}
+              <li class="tag-article-item" data-title="{{ doc.title | downcase | escape }}">
+                <span class="tag-article-date">{{ doc.date | date: date_format }}</span>
+                <div class="tag-article-main">
+                  <a class="tag-article-link" href="{{ doc.url | relative_url }}">{{ doc.title | escape }}</a>
+                  <span class="featured-badge">{{ coll_label | escape }}</span>
+                </div>
+              </li>
+            {%- endif -%}
+          {%- endfor -%}
+        </ul>
+      </section>
+    {%- endfor -%}
+  </div>
+</div>
+
+<script src="{{ '/assets/tags.js' | relative_url }}" defer></script>

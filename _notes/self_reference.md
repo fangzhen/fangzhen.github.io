@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 自指
-tags: self-reference
+tags: computer-science
 featured: true
 date: 2023-11-20
 update: 2023-12-21

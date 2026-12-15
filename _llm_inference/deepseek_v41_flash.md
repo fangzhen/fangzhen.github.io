@@ -1,7 +1,7 @@
 ---
 layout: post
 title: DeepSeek-V4.1-Flash 的主干结构与条件记忆
-tags: deepseek attention transformer llm 深度学习
+tags: llm deep-learning deepseek attention moe
 date: 2026-10-27
 update: 2026-12-07
 featured: false

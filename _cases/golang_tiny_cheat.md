@@ -1,9 +1,11 @@
 ---
 layout: post
 title: Not a golang cheatsheet
-tags: golang
+tags: memo golang
 date: 2022-10-12
 update: 2022-10-12
+redirect_from:
+  - /scraps/golang_tiny_cheat.html
 ---
 
 ## module

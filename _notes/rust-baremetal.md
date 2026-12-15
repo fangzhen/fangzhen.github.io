@@ -1,7 +1,7 @@
 ---
 layout: post
 title: 构建在Baremetal上直接运行的Rust程序
-tags: rust os
+tags: rust os boot
 date: 2021-05-13
 update: 2023-03-14
 ---

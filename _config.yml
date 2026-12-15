@@ -23,13 +23,10 @@ markdown: kramdown
 theme: minima
 plugins:
   - jekyll-feed
+  - jekyll-redirect-from
 port: 3150
 
 show_excerpts: false
-header_pages:
-  - index.md
-  - all.md
-  - about.md
 google_analytics: true
 
 # Exclude from processing.
@@ -58,21 +55,23 @@ collections:
   notes:
     output: true
     order: 10
+    nav_title: 学习笔记
   llm_overview:
     output: true
     order: 14
+    nav_title: LLM 全景
   llm_inference:
     output: true
     order: 15
+    nav_title: LLM 推理
   readings:
     output: true
     order: 20
+    nav_title: 读书笔记
   cases:
     output: true
     order: 30
-  scraps:
-    output: true
-    order: 40
+    nav_title: 排障与备忘
 defaults:
   - scope:
       path: ""

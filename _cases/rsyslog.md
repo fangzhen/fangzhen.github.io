@@ -3,7 +3,9 @@ layout: post
 title:  Rsyslog Notes
 date: 2020-03-03
 update: 2020-03-03
-tags: syslog
+tags: memo linux
+redirect_from:
+  - /scraps/rsyslog.html
 ---
 
 ## Syslog Protocol

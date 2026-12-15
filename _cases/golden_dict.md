@@ -1,9 +1,11 @@
 ---
 layout: post
 title: GoldenDict 在线词典配置
-tags: GoldenDict iciba bing
+tags: memo
 date: 2023-02-02
 update: 2023-02-02
+redirect_from:
+  - /scraps/golden_dict.html
 ---
 GoldenDict是一款跨平台的词典软件，支持各种不同格式的在线/离线词典，支持划词翻译等。
 
