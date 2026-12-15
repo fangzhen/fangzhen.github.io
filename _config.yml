@@ -58,6 +58,9 @@ collections:
   notes:
     output: true
     order: 10
+  llm_overview:
+    output: true
+    order: 14
   llm_inference:
     output: true
     order: 15
@@ -71,6 +74,12 @@ collections:
     output: true
     order: 40
 defaults:
+  - scope:
+      path: ""
+      type: llm_overview
+    values:
+      layout: post
+      book: llm_overview_book
   - scope:
       path: ""
       type: llm_inference

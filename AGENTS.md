@@ -1,10 +1,10 @@
 # 仓库说明
 
-这是一个使用 Jekyll 构建的文档站点。`_notes`、`_llm_inference`、`_readings`、`_cases`、`_scraps` 存放已发布内容（其中 `_llm_inference` 由 `_data/llm_inference_book.yml` 编排书籍目录、章节导航、`status: planned` 规划章节以及该专题的专用写作规则与参考仓库基线；已发布章节跨章引用优先使用 `{% link _llm_inference/... %}`，规划中章节通过 `_includes/book_ref.html` 按章节 `id` 引用），`_drafts` 存放草稿；`org` 存放orgmode源文件，不会被自动构建；`_site` 是生成目录。
+这是一个使用 Jekyll 构建的文档站点。`_notes`、`_llm_overview`、`_llm_inference`、`_readings`、`_cases`、`_scraps` 存放已发布内容（其中 `_llm_overview` 由 `_data/llm_overview_book.yml` 编排大模型技术全景综述目录，`_llm_inference` 由 `_data/llm_inference_book.yml` 编排推理与性能工程专著目录、章节导航、`status: planned` 规划章节以及专用写作规则与参考仓库基线；已发布章节跨章引用优先使用 `{% link ... %}`，规划中章节通过 `_includes/book_ref.html` 按章节 `id` 引用），`_drafts` 存放草稿；`org` 存放orgmode源文件，不会被自动构建；`_site` 是生成目录。
 
 如需独立验证站点或文章构建（如语法/Liquid 检查），请使用临时目录作为输出目标（例如 `TMP_DEST=$(mktemp -d) && bundle exec jekyll build --drafts --destination "$TMP_DEST" && rm -rf "$TMP_DEST"`），切勿直接输出到默认的 `_site`，否则，会与`jekyll serve` 并发运行时造成竞态导致内容 404。
 
-`_data/llm_inference_book.yml` 中 `parts` 和 `chapters` 的排列决定阅读顺序。分部用 `label` 指定展示名称；章号按目录顺序跨部分连续生成，规划章节也占号。设置 `chapter_prefix` 的分部独立从 1 编号（如 `A1`），不占正文序号。
+书籍数据文件（`_data/*_book.yml`）中 `parts` 和 `chapters` 的排列决定阅读顺序。分部用 `label` 指定展示名称；章号按目录顺序跨部分连续生成，规划章节也占号。设置 `chapter_prefix` 的分部独立从 1 编号（如 `A1`），不占正文序号。
 
 ## 写作风格
 
