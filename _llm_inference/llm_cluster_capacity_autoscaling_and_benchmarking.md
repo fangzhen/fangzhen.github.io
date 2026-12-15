@@ -342,7 +342,10 @@ $$
 在 `scorer/latency/plugin.go` 中，`latency-scorer` 对通过过滤的候选端点实施**五档优先级分层分桶**，仅对最高优先级的非空桶执行归一化打分（其余低档桶得 0 分；其中 `Dispatched` 指该端点当前已派发的在途请求数 `DispatchedRequestCount()`）：
 
 $$
-\text{Tier 1: }\texttt{positive} \;\succ\; \text{Tier 2: }\texttt{idle}\;(\text{Dispatched}=0) \;\succ\; \text{Tier 3: }\texttt{negTPOTonly} \;\succ\; \text{Tier 4: }\texttt{negTTFTonly} \;\succ\; \text{Tier 5: }\texttt{bothNeg}
+\begin{aligned}
+&\text{Tier 1: }\texttt{positive} \;\succ\; \text{Tier 2: }\texttt{idle}\;(\text{Dispatched}=0) \\
+&\quad \succ\; \text{Tier 3: }\texttt{negTPOTonly} \;\succ\; \text{Tier 4: }\texttt{negTTFTonly} \;\succ\; \text{Tier 5: }\texttt{bothNeg}
+\end{aligned}
 $$
 
 在胜出桶内部，对各候选端点的裕度绝对值 $$\lvert h_{\mathrm{ttft}} \rvert$$ 与 $$\lvert h_{\mathrm{tpot}} \rvert$$ 分别做桶内线性归一化得到 $$n_{\mathrm{ttft}}, n_{\mathrm{tpot}} \in [0, 1]$$，按配置权重（默认 $$\alpha = 0.8,\; \beta = 0.2$$，优先保障交互首字响应；若某一维度在桶内极差为零则自动将全部权重重归一化给另一维度）融合为综合裕度分：
