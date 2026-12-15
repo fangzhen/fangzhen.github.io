@@ -24,8 +24,7 @@ parts:
     summary: 建立现代大模型的统一坐标系：先厘清大模型的智能机理、内部表征与固有边界，再建立缩放定律与三轴算力经济学视角，最后梳理主干架构与后 Transformer 范式的演进逻辑。
     chapters:
       - id: llm_panorama
-        status: planned
-        title: 现代大语言模型技术全景
+        doc: _llm_overview/llm_panorama.md
         summary: 从大语言模型的核心思想与自回归运行机理出发，贯通能力来源与固有边界、全生命周期研发塑造、硬件与经济约束，以及超越单模型流水线的宏观演进主线。
       - id: llm_mechanisms_boundaries
         status: planned
