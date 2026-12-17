@@ -8,6 +8,8 @@ notes: |
   - 跨章引用：正文中不写死章节编号；已发布章节优先使用 `{% link _llm_inference/... %}`（可拼接 `#anchor`），规划中章节使用 `{% include book_ref.html id="..." %}`（支持可选 label、anchor、numbered=true），自动渲染为纯文本加“（规划中）”，上线后可按需改为 `{% link %}` 或保留自动升级为超链接。
   - 参考仓库与锁定基线（需要交代版本出处时统一在篇首导读或文末“参考资料与版本边界”写明仓库名与 Commit / 修订号，不残留本机路径）：
     * DeepSeek-V4.1-Flash-1017 | 1bae0e1088993b9b82de08f59de5be5a34e42170 | 2026-10-17
+    * Qwen4-35B-A3B | c93e56b88723044caa5fb44d752795e41f7a0cc8 | 2026-12-08
+    * transformers | f9782f815cf4a249e87d844910a41b206690b3e3 | 2026-12-16
     * vllm | 0c81a0371f586cc50a0daad6d216fbac21cf1a2d | 2026-10-29
     * vllm-omni | 6acff2a58062349cf8349dd39f0bd4b1fd903fe5 | 2026-11-27
     * MiniMax-H3 | 12253298adb81e36757eabebb81d2ba1c0cc70cc | 2026-11-24
@@ -36,7 +38,7 @@ parts:
   - id: foundations
     label: 第一部分
     title: 神经网络基础与模型架构
-    summary: 围绕“输入逐层形成表示、最终损失通过梯度训练表示变换”的主线，聚焦文本模型结构与计算机理：从前馈网络、反向传播与序列建模出发，推导 Decoder-only Transformer，再深入 DeepSeek-V4.1-Flash 主干结构与 DSpark 推测解码。
+    summary: 围绕“输入逐层形成表示、最终损失通过梯度训练表示变换”的主线，聚焦文本模型结构与计算机理：从前馈网络、反向传播与序列建模出发，推导 Decoder-only Transformer，再深入剖析 DeepSeek-V4.1-Flash（含 DSpark 推测解码）与 Qwen4-35B-A3B 两条现代稀疏混合主干路线。
     chapters:
       - id: backprop
         doc: _llm_inference/gradient_descent_and_backpropagation.md
@@ -53,6 +55,9 @@ parts:
       - id: dspark
         doc: _llm_inference/dspark_speculative_decoding.md
         summary: 半自回归多 token 草拟架构、验证机制与推理加速原理。
+      - id: qwen4_35b_a3b
+        doc: _llm_inference/qwen4_35b_a3b.md
+        summary: Gated DeltaNet 与微块稀疏注意力混合主干、无混合四路门控残差与外置 PLE 条件记忆。
 
   - id: vllm
     label: 第二部分
